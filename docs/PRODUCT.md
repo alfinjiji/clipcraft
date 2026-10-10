@@ -1,6 +1,6 @@
 # Product specification
 
-Status: Milestone 0 design baseline, 2026-10-10. All capabilities below are requirements, not implemented features.
+Status: approved M0 design baseline; M1 workspace foundation implemented on 2026-10-10. The functional list below remains the full delivery plan. Only workspace navigation, session naming, layout/preview geometry and zoom are implemented; editing and persistence remain unavailable. See implementation STATUS for evidence.
 
 ## Users and vision
 

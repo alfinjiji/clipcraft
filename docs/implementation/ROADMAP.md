@@ -1,6 +1,6 @@
 # Dependency-aware implementation roadmap
 
-M0 is the only authorized work in this session. Every later milestone starts with repository/doc review, a concrete plan and significant tradeoffs, followed by owner approval. Implement features in small vertical slices; completion requires recorded evidence for all exit conditions. Dates and effort estimates are intentionally unset until runtime qualification establishes capacity.
+M0 was approved and M1 was explicitly authorized by the owner. M1 delivers the frontend foundation; M2 is not authorized. Every later milestone starts with repository/doc review, a concrete plan and significant tradeoffs, followed by owner approval. Implement features in small vertical slices; completion requires recorded evidence for all exit conditions. Dates and effort estimates are intentionally unset until runtime qualification establishes capacity.
 
 Critical path: M0 review → M1 foundation/qualification plan → M2 domain and persistence → M3 import/preview → M4 faithful export → M5 advanced parity → M6 optional inference → M7 production readiness. AI experiments may eventually be isolated, but must not delay or destabilize local editing.
 
@@ -26,7 +26,7 @@ Objective: create maintainable tooling and an honest empty workspace, while reso
 
 Features: React/TS/Vite app, Tailwind styling, Zustand adapters, responsive desktop panels, focus/shortcuts infrastructure and capability-report design. No pretend preview, timeline clips or export.
 
-Dependencies: owner-approved M0, selected Node/npm versions, design tokens and module boundaries. Media qualification is a small separately reviewed slice, not an implementation of M3/M4.
+Dependencies: owner-approved M0, selected Node/npm versions, design tokens and module boundaries. The owner explicitly included bounded media qualification in M1; it is not an implementation of M3/M4.
 
 Tasks:
 
@@ -139,6 +139,8 @@ Acceptance: published scope matches working features; supported environments and
 
 Exit: owner accepts release checklist and deployment plan. Publishing and optional backend/service rollout require explicit authorization; do not infer permission to deploy or merge.
 
-## Recommended first implementation task after review
+## Current implementation status and next gate
 
-Prepare and seek approval for M1's foundation slice: pin Node/npm and framework/test versions, establish workspaces and strict tooling, and build the accessible empty workspace with separate document/UI/runtime ports. Include the small media qualification plan before committing to codec-heavy features. Do not begin it during M0.
+M0 architecture was committed at 4bfc48e and approved by the owner. M1 foundation is delivered on `feature/milestone-1-foundation`: pinned workspace/tooling, genuine empty editor UI, working transient controls, contract boundaries, isolated media exercise, tests and CI. Exact evidence and limitations are in [STATUS](STATUS.md) and [MEDIA_QUALIFICATION](MEDIA_QUALIFICATION.md).
+
+Recommended next task after M1 review: approve M2's exact-time utilities and version-1 project validation as the first domain slice, then transactional commands/history and persistence. Do not begin M2 in this session.

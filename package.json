@@ -1,0 +1,54 @@
+{
+  "name": "clipcraft",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "engines": {
+    "node": ">=24.13.1 <25",
+    "npm": ">=11.8.0 <12"
+  },
+  "packageManager": "npm@11.8.0",
+  "scripts": {
+    "dev": "npm run dev --workspace @clipcraft/web --",
+    "build": "npm run build --workspace @clipcraft/web",
+    "preview": "npm run preview --workspace @clipcraft/web --",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint . && node scripts/check-boundaries.mjs && npm run format:check",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "test:e2e:headed": "playwright test --headed",
+    "check": "npm run typecheck && npm run lint && npm run test && npm run build && npm run test:e2e",
+    "licenses": "node scripts/dependency-licenses.mjs",
+    "format": "prettier --write apps packages scripts tests .github '*.ts' '*.js' '*.json'",
+    "format:check": "prettier --check apps packages scripts tests .github '*.ts' '*.js' '*.json'",
+    "fixtures:generate": "node scripts/generate-media-fixture.mjs",
+    "test:e2e:production": "node scripts/test-production.mjs"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@playwright/test": "1.64.0",
+    "@tailwindcss/vite": "4.3.3",
+    "@testing-library/jest-dom": "7.0.1",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.7",
+    "@types/node": "24.19.2",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.1.2",
+    "eslint": "10.12.0",
+    "eslint-plugin-react-hooks": "7.1.1",
+    "eslint-plugin-react-refresh": "0.5.7",
+    "jsdom": "29.1.1",
+    "prettier": "3.9.10",
+    "tailwindcss": "4.3.3",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.71.1",
+    "vite": "8.3.4",
+    "vitest": "5.0.3"
+  }
+}

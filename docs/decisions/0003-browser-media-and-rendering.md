@@ -1,6 +1,6 @@
 # ADR 0003: Shared browser rendering and capability-dependent export
 
-Status: selected for M0, qualification required. Date: 2026-10-10.
+Status: accepted design; media qualification remains incremental. Date: 2026-10-10.
 
 ## Context
 

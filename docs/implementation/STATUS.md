@@ -1,27 +1,38 @@
-# Milestone 0 delivery and review gate
+# Development status — Milestone 1
 
-Date: 2026-10-10 (owner timezone: Asia/Kolkata).
+Date: 2026-10-10 (Asia/Kolkata). Milestone 0 was approved and M1 explicitly authorized. Base: `4bfc48e`. Branch: `feature/milestone-1-foundation`. No push, merge, PR publication or deployment is authorized or performed. Milestone 2 is not authorized.
 
-## Repository inspection
+## Delivered functionality and boundaries
 
-Initial branch: main tracking origin/main. Initial commit: `2d1acfd` (`first commit`). Remote: `git@github.com:alfinjiji/clipcraft.git`. Working tree was clean; README was the only tracked file and contained the project name. No existing application, framework, package manifest, tests, workflows or project AGENTS instructions were found.
+The local application starts with a genuine empty workspace: original dark toolbar/branding, editable session name, truthful unsaved status, unavailable undo/redo/export, seven navigable tool libraries, empty canvas/player controls, properties shell, timeline ruler/track guides and origin playhead. Pointer/keyboard panel resizing, responsive navigation, preview ratio/size, guide zoom, properties visibility and reset layout work. Settings and names reset on reload; no saved project is claimed.
 
-Work is scoped to `feature/milestone-0-architecture`. The branch is local; no push, merge, PR publication or deployment is authorized or performed.
+React/strict TypeScript/Vite/Tailwind/Zustand run in npm workspaces. Four domain/media/rendering packages export small identity/availability contracts; they do not contain the M2 timeline model or M3/M4 processing engines. UI state has no clip/track arrays or native media objects. Import boundary checks keep the separately built media exercise out of editor source imports. [ADR 0006](../decisions/0006-foundation-scope-and-state.md).
 
-## Delivered documentation
+The separate lab performs actual metadata/decode/display in a worker, explicit cleanup, errors/byte limits and decode cancellation/retry, plus bounded video-only fixture generation. [Findings](MEDIA_QUALIFICATION.md). No backend, AI service, paid dependency, fake project media, simulated rendering or fake save state was added.
 
-AGENTS/README, PRODUCT, SYSTEM, TIMELINE, RENDERING, PROJECT_FORMAT, RISKS, ROADMAP, TESTING, this status record, public reference/technology research, and five numbered ADRs with an index. SYSTEM documents proposed package paths without scaffolding them. README explicitly distinguishes planned scripts/features from available commands.
+## Verification evidence
 
-## Architecture outcome
+- Clean `npm ci` using Node 24.13.1/npm 11.8.0 passed; the lockfile installed without engine/peer bypass. Audit reported zero known vulnerabilities at this execution.
+- `npm run typecheck` passed across application, packages, lab and tests.
+- `npm run lint` passed ESLint, package/lab import boundaries and Prettier checks.
+- `npm run test` passed 10 tests across three files: state/schema helper unit tests and React component behavior.
+- `npm run build` passed, emitting separate editor/qualification HTML, JS/CSS and decode-worker assets.
+- `PLAYWRIGHT_CHANNEL=chrome npm run test:e2e` passed all 13 tests with no skipped cases.
+- `PLAYWRIGHT_CHANNEL=chrome npm run test:e2e:production` passed all 13 tests with no skipped cases against built artifacts.
+- `PLAYWRIGHT_CHANNEL=chrome npm run test:e2e:headed -- --grep 'real VP8|H.264' --workers=1` passed both actual headed media checks.
+- Visual inspection of desktop 1440×900 and narrow 390px screenshots passed; responsive tests also cover 768 and 1024px, no document overflow, accessibility orientation, keyboard focus, actual resize and preview/zoom geometry.
+- Generated exact license inventory records 300 lockfile entries, including optional platform binaries, with no undeclared license entries.
 
-Local-first React/TypeScript web app with a pure command/timeline core, exact frame/rational time, versioned portable manifests, local snapshot/media storage, shared visual/audio evaluation and capability-dependent real encoding. Canvas 2D first; workers/WebCodecs/container adapter/Web Audio handle media responsibilities. Backend, GPU effects, Wasm compatibility tasks and AI stay optional/deferred.
+Browser/media evidence applies to Linux Chrome 154.0.8037.97, not every runtime. CI configuration is added but has not run remotely because nothing was pushed. All stated local checks were executed. Final documentation links/whitespace and staged scope are checked before commit; the tree must be clean after it.
 
-## Validation evidence
+## Review artifacts and limitations
 
-Executed documentation checks: all 18 required Markdown documents and five numbered ADRs present; all 33 relative links resolve; fenced blocks balance; terminal newlines and whitespace checks pass; no app/framework/package/dependency artifacts introduced. `git diff --check` passed. Cross-document review reconciled frame/rational mapping, linked stream-offset silence, transform order, output-FPS rounding, storage atomicity and milestone gates. A final staged-diff whitespace/scope check precedes the documentation commit. No application tests, codec benchmarks, Playwright run or rendered-media validation can be performed in M0 because no application/test environment was initialized. Public research is documentation-based, not measured compatibility evidence.
+[Desktop workspace](screenshots/workspace-desktop.png), [narrow workspace](screenshots/workspace-narrow.png), [media report](MEDIA_QUALIFICATION.json), [local PR description](MILESTONE_1_PR.md), [dependency/license notes](DEPENDENCIES.md).
 
-## Known limits and next gate
+Actual VP8/WebM and H.264/MP4 video-only paths pass; AAC encoding probe is false and Opus true, with no actual audio export qualified. Representative media performance, other browsers/platforms, full timeline/project schema, editing/history, persistence/recovery, synchronization, effects and editor export remain unimplemented. Preview controls are view settings, not output settings. Track rows are guides, not project tracks. The owner still needs to select the project code license before public distribution.
 
-Codec profiles/browser matrix, package versions, performance envelope, font/color/resampling parity and streaming mux behavior require real qualification in later milestones. Browser storage is not a backup. Project distribution license remains an owner decision. The roadmap includes those gates explicitly.
+## Next gate
 
-Recommended next task after review: approve M1 foundation tooling and an accessible empty workspace, plus a bounded media qualification plan. **Stop at M0. Await owner review before initializing any application code or dependencies.**
+M1 delivery is ready for owner review. Recommend M2's canonical exact-time helpers and executable version-1 schema/validation as the first approved domain slice, then transactional commands/history and persistence. **Stop here; do not begin M2 until authorized.**
+
+M0 history: initial repository contained only README on main at `2d1acfd`; documentation was delivered as 18 Markdown files/five ADRs at `4bfc48e`, with all 33 local links and whitespace validated. The present changes implement the approved foundation without replacing the architecture.

@@ -1,6 +1,6 @@
 # ADR 0001: Local-first modular monorepo
 
-Status: selected for M0, pending owner review. Date: 2026-10-10.
+Status: accepted by owner for M1 implementation. Date: 2026-10-10.
 
 ## Context
 

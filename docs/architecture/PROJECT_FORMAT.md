@@ -1,6 +1,6 @@
 # Project format and persistence
 
-Status: normative design for version 1; executable validators/schema are implemented in M2. No application schema code is added in M0.
+Status: approved normative design for version 1; executable document validators/schema are planned for M2. M1 exports only session identity/name normalization, not this persisted schema.
 
 ## Document structure
 

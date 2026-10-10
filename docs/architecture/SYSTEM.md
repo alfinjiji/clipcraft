@@ -1,6 +1,6 @@
 # System architecture
 
-Status: selected Milestone 0 design, pending owner review and later measured qualification. See [ADRs](../decisions/README.md).
+Status: approved M0 design; M1 foundation implemented, with later media/performance qualification still required. See [ADRs](../decisions/README.md).
 
 ## Structure and module responsibilities
 
@@ -76,3 +76,9 @@ Self-host app assets and fonts. Cross-origin isolation is not needed for the bas
 ## Failure boundaries
 
 Project errors must not corrupt saved revisions; failed media imports must not leave visible fake assets; codec failures must not be presented as valid preview/export. Recover worker/context failures by restarting or falling back to the same qualified compositor. A fallback that changes content fidelity is a different unsupported capability, not a silent recovery. See [RISKS](RISKS.md) and [RENDERING](RENDERING.md).
+
+## M1 implementation boundary
+
+The four packages now export identity and availability contracts only. Their future responsibilities above remain unchanged. The browser app has per-feature components and a per-provider Zustand store; no serialized timeline model or native resource registry is implemented. Session name changes are honest unsaved identity updates; preview shape/scale and timeline zoom are transient geometry settings. `apps/web/qualification` is a separate page/worker build entry and is excluded from editor imports by boundary checks. [ADR 0006](../decisions/0006-foundation-scope-and-state.md).
+
+Development and built-preview servers bind to loopback; CI checks the same scripts with pinned versions. There is no application API, sync, cold-start offline cache or runtime export service.

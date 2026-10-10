@@ -1,6 +1,6 @@
 # ADR 0005: Optional backend and local inference
 
-Status: selected for M0, future services unimplemented. Date: 2026-10-10.
+Status: accepted by owner; future services unimplemented. Date: 2026-10-10.
 
 ## Context
 

@@ -1,6 +1,6 @@
 # Architectural risk register
 
-Status: open design risks as of 2026-10-10; no runtime benchmarks have been performed. Milestone gates below require evidence, not optimism.
+Status: open design risks as of 2026-10-10; M1 tiny-file qualification has been performed, but no representative editor performance benchmarks exist. Milestone gates below require evidence, not optimism.
 
 ## R1 Codec and browser variability — high
 
@@ -36,4 +36,8 @@ Large/corrupt files, malicious projects and later local HTTP services can exhaus
 
 ## Decisions still requiring later evidence
 
-Exact package/tool versions and project license; qualified browser/OS/codec matrix; maximum tested project/export sizes; resampler implementation and chunk parity; MP4 writer seeking strategy; text/font metric consistency; worker/main-thread Canvas equivalence; optional fallback value versus maintenance cost. These do not block the documentation design, but must not be represented as resolved performance or compatibility claims.
+Project license and future processing dependency choices; qualified browser/OS/codec matrix; maximum tested project/export sizes; resampler implementation and chunk parity; MP4 writer seeking strategy; text/font metric consistency; worker/main-thread Canvas equivalence; optional fallback value versus maintenance cost. These do not block the documentation design, but must not be represented as resolved performance or compatibility claims.
+
+## M1 risk evidence
+
+R1 has partial evidence from actual VP8/WebM and H.264/MP4 video-only encode/decode in Linux Chrome 154. AAC encoder probing is false and Opus is true; audio output has not been qualified. R2–R5 remain open for the real editor pipeline. R6 has a pinned direct/transitive license inventory with no undeclared lockfile licenses; distribution notices and project licensing remain future gates. [Qualification evidence](../implementation/MEDIA_QUALIFICATION.md), [dependency inventory](../implementation/DEPENDENCIES.md).

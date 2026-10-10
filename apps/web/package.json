@@ -1,0 +1,23 @@
+{
+  "name": "@clipcraft/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "@clipcraft/project-schema": "0.1.0",
+    "@clipcraft/editor-core": "0.1.0",
+    "@clipcraft/media-engine": "0.1.0",
+    "@clipcraft/rendering": "0.1.0",
+    "react": "19.3.0",
+    "react-dom": "19.3.0",
+    "zustand": "5.0.15"
+  },
+  "devDependencies": {
+    "mediabunny": "1.61.3"
+  }
+}

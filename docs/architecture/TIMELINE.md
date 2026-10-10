@@ -1,5 +1,7 @@
 # Timeline semantics
 
+Status: approved design; the timeline engine and commands remain unimplemented in M1.
+
 This contract is independent of pointer coordinates and browser media clocks. Source files are immutable; commands alter references and parameters only.
 
 ## Exact time and invariants

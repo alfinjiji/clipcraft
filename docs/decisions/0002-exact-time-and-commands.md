@@ -1,6 +1,6 @@
 # ADR 0002: Exact timeline time and transactional commands
 
-Status: selected for M0, pending owner review. Date: 2026-10-10.
+Status: accepted by owner for M1 implementation. Date: 2026-10-10.
 
 ## Context
 

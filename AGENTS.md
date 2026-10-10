@@ -4,7 +4,9 @@
 
 ClipCraft is an independently built, local-first browser video editor for creators. Prefer free and open-source technology and original code, branding, and assets. Editing must be non-destructive and exported media must reflect every supported edit.
 
-Milestone 0 delivers documentation only. **Do not start Milestone 1, initialize frameworks, install application dependencies, or implement application code until the owner reviews Milestone 0 and authorizes the next milestone.** Read [README](README.md), [product scope](docs/PRODUCT.md), [system design](docs/architecture/SYSTEM.md), and the relevant milestone in [ROADMAP](docs/implementation/ROADMAP.md) before work. Status and evidence live in [STATUS](docs/implementation/STATUS.md).
+Milestone 0 was approved and Milestone 1 frontend foundation was explicitly authorized. This repository now contains foundation tooling, an empty workspace and isolated media qualification. **Do not begin Milestone 2, implement the full project/timeline model, or add persistence/preview/export engines until the owner reviews M1 and authorizes M2.** Read [README](README.md), [product scope](docs/PRODUCT.md), [system design](docs/architecture/SYSTEM.md), and the relevant milestone in [ROADMAP](docs/implementation/ROADMAP.md) before work. Status and evidence live in [STATUS](docs/implementation/STATUS.md).
+
+Run `npm run typecheck`, `npm run lint`, `npm run test`, `npm run build` and relevant Playwright suites. `npm run lint` checks package boundaries and formatting. Use `npm ci` with the pinned Node/npm toolchain; do not bypass engine checks. Keep `apps/web/qualification` isolated from `apps/web/src`. The small package contracts are not a saved version-1 project or a working timeline/rendering engine.
 
 ## Architecture and boundaries
 

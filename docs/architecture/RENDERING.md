@@ -1,6 +1,6 @@
 # Preview and export rendering
 
-Status: selected design with qualification gates in M1/M3/M4. No rendering capability is implemented yet.
+Status: approved design with qualification gates in M1/M3/M4. M1 includes an isolated real-file decode/display and tiny video-only encode/mux exercise; the editor preview/export pipeline remains unimplemented. [M1 findings](../implementation/MEDIA_QUALIFICATION.md).
 
 ## Technology evaluation and selection
 

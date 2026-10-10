@@ -1,0 +1,18 @@
+# Foundation dependencies and notices
+
+Versions are exact in package manifests; transitive resolution is pinned by package-lock. Node 24.13.1/npm 11.8.0 form the verified local toolchain. TypeScript 6.0.3 fits typescript-eslint 8.71.1's `<6.1.0` peer range; jsdom 29.1.1 fits the installed Node version. Neither engine checks nor peer checks were bypassed.
+
+## Direct runtime and qualification dependencies
+
+- React/react-dom 19.3.0 — MIT; UI composition and DOM rendering.
+- Zustand 5.0.15 — MIT; transient workspace state and identity adaptation.
+- Mediabunny 1.61.3 — MPL-2.0; development/qualification dependency, separate page/worker only. No covered source modifications and no optional codec/server extensions.
+- Four private ClipCraft workspaces — original contract code, project distribution license still undecided.
+
+## Build/test dependencies
+
+Vite 8.3.4 and React plugin 6.1.2; Tailwind/Vite plugin 4.3.3; TypeScript 6.0.3; Vitest 5.0.3; React Testing Library 16.3.3, user-event 14.6.7 and jest-dom 7.0.1; Playwright 1.64.0; jsdom 29.1.1; ESLint 10.12.0/@eslint/js 10.0.1/typescript-eslint 8.71.1/hooks plugin 7.1.1/refresh plugin 0.5.7; Prettier 3.9.10; React/DOM types 19.3.0 and Node types 24.19.2. Declared licenses are recorded in the generated inventory rather than inferred from package purpose.
+
+[DEPENDENCY_LICENSES.json](DEPENDENCY_LICENSES.json) records all 300 lockfile dependency entries, including duplicated/nested and optional native platform packages. It includes version, declared SPDX/license value, development/runtime flag and lockfile path. It is an inventory, not a legal opinion or full upstream license-text bundle. `npm run licenses` regenerates it deterministically.
+
+There are no undeclared licenses in the current lockfile. Most dependencies declare permissive licenses; specifically track MPL-2.0 for Mediabunny/Lightning CSS and CC-BY-4.0 for caniuse-lite. Preserve upstream attribution/license notices and review any covered-source modifications and redistributed assets before release. Full distribution notices remain an M7 gate, along with the owner's application-license selection. No paid dependency, API, model weight, or telemetry service was introduced. `npm install` reported zero known audit vulnerabilities at installation; that result is time-specific, not a security guarantee.

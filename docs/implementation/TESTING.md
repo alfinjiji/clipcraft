@@ -1,6 +1,6 @@
 # Testing and qualification strategy
 
-M0 has no test framework or app. This document defines future verification; do not confuse plans with executed tests. Each milestone's evidence belongs in STATUS.
+M1 supplies Vitest/RTL, Playwright, strict type checking, ESLint, Prettier, boundary checks and CI. The strategy below includes future domain/rendering suites; do not confuse those plans with executed foundation tests. Each milestone's evidence belongs in STATUS.
 
 ## Layers and tools
 
@@ -44,3 +44,9 @@ Cross-browser qualification tests actual API configurations rather than inferrin
 ## Documentation-only validation
 
 For M0, check all required documents and ADRs exist, Markdown relative links resolve, Git whitespace checks pass, paths and status distinguish plans from implementations, and no app/framework/dependency files were introduced. Review contracts for contradictions between product scope, time mapping, persistence and export. Application tests are not applicable until a runtime is created.
+
+## Implemented M1 suites
+
+`npm run test` covers state boundaries, normalization, actual empty workspace, all tool tabs, rename/escape, keyboard tab/resize behavior, preview settings, zoom and properties visibility. Playwright covers startup/no page errors, session reset on reload, pointer and keyboard resize, actual preview/zoom geometry, viewports 390/768/1024/1440, worker frame/pixel/cleanup validation, corrupt/oversized media, fixture generation/native playback, H.264 qualification and cancellation with real retry. The cancellation-only branch uses an explicitly stalled test worker; decode/encode/pixel suites use actual APIs. Run `npm run test:e2e:production` after build to exercise emitted worker/page assets, and `npm run test:e2e:headed` for visible-browser qualification. CI runs both dev and production suites.
+
+M1 does not claim project persistence, timeline correctness, audio synchronization, full export validation, hardware acceleration or performance budgets are tested. Those suites await M2–M4 implementations.
