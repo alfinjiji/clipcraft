@@ -1,6 +1,6 @@
 # Project format and persistence
 
-Status: executable version-1 schema, validation and snapshots implemented in M2. The sections below include later text/effect/media extensions; unsupported records fail safely in this implementation.
+Status: executable version-1 schema/snapshots from M2, preserved by M3 preview and property commands. The sections below include later text/effect/media extensions; unsupported records fail safely.
 
 ## Document structure
 
@@ -44,7 +44,7 @@ Startup validates the current snapshot; if corrupt, offer the prior valid snapsh
 
 MVP supports manifest download/upload and relink, alongside local stored bytes; explain that backing up originals separately is necessary. A self-contained archive is future work and must address streaming, path traversal and decompression budgets. Byte deletion requires absence of references in current/prior snapshots, history, live jobs and other projects; no automatic destructive cleanup in MVP. Thumbnails/waveforms are disposable caches keyed by asset hash and algorithm version. Test interrupted import, failed autosave, corrupt snapshots, missing bytes, denied persistence and tab conflicts.
 
-## M2 implementation and version boundary
+## M2 implementation and version boundary (historical baseline)
 
 Public types in `packages/project-schema/src/model.ts` are the executable wire contract. Current asset/clip kinds are video/audio/image; the UI imports/places video/audio only. Text/effects/keyframes/extension bags are not accepted yet and must receive an explicit validated schema evolution before authoring. Unsupported fields/versions fail without rewriting stored bytes; no migration or read-only render capability is claimed. Structural validation checks exact keys, bounds, canonical rationals, unique IDs, full reference graph, track membership/compatibility, overlap, source intervals, linked pairs, fades and 24-hour extent. The parser bounds UTF-8 JSON to 10 MiB and scans nesting before JSON.parse. Names/IDs/array/rational budgets follow the design; native resources and unsafe prototype keys are rejected.
 
@@ -57,3 +57,7 @@ Imports stage a unique OPFS object, close it, verify byte length and SHA-256 in 
 The Projects menu creates/saves/opens, explicitly recovers prior revisions, downloads manifests (without bytes), and restores validated manifests as new copies to avoid overwriting existing project identities. Missing bindings retain all editing intent, mark media unavailable and offer original-file relink. Storage eviction/denial/quota and other-tab conflicts stay visible; originals and manifests require separate backups.
 
 Per-tab sessionStorage remembers only the active project ID; denial falls back to the newest stored project. It stores no media or authoritative document. Binding identity includes content hash so different restored projects can reuse an opaque asset ID without overwriting each other’s original bytes. Metadata matching ignores display labels and JSON property/stream order.
+
+## M3 persisted properties and runtime boundary
+
+No wire fields or schema version change. Visual/audio properties and sequence width/height now have validated undoable commands and a shared preview evaluator. `Clip.enabled` also supports an audio-only mute command, preserving the linked video's enabled state and all paired timing. Output aspect derives from sequence dimensions; preview scale is transient. Playback clocks, workers, bitmaps, PCM, AudioContext and source nodes remain outside the manifest. Seeks/playback never change revision or autosave content. Unsupported formats/features are rejected by capability evaluation; saved editing intent is preserved. Images/text, large-file streaming and conservative staged-byte cleanup remain unimplemented; M3 resource release concerns decoded/runtime resources, not destructive original-file GC.

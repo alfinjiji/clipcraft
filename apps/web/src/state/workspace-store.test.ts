@@ -5,7 +5,7 @@ describe('workspace state boundaries', () => {
     const s = createWorkspaceStore().getState();
     expect(s.project.name).toBe('Untitled project');
     expect(s.selectedTimelineItem).toBeNull();
-    expect(s.playbackUi).toEqual({ status: 'unavailable', playheadFrame: 0 });
+    expect(s.playbackUi).toEqual({ status: 'paused', playheadFrame: 0, message: null });
     expect(s).not.toHaveProperty('clips');
     expect(s).not.toHaveProperty('tracks');
   });
@@ -33,14 +33,20 @@ describe('workspace state boundaries', () => {
     expect(store.getState().layout.propertiesOpen).toBe(true);
     expect(store.getState().timelineZoom).toBe(100);
   });
-  it('keeps preview settings and selection transient and isolated between sessions', () => {
+  it('persists output shape while keeping view size and selection isolated between sessions', () => {
     const a = createWorkspaceStore();
     const b = createWorkspaceStore();
     a.getState().setPreviewRatio('9:16');
     a.getState().setPreviewScale('50');
     a.getState().selectTimelineItem('test-selection-id');
-    expect(a.getState().settings).toEqual({ previewRatio: '9:16', previewScale: '50' });
+    expect(a.getState().settings).toEqual({ previewScale: '50' });
     expect(b.getState().selectedTimelineItem).toBeNull();
-    expect(b.getState().settings.previewRatio).toBe('16:9');
+    expect(b.getState().project.sequences[0]!.width).toBe(1920);
+    expect(a.getState().project.sequences[0]!.width).toBe(1080);
+    expect(a.getState().project.sequences[0]!.height).toBe(1920);
+    const revision = a.getState().project.revision;
+    a.getState().setPlayhead(10);
+    a.getState().updatePlayback({ status: 'playing', playheadFrame: 0, message: null });
+    expect(a.getState().project.revision).toBe(revision);
   });
 });

@@ -1,6 +1,6 @@
 # Testing and qualification strategy
 
-M1 supplies Vitest/RTL, Playwright, strict type checking, ESLint, Prettier, boundary checks and CI. M2 executes schema/core/autosave and real browser persistence suites; rendering/playback/export strategies below remain future work. Each milestone's evidence belongs in STATUS.
+M1 supplies Vitest/RTL, Playwright, strict type checking, ESLint, Prettier, boundary checks and CI. M2 executes schema/core/autosave and real browser persistence suites; M3 executes actual decode, composition, PCM and synchronized-preview suites. Export/image/text and the broader fixture strategy below remain future work. Each milestone's executed evidence belongs in STATUS.
 
 ## Layers and tools
 
@@ -13,7 +13,7 @@ M1 supplies Vitest/RTL, Playwright, strict type checking, ESLint, Prettier, boun
 
 ## Deterministic fixture suite
 
-Generate small original assets with pinned native FFmpeg commands when M3 is approved; commit a generation recipe, content hashes, tool/build versions and fixture provenance/license. No copyrighted reference-product media or private footage. Keep routine binaries small; large benchmarks can be generated locally.
+M3 generates small original assets using pinned Mediabunny and actual browser encoders; native FFmpeg is unavailable in this environment. Recipes, content hashes, browser versions and CC0 provenance are committed. Native FFmpeg/ffprobe remains required for independent M4 export verification. No copyrighted reference-product media or private footage. Keep routine binaries small; large benchmarks can be generated locally.
 
 Include a numbered/color-coded CFR clip at 30 FPS; rational 30000/1001 FPS; known VFR timestamps; nonzero source offset and A/V stream offset; B-frames/keyframe seeking; rotated portrait footage; alpha PNG and checkerboard image; stereo pulses at known sample positions; mono and 44.1 kHz audio; AAC priming; overlapping audio/clipping; truncated/unsupported files and missing assets. Use synthetic pulse audio for sync and a tiny licensed font for text metrics. Fixtures must have expected metadata/sample times stored independently of editor output.
 
@@ -44,6 +44,14 @@ Cross-browser qualification tests actual API configurations rather than inferrin
 ## Documentation-only validation
 
 For M0, check all required documents and ADRs exist, Markdown relative links resolve, Git whitespace checks pass, paths and status distinguish plans from implementations, and no app/framework/dependency files were introduced. Review contracts for contradictions between product scope, time mapping, persistence and export. Application tests are not applicable until a runtime is created.
+
+## M3 executed coverage
+
+Unit tests evaluate exact source mapping, boundaries, layers/geometry, PCM resampling/gain/fades/mute/clipping, clock conversion and generation ownership. The unit fake media port exercises only asynchronous ownership, not decoder fidelity. `tests/integration/rendering.test.ts` crosses real editor commands/history, serialized version-1 documents and render/audio plans; it runs with the ordinary Vitest gate.
+
+Real Chrome tests use checked-in VP8/Opus, H.264 CFR/VFR and WAV originals. They verify decoded frame markers/colors, trim/move/gap/split/end selection, layering/transforms/crop/letterboxing, persisted output dimensions, latest-seek cancellation, missing-byte relink, editing during playback, pause/resume/stop/step, actual context suspension, resize, source-limit errors and retry. The isolated lab compares real decoded PCM, differing chunk sizes, mono/stereo/gain/mute/clipping and native OfflineAudioContext output; it instruments actual native decoder closes. Explicit stalled/failing test workers cover recovery only; normal playback uses the real application worker. Tests assert no authoritative document change during playback and no retained sources after project switching.
+
+`scripts/benchmark-preview.mjs` measures normal UI import/seek/three repeated playback cycles with two real video/four audio sources, native cleanup and main-renderer GC heap samples. It records software presentation offset, held-frame excess and actual color-cut lag independently. `scripts/qualify-preview.mjs` reproduces the earlier isolated feasibility exercise and fixture recipe. Run no concurrent workloads during performance sampling; dev and built-artifact browser suites remain separate gates. Exact results and limits are in [STATUS](STATUS.md) and [media qualification](MILESTONE_3_MEDIA.md).
 
 ## Implemented M1 suites
 

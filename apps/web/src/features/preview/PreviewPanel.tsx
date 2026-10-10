@@ -1,16 +1,89 @@
-import { foundationTransport } from '@clipcraft/rendering';
+import { useContext, useEffect, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
+import { PlaybackController, timecode } from '@clipcraft/rendering';
 import { Icon } from '../../components/Icon';
-import { UnavailableButton } from '../../components/UnavailableButton';
-import { useWorkspace } from '../../state/workspace-context';
+import { useWorkspace, WorkspaceContext } from '../../state/workspace-context';
 import { sequenceOf, extent } from '@clipcraft/project-schema';
 import type { AspectRatio } from '@clipcraft/project-schema';
 import type { WorkspaceState } from '../../state/workspace-store';
+import { WorkerPreviewMedia } from '../../services/preview-media';
+
 export function PreviewPanel() {
-  const state = useWorkspace((s) => s);
-  const settings = useWorkspace((s) => s.settings);
-  const setRatio = useWorkspace((s) => s.setPreviewRatio);
-  const setScale = useWorkspace((s) => s.setPreviewScale);
-  const reason = foundationTransport.playback.available ? '' : foundationTransport.playback.reason;
+  const state = useWorkspace((s) => s),
+    store = useContext(WorkspaceContext)!;
+  const canvas = useRef<HTMLCanvasElement>(null),
+    controller = useRef<PlaybackController | null>(null);
+  const [capability] = useState(() =>
+    typeof Worker === 'undefined' ||
+    typeof AudioContext === 'undefined' ||
+    typeof OffscreenCanvas === 'undefined' ||
+    typeof VideoDecoder === 'undefined' ||
+    !window.isSecureContext
+      ? 'Preview requires a secure desktop browser with WebCodecs, worker Canvas 2D and Web Audio.'
+      : null,
+  );
+  const [metrics, setMetrics] = useState('');
+  const decodedMetrics = metrics
+    ? (JSON.parse(metrics) as ReturnType<PlaybackController['diagnostics']>)
+    : null;
+  const seq = sequenceOf(state.project),
+    end = extent(seq);
+  const ratio: AspectRatio | 'custom' =
+    seq.width === seq.height
+      ? '1:1'
+      : Math.abs(seq.width / seq.height - 16 / 9) < 0.001
+        ? '16:9'
+        : Math.abs(seq.width / seq.height - 9 / 16) < 0.001
+          ? '9:16'
+          : 'custom';
+  useEffect(() => {
+    if (!canvas.current) return;
+    if (capability) return;
+    const transport = new PlaybackController(
+      store.getState().project,
+      new WorkerPreviewMedia(),
+      canvas.current,
+      (playbackUi) => {
+        store.getState().updatePlayback(playbackUi);
+      },
+      setMetrics,
+    );
+    controller.current = transport;
+    void transport.seek(store.getState().playbackUi.playheadFrame);
+    const unsubscribe = store.subscribe((next, previous) => {
+      if (!next.ready && previous.ready) transport.pause('Project loading.');
+      if (next.project !== previous.project)
+        transport.setProject(next.project, next.playbackUi.playheadFrame);
+      else if (
+        next.seekSerial !== previous.seekSerial ||
+        next.missingAssets !== previous.missingAssets
+      )
+        void transport.seek(next.playbackUi.playheadFrame);
+    });
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry) return;
+      const width = Math.max(
+        1,
+        Math.min(960, Math.round(entry.contentRect.width * Math.min(window.devicePixelRatio, 2))),
+      );
+      const height = Math.max(
+        1,
+        Math.min(
+          960,
+          Math.round((width * entry.contentRect.height) / Math.max(1, entry.contentRect.width)),
+        ),
+      );
+      transport.resize(width, height);
+    });
+    observer.observe(canvas.current);
+    return () => {
+      unsubscribe();
+      observer.disconnect();
+      transport.dispose();
+      controller.current = null;
+    };
+  }, [store, capability]);
+  const disabled = !end || !state.ready || !!capability;
   return (
     <section className="preview-panel" aria-label="Video preview">
       <div className="panel-heading">
@@ -21,66 +94,131 @@ export function PreviewPanel() {
           </label>
           <select
             id="preview-ratio"
-            value={settings.previewRatio}
-            onChange={(e) => setRatio(e.target.value as AspectRatio)}
-            title="Changes the empty preview shape only; output settings are not implemented."
+            value={ratio}
+            onChange={(e) => state.setPreviewRatio(e.target.value as AspectRatio)}
+            disabled={!state.ready}
+            title="Changes the project output aspect ratio; undoable and saved."
           >
             <option>16:9</option>
             <option>9:16</option>
             <option>1:1</option>
+            {ratio === 'custom' && <option value="custom">Custom</option>}
           </select>
-          <span className="preview-only">Preview only</span>
+          <span className="preview-only">Project output</span>
         </div>
       </div>
       <div className="preview-stage">
         <div
-          className={`preview-frame ratio-${settings.previewRatio.replace(':', '-')} scale-${settings.previewScale}`}
+          className={`preview-frame ratio-${ratio.replace(':', '-')} scale-${state.settings.previewScale}`}
+          style={{ '--frame-ratio': seq.width / seq.height } as CSSProperties}
           data-testid="preview-frame"
         >
           <canvas
-            width={settings.previewRatio === '9:16' ? 360 : 640}
-            height={settings.previewRatio === '16:9' ? 360 : 640}
-            aria-label="Empty video preview canvas"
+            ref={canvas}
+            width={640}
+            height={360}
+            aria-label="Timeline video preview canvas"
             role="img"
           />
-          <div className="preview-message">
-            <Icon name="film" size={32} />
-            <h3>
-              A blank canvas.
-              <br />
-              <span>A story waiting.</span>
-            </h3>
-            <p>
-              Preview will appear here when
-              <br />
-              preview is implemented in M3.
-            </p>
-          </div>
+          {!end && (
+            <div className="preview-message">
+              <Icon name="film" size={32} />
+              <h3>
+                A blank canvas.
+                <br />
+                <span>A story waiting.</span>
+              </h3>
+              <p>Import video or audio, then add it to the timeline.</p>
+            </div>
+          )}
+          {state.playbackUi.status === 'loading' && end > 0 && (
+            <span className="preview-loading">Decoding…</span>
+          )}
         </div>
       </div>
+      <div
+        className="preview-status"
+        role={state.playbackUi.status === 'error' ? 'alert' : 'status'}
+        aria-label="Playback status"
+      >
+        {capability ??
+          state.playbackUi.message ??
+          (end ? state.playbackUi.status : 'Empty timeline')}
+      </div>
+      {decodedMetrics && decodedMetrics.lastClippedSamples > 0 && (
+        <span className="audio-clipping" role="status" aria-label="Audio clipping">
+          Audio peaks clipped in the last chunk. Lower volume.
+        </span>
+      )}
       <div className="preview-transport">
         <span className="timecode" aria-label="Current time and duration">
-          Frame {state.playbackUi.playheadFrame} <span>/ {extent(sequenceOf(state.project))}</span>
+          {timecode(state.playbackUi.playheadFrame, seq.fps)}{' '}
+          <span>/ {timecode(end, seq.fps)}</span>
+          <small>
+            Frame {state.playbackUi.playheadFrame} / {end}
+          </small>
         </span>
         <div className="play-controls">
           <button
-            aria-label="Go to start"
-            onClick={() => state.setPlayhead(0)}
+            aria-label="Stop"
+            disabled={!end}
+            onClick={() => controller.current?.stop()}
             className="icon-button"
           >
-            <Icon name="skip" size={16} />
+            ■
           </button>
-          <UnavailableButton label="Play" reason={reason} className="play-button">
-            <Icon name="play" size={18} />
-          </UnavailableButton>
+          <button
+            aria-label="Previous frame"
+            disabled={disabled}
+            onClick={() => controller.current?.step(-1)}
+            className="icon-button"
+          >
+            ‹
+          </button>
+          <button
+            aria-label={
+              state.playbackUi.status === 'playing' ||
+              (state.playbackUi.status === 'loading' && end)
+                ? 'Pause'
+                : 'Play'
+            }
+            disabled={disabled}
+            onClick={() => {
+              if (state.playbackUi.status === 'playing' || state.playbackUi.status === 'loading')
+                controller.current?.pause();
+              else void controller.current?.play();
+            }}
+            className="play-button"
+            title={
+              capability ??
+              (!end ? 'Add media to the timeline to play.' : 'Play or pause actual timeline media')
+            }
+          >
+            {state.playbackUi.status === 'playing' ||
+            (state.playbackUi.status === 'loading' && end) ? (
+              'Ⅱ'
+            ) : (
+              <Icon name="play" size={18} />
+            )}
+          </button>
+          <button
+            aria-label="Next frame"
+            disabled={disabled}
+            onClick={() => controller.current?.step(1)}
+            className="icon-button"
+          >
+            ›
+          </button>
         </div>
         <label className="sr-only" htmlFor="preview-size">
           Preview size
         </label>
         <select
           id="preview-size"
-          value={settings.previewScale}
-          onChange={(e) => setScale(e.target.value as WorkspaceState['settings']['previewScale'])}
+          value={state.settings.previewScale}
+          onChange={(e) =>
+            state.setPreviewScale(e.target.value as WorkspaceState['settings']['previewScale'])
+          }
         >
           <option value="fit">Fit</option>
           <option value="50">50%</option>
@@ -88,6 +226,14 @@ export function PreviewPanel() {
           <option value="100">100%</option>
         </select>
       </div>
+      <details className="preview-diagnostics">
+        <summary>Preview diagnostics</summary>
+        <pre data-testid="preview-diagnostics">{metrics}</pre>
+        <p>
+          Source decode and scheduling measurements; display/speaker latency is not calibrated.
+          Preview is capped at 960 pixels per axis.
+        </p>
+      </details>
     </section>
   );
 }

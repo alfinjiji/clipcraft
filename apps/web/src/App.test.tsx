@@ -55,7 +55,11 @@ describe('foundation workspace', () => {
     await user.type(input, 'discard me{Escape}');
     await user.tab();
     expect(input).toHaveValue('Morning walk');
-    expect(screen.getByRole('status', { name: 'Save status' })).toHaveTextContent('Not saved');
+    // jsdom has no IndexedDB. Observe the eventual truthful error rather than
+    // assuming these keyboard interactions finish before the autosave debounce.
+    await waitFor(() =>
+      expect(screen.getByRole('status', { name: 'Save status' })).toHaveTextContent('Save failed'),
+    );
   });
   it('supports keyboard tabs, separator resize, and layout reset', async () => {
     const user = setup();
@@ -74,6 +78,9 @@ describe('foundation workspace', () => {
   });
   it('changes preview geometry and zoom, and toggles properties', async () => {
     const user = setup();
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', { name: 'Preview aspect ratio' })).toBeEnabled(),
+    );
     await user.selectOptions(
       screen.getByRole('combobox', { name: 'Preview aspect ratio' }),
       '9:16',

@@ -1,7 +1,7 @@
 import { sequenceOf } from '@clipcraft/project-schema';
-import { useWorkspace } from '../../state/workspace-context';
+import { useWorkspaceDocument } from '../../state/workspace-context';
 export function PropertiesPanel() {
-  const state = useWorkspace((s) => s);
+  const state = useWorkspaceDocument();
   const seq = sequenceOf(state.project);
   const c = seq.clips.find((c) => c.id === state.selectedTimelineItem);
   return (
@@ -107,10 +107,147 @@ export function PropertiesPanel() {
               Unlink A/V
             </button>
           )}
-          <p>
-            Transforms/audio processing are stored as validated defaults; editing these arrives in
-            M3.
-          </p>
+          {c.kind === 'video' && (
+            <fieldset disabled={seq.tracks.find((t) => t.id === c.trackId)?.locked}>
+              <legend>Composition</legend>
+              {(['x', 'y', 'scaleX', 'scaleY', 'rotation', 'opacity'] as const).map((property) => (
+                <label key={property}>
+                  {
+                    {
+                      x: 'Position X',
+                      y: 'Position Y',
+                      scaleX: 'Scale X',
+                      scaleY: 'Scale Y',
+                      rotation: 'Rotation (radians)',
+                      opacity: 'Opacity',
+                    }[property]
+                  }
+                  <input
+                    type="number"
+                    aria-label={
+                      {
+                        x: 'Position X',
+                        y: 'Position Y',
+                        scaleX: 'Scale X',
+                        scaleY: 'Scale Y',
+                        rotation: 'Rotation (radians)',
+                        opacity: 'Opacity',
+                      }[property]
+                    }
+                    step={property === 'x' || property === 'y' ? 1 : 0.1}
+                    defaultValue={c.transform[property]}
+                    key={`${property}-${c.transform[property]}`}
+                    onBlur={(e) => {
+                      if (Number(e.target.value) !== c.transform[property])
+                        state.execute({
+                          type: 'setTransform',
+                          clipId: c.id,
+                          transform: { ...c.transform, [property]: Number(e.target.value) },
+                        });
+                    }}
+                  />
+                </label>
+              ))}
+              <label>
+                Fit
+                <select
+                  aria-label="Clip fit"
+                  value={c.transform.fit}
+                  onChange={(e) =>
+                    state.execute({
+                      type: 'setTransform',
+                      clipId: c.id,
+                      transform: { ...c.transform, fit: e.target.value as 'contain' | 'cover' },
+                    })
+                  }
+                >
+                  <option value="contain">Contain</option>
+                  <option value="cover">Cover</option>
+                </select>
+              </label>
+              {(['left', 'right', 'top', 'bottom'] as const).map((side) => (
+                <label key={side}>
+                  Crop {side}
+                  <input
+                    type="number"
+                    aria-label={`Crop ${side}`}
+                    min="0"
+                    max="0.99"
+                    step="0.05"
+                    defaultValue={c.transform.crop[side]}
+                    key={`${side}-${c.transform.crop[side]}`}
+                    onBlur={(e) => {
+                      if (Number(e.target.value) !== c.transform.crop[side])
+                        state.execute({
+                          type: 'setTransform',
+                          clipId: c.id,
+                          transform: {
+                            ...c.transform,
+                            crop: { ...c.transform.crop, [side]: Number(e.target.value) },
+                          },
+                        });
+                    }}
+                  />
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {c.kind === 'audio' && (
+            <fieldset disabled={seq.tracks.find((t) => t.id === c.trackId)?.locked}>
+              <legend>Audio mix</legend>
+              {(['gainDb', 'fadeInFrames', 'fadeOutFrames'] as const).map((property) => (
+                <label key={property}>
+                  {
+                    {
+                      gainDb: 'Volume (dB)',
+                      fadeInFrames: 'Fade in (frames)',
+                      fadeOutFrames: 'Fade out (frames)',
+                    }[property]
+                  }
+                  <input
+                    type="number"
+                    aria-label={
+                      {
+                        gainDb: 'Volume (dB)',
+                        fadeInFrames: 'Fade in (frames)',
+                        fadeOutFrames: 'Fade out (frames)',
+                      }[property]
+                    }
+                    step={property === 'gainDb' ? 1 : 1}
+                    defaultValue={c.audio[property]}
+                    key={`${property}-${c.audio[property]}`}
+                    onBlur={(e) => {
+                      if (Number(e.target.value) !== c.audio[property])
+                        state.execute({
+                          type: 'setAudio',
+                          clipId: c.id,
+                          audio: { ...c.audio, [property]: Number(e.target.value) },
+                        });
+                    }}
+                  />
+                </label>
+              ))}
+              <label>
+                <input
+                  type="checkbox"
+                  aria-label="Mute clip"
+                  checked={!c.enabled}
+                  onChange={(e) =>
+                    state.execute({
+                      type: 'setAudioEnabled',
+                      clipId: c.id,
+                      enabled: !e.target.checked,
+                    })
+                  }
+                />
+                Mute this clip
+              </label>
+              <p>
+                Mono duplicates to stereo. Tracks sum, then clip at ±1. Linked video never plays its
+                audio twice.
+              </p>
+            </fieldset>
+          )}
         </div>
       ) : (
         <div className="properties-empty">

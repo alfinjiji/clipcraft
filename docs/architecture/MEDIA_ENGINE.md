@@ -1,0 +1,21 @@
+# Media engine implementation
+
+M3 runtime uses pinned Mediabunny 1.61.3 and browser WebCodecs behind public `@clipcraft/media-engine` exports. Neither media-engine nor rendering imports React/Zustand. The app composition root owns import/preview workers; qualification code never enters editor imports.
+
+## Assets and decoding
+
+LocalRepository resolves immutable asset ID + SHA-256 bindings to OPFS File or bounded IndexedDB Blob. It checks metadata/length identity; it does not continuously rehash originals on every seek. A worker accepts only bounded local byte sources, selected stream descriptors and canonical source times from validated projects. Decoder configurations are read from actual bytes and probed/initialized; container names never establish codec support. Missing bytes produce relink guidance; corrupt/unsupported media fails without silently discarding audio.
+
+MediaDecoder pools at most six Inputs keyed by ID/hash and disposes evicted entries. Inputs lazily read compressed data, not whole-asset decoded buffers. Primary video/audio share the same asset origin as inspection. Video requests query actual presentation packets at rational-to-seconds boundaries; microsecond rounding occurs inside the native adapter rather than before demux lookup, which could select the preceding CFR frame. Returned decoded orientation/display geometry is normalized once. The selected packet's PTS keys a 64 MiB/12-image bitmap LRU. A miss prefetches at most six natural frames in 200 ms (fewer for large frames), closes every native sample, and returns a copied bitmap so transferring it cannot detach the cache. Terminal packet duration must be known; ambiguous VFR WebM is rejected. VFR MP4 is qualified by frame identity.
+
+Audio requests cover at most one second and transfer at most two MiB. Fixed one-second source windows include 200 ms bounded pre-roll, at most two MiB decoded window data and an 8 MiB/12-window PCM LRU. Samples outside the needed canonical window are discarded; native samples close in `finally`. Request responses copy cache planes before transfer. This avoids codec restarts at arbitrary request boundaries, corrects Opus chunk artifacts and makes the shared absolute-time resampler independent of chunk size. Audio coverage gaps inside declared streams fail; only linked clips' known out-of-stream portions are silent.
+
+## Protocol, cancellation and ownership
+
+Requests/replies carry version 1, monotonically increasing request ID, immutable project revision and transport generation. The app resolves at most six local byte references, bounds pending RPCs/worker queue to eight, and applies a 15-second deadline. Worker execution is serialized; transferred bitmaps and copied PCM belong to the receiver. Unknown/stale replies close transferred frames. Worker faults, seek/edit/load/cancel terminate the old worker, reject pending promises and clear references. Native worker resources are released by termination; direct sink teardown and explicit Input/bitmap disposal also have real close-counter qualification.
+
+Rendering closes every received bitmap on success/error/stale generation. The controller closes every composed lookahead bitmap when presented, superseded, resized, cancelled or disposed. It stops/disconnects AudioBufferSourceNodes before reanchoring, keeps one AudioContext, and closes it on disposal. No URLs, codecs, PCM, browser handles or clock state enters project JSON. Original stored bytes are preserved; runtime release is independent of conservative byte GC.
+
+## Support and observability
+
+Qualified local environment: Chrome 154.0.8037.97/Linux. Actual fixtures and unsupported cases are recorded in [M3 media evidence](../implementation/MILESTONE_3_MEDIA.md). Runtime diagnostics expose pending/worker counts, decoded-sample open/close balance, pooled Inputs, video/PCM cache bytes, bitmap ownership, actual frame/drop counts, Web Audio state/source count, clipping and clock offsets. Cache byte counts estimate decoded application storage; they exclude browser/GPU/native allocations. Two concurrent video layers and four audio sources are explicit limits; unsupported content is an error. Exports, images/text, larger streaming hashes, destructive asset GC and broader compatibility remain unimplemented.

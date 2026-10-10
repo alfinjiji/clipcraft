@@ -2,18 +2,21 @@
 
 ClipCraft is an independently built, local-first browser video editor for creators. The long-term goal is reliable multi-track editing, synchronized preview, durable local projects, and faithful downloadable video without mandatory paid services.
 
-**Current release: Milestone 2 timeline engine and local persistence.** Real timeline editing and local save/reopen work. Preview playback, image/text import, effects and video export remain unavailable; the player does not simulate rendered output.
+**Current milestone: Milestone 3 media playback and synchronized preview is complete within the authorized video/audio scope.** Real imported video/audio renders from the timeline through Canvas 2D and Web Audio. Image/text import, effects and video export remain unavailable. [Recorded qualification, gates and limits](docs/implementation/STATUS.md).
 
 ## Implemented functionality
 
 - Create/rename projects, add/remove/reorder visual/audio tracks, lock, hide/show and mute/unmute tracks.
-- Bounded import of genuine MP4/WebM/WAV/MP3 video/audio: selected primary stream metadata, SHA-256 identity, verified OPFS bytes with IndexedDB Blob fallback when OPFS is absent. No uploads. Import does not claim every codec can be previewed.
+- Bounded import of qualified VP8/WebM, H.264/MP4, Opus and signed 16-bit PCM WAV: primary stream metadata, actual decoder checks, SHA-256 identity, verified OPFS bytes with IndexedDB Blob fallback when OPFS is absent. No uploads. Unsupported audio is rejected explicitly.
 - Place imported assets at the playhead, with automatic compatible tracks where needed. Video with audio creates linked clips; source offsets remain intact. Empty projects contain no examples or fabricated media.
 - Select, move across compatible tracks, trim start/end, split, duplicate, delete, enable/disable and explicitly unlink clips. Numeric, keyboard and pointer edits use one pure engine, reject overlap/invalid source bounds, and preserve originals.
 - Snapping to valid clip boundaries/playhead/origin (Alt disables), cancellable gesture previews, seek by frame, and view-only zoom anchored at the playhead. A gesture commits once on release.
 - Undo/redo of committed content changes, grouped linked edits and asset placement; stable IDs; 100-transaction/8 MiB history. Selection, zoom and seeking are not content history.
 - Transactional current/prior IndexedDB snapshots, 500 ms autosave, visible unsaved/saving/saved/error status, compare-and-swap tab conflicts, explicit prior recovery, project switching, manifest backup/restore and hash/metadata relink. Restore creates a new project copy; manifests exclude media.
 - Original responsive workspace, accessible navigation/resizers, exact clip properties, validated version-1 manifests and BigInt-backed rational source mapping. A separately built M1 media lab remains available.
+- Real seek/play/pause/stop, previous/next frame, elapsed timecode and exclusive timeline end. Actual presentation timestamps select frames; gaps show the sequence background. Seeks/edits/switches cancel stale decode generations and audio sources.
+- Two simultaneous video layers in track order; position, independent scale, rotation, crop, fit and opacity. Project landscape/portrait/square output shape is undoable and saved; preview size remains a view setting with letterboxing.
+- Four simultaneous audio sources, embedded audio through linked audio clips exactly once, mono/stereo to 48 kHz stereo, volume, clip/track mute and linear fades. AudioContext is the master clock; Play unlocks audio. Hidden tabs, suspended audio and underruns pause visibly. Diagnostics report real decoding, clipping and scheduling counters.
 
 Start with **Import media**, then **Add [file] at playhead**, or add empty tracks. Select a clip to edit its numeric boundaries in Properties. In the timeline: arrows move one frame (Shift: ten); S splits at the seek frame; Delete removes; Ctrl/⌘ D duplicates; Ctrl/⌘ Z undoes (Shift Z/Y redoes); Ctrl/⌘ S saves. Input fields retain normal typing behavior. **Projects** contains create/save/open/recover/backup/restore actions. Download your unsaved manifest before confirmed discard/reopen after a tab conflict.
 
@@ -24,7 +27,7 @@ Use Node.js **24.13.1** (or a compatible Node 24 release) and npm **11.8.0**. En
 ```sh
 git clone https://github.com/alfinjiji/clipcraft.git
 cd clipcraft
-# Check out the foundation branch if it has been published separately.
+# Check out the approved feature branch if it has been published separately.
 nvm use                 # optional if you use nvm
 npm ci
 npm run dev
@@ -40,7 +43,7 @@ npm run dev -- --port 4173           # explicit port, also used by fixture regen
 npm run typecheck                   # strict TS across app, contracts, lab and tests
 npm run lint                        # ESLint, package boundaries, Prettier check
 npm run format                      # format source/config/test files
-npm run test                        # Vitest unit + React component tests
+npm run test                        # unit, component and cross-package integration tests
 npm run build                       # production editor and separate qualification entry
 npm run preview                     # serve built artifacts locally
 npx playwright install chromium     # one-time default E2E browser installation
@@ -55,21 +58,21 @@ On Linux, Playwright may also require `npx playwright install --with-deps chromi
 
 ## Media qualification
 
-Open `/qualification.html` on the dev/preview server. Select the committed [synthetic VP8 fixture](tests/fixtures/blue-vp8.webm), provide a bounded local video, or generate a one-second fixture using a supported encoder. The lab never enters an editor project; ordinary import is a separate bounded metadata/storage adapter. [Findings and limitations](docs/implementation/MEDIA_QUALIFICATION.md), [fixture provenance/regeneration](tests/fixtures/README.md).
+Open `/qualification.html` on the dev/preview server. The lab remains isolated from editor projects. [M1 findings](docs/implementation/MEDIA_QUALIFICATION.md), [M3 qualification and limits](docs/implementation/MILESTONE_3_MEDIA.md), [fixture provenance/regeneration](tests/fixtures/README.md). Reproduce M3 fixture qualification with `PLAYWRIGHT_CHANNEL=chrome node scripts/qualify-preview.mjs` against dev port 4173; run `PLAYWRIGHT_CHANNEL=chrome node scripts/benchmark-preview.mjs` for the short-project benchmark. Set `CLIPCRAFT_BASE_URL` for another server or `CLIPCRAFT_HEADED=1` for visible Chrome.
 
-Actual Linux Chrome 154 tests decoded VP8/WebM and H.264/MP4 video-only samples. AAC encoder probing returned unsupported; Opus probing returned supported but audio output was not exercised. These results do not qualify full video/audio export, performance, all codecs, or all browsers.
+Actual Linux Chrome 154 samples cover VP8/Opus video+audio, H.264 video, VFR MP4, mono 44.1 kHz and stereo 48 kHz PCM WAV, 10/24/30 FPS and 160×90/320×180. Ambiguous terminal WebM durations are rejected. AAC input/MP3/VP9, HDR/wide gamut, unusual camera timing and other browsers are unqualified; AAC encoding is unavailable here. These results do not qualify video export or universal performance.
 
 ## Architecture and repository
 
-React 19.3.0, strict TypeScript 6.0.3, Vite 8.3.4, Tailwind 4.3.3, Zustand 5.0.15; npm workspaces and pinned lockfile. Vitest, React Testing Library, Playwright, ESLint and Prettier validate the foundation. Mediabunny 1.61.3 now also inspects production imports in a worker behind media-engine. Decoding/rendering still live only in the isolated lab; no preview/export engine is connected.
+React 19.3.0, strict TypeScript 6.0.3, Vite 8.3.4, Tailwind 4.3.3, Zustand 5.0.15; npm workspaces and pinned lockfile. Vitest, React Testing Library, Playwright, ESLint and Prettier validate the editor. Mediabunny 1.61.3 stays behind media-engine. App-owned workers decode, rendering evaluates/composes/mixes, and a controller outside React owns Web Audio playback. [ADR 0008](docs/decisions/0008-synchronized-preview.md).
 
 ```text
 apps/web/src/               feature components, workspace state, composition root
 apps/web/qualification/     isolated media exercise and worker, separate HTML entry
 packages/project-schema/   version-1 document, validators, exact rational time
 packages/editor-core/      pure commands, queries/snapping, bounded inverse history
-packages/media-engine/     metadata adapter, asset bindings, snapshots/autosave
-packages/rendering/        unavailable transport/export contract
+packages/media-engine/     stream/sample decoding, bounded frame/PCM caches, asset/storage adapters
+packages/rendering/        shared visual/audio evaluator, Canvas composition, transport clock
 scripts/                   boundary, formatter/qualification/notice tooling
 tests/                     component setup, E2E journeys, tiny original fixture
 docs/                      product, architecture, decisions, evidence and roadmap
@@ -78,15 +81,15 @@ docs/                      product, architecture, decisions, evidence and roadma
 
 Zustand holds one immutable document reference plus transient UI state. Byte resources, workers and storage controllers stay outside the serialized model. The domain engine has no React/browser/codec dependencies. No backend, AI or deployment infrastructure is scaffolded.
 
-M2 imports are limited to 10 MiB/file, 1080p, ten minutes, and mono/stereo audio. Creation uses 30 FPS; validated manifests can specify other supported rational timebases. Only normal-rate editing is enabled. Timed stream metadata is converted once from the library's finite seconds to canonical rational decimals; all subsequent editing is exact. Source-frame selection and VFR decode fidelity belong to M3. Thumbnails, waveforms, transforms/audio-property editing, font/color/codec qualification, playback and export are not implemented. The 500-clip benchmark is a core diagnostic, not a qualified UI performance promise. Orphan bytes are retained conservatively; large-file streaming import and safe staging cleanup are future work.
+Imports remain limited to 10 MiB/file, 1080p, ten minutes, and mono/stereo 44.1/48 kHz audio. Creation uses 30 FPS; validated manifests can specify rational timebases. Only normal-rate editing is enabled. Metadata crosses the library's finite-seconds boundary once; subsequent edits are exact. Preview has a 960-pixel-per-axis cap, a 64 MiB/12-image video cache, an eight-MiB PCM cache and a small composition lookahead queue; native/browser/GPU memory is not covered by those cache budgets. Thumbnails, waveforms, images/text, large-file streaming and video export remain unimplemented. The 500-clip benchmark is a core diagnostic, not a UI performance promise. Orphan bytes remain conservatively retained. Back up originals separately. See [measured performance](docs/implementation/MILESTONE_3_MEDIA.md) for the small qualification workload and limits.
 
 ## Documentation and development status
 
 - [AGENTS](AGENTS.md), [PRODUCT](docs/PRODUCT.md), [SYSTEM](docs/architecture/SYSTEM.md).
-- [TIMELINE](docs/architecture/TIMELINE.md), [RENDERING](docs/architecture/RENDERING.md), [PROJECT_FORMAT](docs/architecture/PROJECT_FORMAT.md).
+- [TIMELINE](docs/architecture/TIMELINE.md), [RENDERING](docs/architecture/RENDERING.md), [MEDIA_ENGINE](docs/architecture/MEDIA_ENGINE.md), [PROJECT_FORMAT](docs/architecture/PROJECT_FORMAT.md).
 - [ROADMAP](docs/implementation/ROADMAP.md), [TESTING](docs/implementation/TESTING.md), [STATUS](docs/implementation/STATUS.md), [M2 report](docs/implementation/MILESTONE_2_PR.md), [RISKS](docs/architecture/RISKS.md).
 - [ADRs](docs/decisions/README.md), [public research](docs/research/REFERENCE_AND_TECHNOLOGY.md), [dependency/license inventory](docs/implementation/DEPENDENCIES.md).
 
-Milestones 0/1 were approved and M2 explicitly authorized. M2 is ready for owner review; M3 has not started. Next: synchronized preview and broader import qualification, after separate authorization. Advanced effects, AI and cloud services remain later work. Use feature branches/conventional commits; do not push or merge without approval.
+Milestones 0–2 were approved; M3 was explicitly authorized from c0d12106592922b88f4df5b1b028aa8d7f799fec. Work is on `feature/milestone-3-media-preview`. M4 is not authorized or started. Export requires separate approval, shared-evaluator parity, encoder/mux validation and the remaining full-MVP image/text work. Advanced effects, AI and cloud services remain later work. Do not push or merge without approval.
 
 The project code license remains an owner decision before public distribution. The tiny synthetic fixture is CC0-1.0. Third-party notices and MPL-covered source remain separately licensed; no Mediabunny source was modified.

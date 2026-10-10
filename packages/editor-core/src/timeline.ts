@@ -8,7 +8,15 @@ import {
   sub,
   normalizeProjectName,
 } from '@clipcraft/project-schema';
-import type { Project, Sequence, Track, Clip, Asset } from '@clipcraft/project-schema';
+import type {
+  Project,
+  Sequence,
+  Track,
+  Clip,
+  Asset,
+  Transform,
+  AudioProperties,
+} from '@clipcraft/project-schema';
 export type Command =
   | { type: 'rename'; name: string }
   | { type: 'registerAsset'; asset: Asset }
@@ -29,7 +37,11 @@ export type Command =
     }
   | { type: 'delete'; clipId: string }
   | { type: 'unlink'; clipId: string }
-  | { type: 'setEnabled'; clipId: string; enabled: boolean };
+  | { type: 'setEnabled'; clipId: string; enabled: boolean }
+  | { type: 'setAudioEnabled'; clipId: string; enabled: boolean }
+  | { type: 'setTransform'; clipId: string; transform: Transform }
+  | { type: 'setAudio'; clipId: string; audio: AudioProperties }
+  | { type: 'sequenceSize'; width: number; height: number };
 export type DocumentPatch = Partial<
   Pick<Project, 'name' | 'assets' | 'sequences' | 'timelineSettings'>
 >;
@@ -97,6 +109,28 @@ export function applyCommand(
       s = rebuilt(s, [...s.clips.filter((c) => !ids.has(c.id)), ...cs]);
     };
     switch (command.type) {
+      case 'sequenceSize':
+        s = { ...s, width: command.width, height: command.height };
+        break;
+      case 'setTransform':
+      case 'setAudio': {
+        const clip = s.clips.find((c) => c.id === command.clipId);
+        assert(clip, 'Clip no longer exists.');
+        editable(s, [clip]);
+        assert(
+          command.type === 'setAudio' ? clip.kind === 'audio' : clip.kind !== 'audio',
+          'Property is incompatible with clip kind.',
+        );
+        replace([
+          {
+            ...clip,
+            ...(command.type === 'setAudio'
+              ? { audio: command.audio }
+              : { transform: command.transform }),
+          },
+        ]);
+        break;
+      }
       case 'rename':
         name = normalizeProjectName(command.name);
         break;
@@ -298,6 +332,13 @@ export function applyCommand(
         const cs = linkedClips(s, command.clipId);
         editable(s, cs);
         replace(cs.map((c) => ({ ...c, enabled: command.enabled })));
+        break;
+      }
+      case 'setAudioEnabled': {
+        const clip = s.clips.find((c) => c.id === command.clipId);
+        assert(clip?.kind === 'audio', 'Mute requires an audio clip.');
+        editable(s, [clip]);
+        replace([{ ...clip, enabled: command.enabled }]);
         break;
       }
     }

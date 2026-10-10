@@ -2,6 +2,7 @@ import { generateFixture } from './fixture';
 import { canEncodeAudio, canEncodeVideo } from 'mediabunny';
 import type { DecodeResponse } from './protocol';
 import './style.css';
+import './preview-api';
 
 const root = document.getElementById('qualification');
 if (!root) throw new Error('Missing qualification root.');

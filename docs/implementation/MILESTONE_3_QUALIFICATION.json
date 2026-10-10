@@ -1,0 +1,645 @@
+{
+  "browser": "154.0.8037.97",
+  "platform": "linux",
+  "source": "Original synthetic Canvas/PCM; CC0-1.0",
+  "results": [
+    {
+      "name": "av-vp8-opus.webm",
+      "bytes": 40087,
+      "sha256": "a2c90da8c943ba258af321af25ef581e8eab9290175bd0102466a955af15d9db",
+      "report": {
+        "video": {
+          "codec": "vp8",
+          "supported": true,
+          "first": 0,
+          "end": 3,
+          "width": 320,
+          "height": 180
+        },
+        "audio": {
+          "codec": "opus",
+          "supported": true,
+          "first": 0,
+          "end": 3
+        },
+        "frames": [
+          {
+            "requested": 0,
+            "pts": 0,
+            "duration": 0.042,
+            "pixel": [
+              236,
+              34,
+              34,
+              255
+            ]
+          },
+          {
+            "requested": 0.05,
+            "pts": 0.042,
+            "duration": 0.041,
+            "pixel": [
+              234,
+              36,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 0.18,
+            "pts": 0.167,
+            "duration": 0.041,
+            "pixel": [
+              238,
+              34,
+              31,
+              255
+            ]
+          },
+          {
+            "requested": 0.9,
+            "pts": 0.875,
+            "duration": 0.042,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 1,
+            "pts": 1,
+            "duration": 0.042,
+            "pixel": [
+              34,
+              221,
+              34,
+              255
+            ]
+          },
+          {
+            "requested": 1.5,
+            "pts": 1.5,
+            "duration": 0.042,
+            "pixel": [
+              34,
+              222,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 2,
+            "pts": 2,
+            "duration": 0.042,
+            "pixel": [
+              35,
+              34,
+              237,
+              255
+            ]
+          },
+          {
+            "requested": 2.95,
+            "pts": 2.917,
+            "duration": 0.041,
+            "pixel": [
+              33,
+              35,
+              239,
+              255
+            ]
+          },
+          {
+            "requested": 0.16,
+            "pts": 0.125,
+            "duration": 0.042,
+            "pixel": [
+              238,
+              33,
+              36,
+              255
+            ]
+          }
+        ],
+        "pcm": [
+          {
+            "requested": 0.5,
+            "pts": 0.5,
+            "duration": 0.0135,
+            "channels": 2,
+            "sampleRate": 48000,
+            "peak": 2.0345869483764863e-34
+          },
+          {
+            "requested": 1.1,
+            "pts": 1.1,
+            "duration": 0.0135,
+            "channels": 2,
+            "sampleRate": 48000,
+            "peak": 0.10028315335512161
+          },
+          {
+            "requested": 2.5,
+            "pts": 2.5,
+            "duration": 0.0135,
+            "channels": 2,
+            "sampleRate": 48000,
+            "peak": 0.0998506098985672
+          },
+          {
+            "requested": 0,
+            "pts": 0,
+            "duration": 0.0135,
+            "channels": 2,
+            "sampleRate": 48000,
+            "peak": 2.0345869483764863e-34
+          }
+        ],
+        "closedVideo": 9,
+        "closedAudio": 4,
+        "inputDisposed": true,
+        "aacEncoder": false
+      },
+      "elapsedMs": 218.1000000089407
+    },
+    {
+      "name": "colors-avc.mp4",
+      "bytes": 10352,
+      "sha256": "393de4eb3d1fe5e215d53776557f789c2cee8cdccdfdabd815fe3996b3f2f13c",
+      "report": {
+        "video": {
+          "codec": "avc1.640c0d",
+          "supported": true,
+          "first": 0,
+          "end": 3,
+          "width": 320,
+          "height": 180
+        },
+        "audio": null,
+        "frames": [
+          {
+            "requested": 0,
+            "pts": 0,
+            "duration": 0.03333333333333333,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 0.05,
+            "pts": 0.03333333333333333,
+            "duration": 0.03333333333333333,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 0.18,
+            "pts": 0.16666666666666666,
+            "duration": 0.03333333333333333,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 0.9,
+            "pts": 0.9,
+            "duration": 0.03333333333333333,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 1,
+            "pts": 1,
+            "duration": 0.03333333333333333,
+            "pixel": [
+              34,
+              222,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 1.5,
+            "pts": 1.5,
+            "duration": 0.03333333333333333,
+            "pixel": [
+              34,
+              222,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 2,
+            "pts": 2,
+            "duration": 0.03333333333333333,
+            "pixel": [
+              33,
+              35,
+              239,
+              255
+            ]
+          },
+          {
+            "requested": 2.95,
+            "pts": 2.933333333333333,
+            "duration": 0.03333333333333333,
+            "pixel": [
+              33,
+              35,
+              239,
+              255
+            ]
+          },
+          {
+            "requested": 0.16,
+            "pts": 0.13333333333333333,
+            "duration": 0.03333333333333333,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          }
+        ],
+        "pcm": [],
+        "closedVideo": 9,
+        "closedAudio": 0,
+        "inputDisposed": true,
+        "aacEncoder": false
+      },
+      "elapsedMs": 89.79999999701977
+    },
+    {
+      "name": "colors-vfr.webm",
+      "bytes": 3234,
+      "sha256": "536f98d09136fa6baa5bef65b3a0c2fb58ac4e66ea1140d41cd345133344c4ce",
+      "report": {
+        "video": {
+          "codec": "vp8",
+          "supported": true,
+          "first": 0,
+          "end": 2.8,
+          "width": 160,
+          "height": 90
+        },
+        "audio": null,
+        "frames": [
+          {
+            "requested": 0,
+            "pts": 0,
+            "duration": 0.04,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 0.05,
+            "pts": 0.04,
+            "duration": 0.12,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 0.18,
+            "pts": 0.16,
+            "duration": 0.08,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 0.9,
+            "pts": 0.75,
+            "duration": 0,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 1,
+            "pts": 1,
+            "duration": 0.2,
+            "pixel": [
+              34,
+              222,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 1.5,
+            "pts": 1.2,
+            "duration": 0.4,
+            "pixel": [
+              34,
+              222,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 2,
+            "pts": 2,
+            "duration": 0.1,
+            "pixel": [
+              33,
+              35,
+              239,
+              255
+            ]
+          },
+          {
+            "requested": 2.95,
+            "pts": 2.8,
+            "duration": 0,
+            "pixel": [
+              33,
+              35,
+              239,
+              255
+            ]
+          },
+          {
+            "requested": 0.16,
+            "pts": 0.16,
+            "duration": 0.08,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          }
+        ],
+        "pcm": [],
+        "closedVideo": 9,
+        "closedAudio": 0,
+        "inputDisposed": true,
+        "aacEncoder": false
+      },
+      "elapsedMs": 46.6000000089407
+    },
+    {
+      "name": "colors-vfr.mp4",
+      "bytes": 2814,
+      "sha256": "e5e6d71bde12158317a318107c5928e0c2ee5bf5c667b760e4a152f172deb0a4",
+      "report": {
+        "video": {
+          "codec": "avc1.640c0c",
+          "supported": true,
+          "first": 0,
+          "end": 3,
+          "width": 160,
+          "height": 90
+        },
+        "audio": null,
+        "frames": [
+          {
+            "requested": 0,
+            "pts": 0,
+            "duration": 0.04,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 0.05,
+            "pts": 0.04,
+            "duration": 0.12,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 0.18,
+            "pts": 0.16,
+            "duration": 0.08,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 0.9,
+            "pts": 0.75,
+            "duration": 0.25,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 1,
+            "pts": 1,
+            "duration": 0.2,
+            "pixel": [
+              34,
+              222,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 1.5,
+            "pts": 1.2,
+            "duration": 0.4,
+            "pixel": [
+              34,
+              222,
+              32,
+              255
+            ]
+          },
+          {
+            "requested": 2,
+            "pts": 2,
+            "duration": 0.1,
+            "pixel": [
+              33,
+              35,
+              239,
+              255
+            ]
+          },
+          {
+            "requested": 2.95,
+            "pts": 2.8,
+            "duration": 0.2,
+            "pixel": [
+              33,
+              35,
+              239,
+              255
+            ]
+          },
+          {
+            "requested": 0.16,
+            "pts": 0.16,
+            "duration": 0.08,
+            "pixel": [
+              238,
+              34,
+              32,
+              255
+            ]
+          }
+        ],
+        "pcm": [],
+        "closedVideo": 9,
+        "closedAudio": 0,
+        "inputDisposed": true,
+        "aacEncoder": false
+      },
+      "elapsedMs": 44.900000005960464
+    },
+    {
+      "name": "mono-44100.wav",
+      "bytes": 264644,
+      "sha256": "d32f0671bae5ade2b497f3dc5e9deb06add60fe3a29da8bec7620e0f05f445ee",
+      "report": {
+        "video": null,
+        "audio": {
+          "codec": "pcm-s16",
+          "supported": true,
+          "first": 0,
+          "end": 3
+        },
+        "frames": [],
+        "pcm": [
+          {
+            "requested": 0.5,
+            "pts": 0.46439909297052157,
+            "duration": 0.046439909297052155,
+            "channels": 1,
+            "sampleRate": 44100,
+            "peak": 0
+          },
+          {
+            "requested": 1.1,
+            "pts": 1.0681179138321995,
+            "duration": 0.046439909297052155,
+            "channels": 1,
+            "sampleRate": 44100,
+            "peak": 0.199981689453125
+          },
+          {
+            "requested": 2.5,
+            "pts": 2.461315192743764,
+            "duration": 0.046439909297052155,
+            "channels": 1,
+            "sampleRate": 44100,
+            "peak": 0.199981689453125
+          },
+          {
+            "requested": 0,
+            "pts": 0,
+            "duration": 0.046439909297052155,
+            "channels": 1,
+            "sampleRate": 44100,
+            "peak": 0
+          }
+        ],
+        "closedVideo": 0,
+        "closedAudio": 4,
+        "inputDisposed": true,
+        "aacEncoder": false
+      },
+      "elapsedMs": 34.6000000089407
+    },
+    {
+      "name": "stereo-48000.wav",
+      "bytes": 576044,
+      "sha256": "31ddc2b7c686098490d4343b4bcc33de21a73e76b4a6c95807d088077a7248ad",
+      "report": {
+        "video": null,
+        "audio": {
+          "codec": "pcm-s16",
+          "supported": true,
+          "first": 0,
+          "end": 3
+        },
+        "frames": [],
+        "pcm": [
+          {
+            "requested": 0.5,
+            "pts": 0.4693333333333333,
+            "duration": 0.042666666666666665,
+            "channels": 2,
+            "sampleRate": 48000,
+            "peak": 0
+          },
+          {
+            "requested": 1.1,
+            "pts": 1.0666666666666667,
+            "duration": 0.042666666666666665,
+            "channels": 2,
+            "sampleRate": 48000,
+            "peak": 0.199981689453125
+          },
+          {
+            "requested": 2.5,
+            "pts": 2.474666666666667,
+            "duration": 0.042666666666666665,
+            "channels": 2,
+            "sampleRate": 48000,
+            "peak": 0.199981689453125
+          },
+          {
+            "requested": 0,
+            "pts": 0,
+            "duration": 0.042666666666666665,
+            "channels": 2,
+            "sampleRate": 48000,
+            "peak": 0
+          }
+        ],
+        "closedVideo": 0,
+        "closedAudio": 4,
+        "inputDisposed": true,
+        "aacEncoder": false
+      },
+      "elapsedMs": 54.29999999701977
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # Preview and export rendering
 
-Status: approved design with qualification gates in M1/M3/M4. M1 includes an isolated real-file decode/display and tiny video-only encode/mux exercise; the editor preview/export pipeline remains unimplemented. [M1 findings](../implementation/MEDIA_QUALIFICATION.md).
+Status: owner-authorized M3 implements real video/audio preview and shared evaluation; final qualification is recorded in [M3 evidence](../implementation/MILESTONE_3_MEDIA.md). M4 export and full-MVP image/text parity remain unimplemented. [M1 historical findings](../implementation/MEDIA_QUALIFICATION.md).
 
 ## Technology evaluation and selection
 
@@ -31,7 +31,7 @@ MVP uses SDR sRGB canvas output and Rec.709 video encoding metadata where suppor
 1. Select the current project revision and play time; build active visual/audio spans.
 2. Prefetch bounded compressed packets and decoded frames/PCM for nearby playback time.
 3. Composite the requested frame; on seek cancel older generations and publish only the latest complete result.
-4. Schedule audio against AudioContext.currentTime, mapping clock origin to timeline origin; use monotonic performance time for silent sequences or unavailable audio after a user-visible failure.
+4. Schedule audio against AudioContext.currentTime, mapping clock origin to timeline origin. M3 uses the same AudioContext clock for silent sequences; unavailable audio activation fails visibly.
 5. Advance video from the master clock; drop late preview frames instead of stretching timeline time. Count/report dropped frames.
 
 Pause stops scheduled sources and retains exact cursor time. Seeking cancels/reset audio schedules and decoders as required, decodes from keyframe, and reanchors the clock. Buffer underrun pauses/rebuffers the transport rather than silently desynchronizing. Resume requires actual buffer availability. User gestures unlock AudioContext; suspended context/background-tab throttling pauses playback and shows state. Seeking is serialized by generation, not a queue of stale pointer positions.
@@ -66,6 +66,20 @@ Start with two active visual decoders, small per-source frame windows and a tota
 
 Every implemented edit must be reflected in export. M3 may deliver a preview-only editor while export is unavailable; M4 must validate the full MVP feature set. M5 features ship only with qualified preview/export implementations or remain unavailable in editable projects. Render tests cover transforms, layer order, hidden tracks, text, cuts, gaps, audio links/fades and export-FPS conversion. See [TESTING](../implementation/TESTING.md).
 
-## M2 boundary
+## M2 boundary (historical)
 
 Projects, source mapping and track visibility/mute/enabled parameters now persist through real commands. The new worker inspects metadata/hashes and stores originals; it never produces player frames or PCM. Playhead seeking updates exact UI state only. The preview canvas stays explicitly unavailable; view aspect/scale do not alter sequence output geometry. No render graph, playback clock, resampler, thumbnail/waveform or export implementation is introduced. The M1 qualification page remains an isolated exercise. M3 must validate the imported stream descriptors and actual sample selection before playback becomes available.
+
+## M3 executable preview contract
+
+`rendering/evaluator.ts` evaluates half-open frame/source plans, ordered layers, composition geometry, audio spans and a version-1 absolute-time linear resampler. Video follows actual PTS, including qualified VFR MP4; the media adapter rejects unknown terminal packet duration. Decoding normalizes orientation once. Crop → contain/cover → independent scale → clockwise radians → translation from sequence center → opacity/source-over is shared. One global scale letterboxes sequence coordinates into the preview. Geometry controls and project dimensions are undoable and saved. Missing/unsupported active content fails visibly instead of being omitted.
+
+`PlaybackController` owns AudioContext as the master for silent and audible projects. A Play gesture resumes it before awaiting media. It pre-mixes up to one second using ≤24,000-sample stereo chunks, anchors playback 60 ms ahead of the running context, and replenishes with bounded source nodes. Timeline/sample positions derive from absolute anchors; no frame-duration accumulation. Pause preserves the continuous cursor, while explicit seeks/steps quantize to edit frames. Stop seeks to zero. Extent is exclusive and displays background. Visibility/context suspension and buffer underrun stop playback with an actionable explanation. A seek/edit/project load stops scheduled sources and terminates the old worker generation; stale results never publish.
+
+Audio clips alone contribute audio, including linked embedded streams. Muted/disabled spans contribute none; linked stream coverage outside its declared interval pads known silence. Missing bytes or PCM inside declared coverage is an error. Mono duplicates to stereo; 44.1 kHz is linearly resampled to 48 kHz; samples use absolute output indexes and shared dB/linear fades. Sum then hard-limit ±1 and expose clipping counts. Constant rational envelope calculations occur once per span, outside the hot sample loop. No HTML media element runs a second soundtrack.
+
+The app-owned worker serializes at most eight requests; decoder pools at most six Inputs. A 64 MiB/12-image video bitmap LRU prefetches at most six natural frames per miss, bounded by source dimensions. The controller prepares four future compositions, retains at most five queued images plus one in flight, and only presents the frame selected by the master clock. This resolves measured decode/composition lag without moving timeline cuts early. Fixed one-second source PCM windows with 200 ms preroll, ≤2 MiB/window/request and an 8 MiB/12-window LRU correct Opus restart artifacts and preserve chunk parity. Receiver transfers copy PCM cache buffers; all VideoSamples/AudioSamples close in `finally`, Inputs dispose on eviction/reset, and transferred/source/composed bitmaps close after presentation, error or cancellation. Native sink teardown can complete asynchronously after iterator return; actual close instrumentation waits for balanced native counters. Decoder/browser/GPU allocations are separate from application cache bounds and the original 128 MiB target is not a measured total-memory guarantee.
+
+Preview limits: two simultaneous video layers, four audio sources, ≤64 audio spans per half-second chunk, ≤960 preview pixels per axis, ≤10 MiB/1080p/ten-minute input. Decode/draw occurs in a worker; shared composition runs on a main-thread offscreen Canvas outside React, then publishes atomically. Document-only panels ignore cursor updates. Sampled video may drop late frames; diagnostics count gaps in presented sequence frames and compare presented identity with the AudioContext timeline. Maximum excess hold beyond a frame interval and actual one-second color-cut lag are measured separately to expose delayed presentations. This is software timing evidence, not physical display/speaker calibration. Short-project measurements do not establish the original 60-second 1080p envelope.
+
+M4 must consume this same evaluator, qualify encoders/destinations and independently decode exports. Images/text/font layout, full-MVP parity, AAC/other codecs and broader browser/camera timing qualification remain explicit prerequisites; no export jobs are implemented in M3.

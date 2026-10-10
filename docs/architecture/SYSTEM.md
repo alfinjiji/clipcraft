@@ -1,6 +1,6 @@
 # System architecture
 
-Status: approved M0 design; M1 foundation and M2 domain/persistence implemented, with M3/M4 media/performance qualification still required. See [ADRs](../decisions/README.md).
+Status: approved design advanced through owner-authorized M3. Decoder, renderer and synchronized preview have recorded local qualification; export and full-MVP image/text remain future work. See [ADRs](../decisions/README.md) and [executed evidence](../implementation/STATUS.md).
 
 ## Structure and module responsibilities
 
@@ -83,6 +83,14 @@ At M1, the four packages exported identity and availability contracts only. Thei
 
 Development and built-preview servers bind to loopback; CI checks the same scripts with pinned versions. There is no application API, sync, cold-start offline cache or runtime export service.
 
-## Current M2 implementation
+## M2 implementation baseline (historical)
 
-The authoritative immutable Project now lives behind an EditorSession; Zustand exposes its single revision reference and transient view/selection state. Schema/core remain browser-independent. media-engine implements metadata inspection and IndexedDB/OPFS repositories; the app owns the import worker, AbortController and autosave/controller lifetimes outside serialized state. Mediabunny is promoted from isolated qualification to a pinned runtime metadata dependency behind media-engine, not a React decoder. The old foundation undo/save/import stubs are removed. Rendering still exposes honest unavailable transport/export. [ADR 0007](../decisions/0007-timeline-and-persistence.md) explains M2 scope changes; M3 is not started.
+The authoritative immutable Project lives behind EditorSession; Zustand exposes one revision reference and transient UI state. Schema/core remain browser-independent. M2 added metadata inspection/storage and app-owned import/autosave lifetimes. [ADR 0007](../decisions/0007-timeline-and-persistence.md) records that milestone's metadata-only boundary.
+
+## M3 media and runtime ownership
+
+media-engine now owns real stream/sample decoding, six pooled byte Inputs, a 64 MiB/12-image video bitmap LRU, fixed one-second PCM windows with pre-roll and an eight-MiB/12-window cache. The app resolves verified local bindings and owns one serial RPC worker per transport generation; request/reply carries version, ID, revision and generation. Transfers give bitmap ownership to rendering and copied PCM ownership to the receiver. Worker/native faults and 15-second deadlines release pending requests; reset terminates the worker. No codec library enters React.
+
+rendering evaluates exact source times, ordered layers, Canvas geometry and absolute-sample audio mixing. A PlaybackController owns its offscreen composition surface, front canvas, AudioContext, bounded source nodes, rAF and generation. React presents controls/status; document-only panels ignore cursor ticks. Timeline/transport UI subscribe to transient frames, with no document revision changes. Seeks, edits, loads and missing-asset relinks invalidate generations; stale results close rather than publish. Resizing changes the preview surface, preserving sequence coordinates and the audio anchor. Missing/unsupported media, context suspension, hidden tabs and underruns are visible states. [ADR 0008](../decisions/0008-synchronized-preview.md), [media contract/evidence](../implementation/MILESTONE_3_MEDIA.md).
+
+The controller prepares four future composed frames but presents only the master clock's current identity. Its queue holds at most five images plus one in flight; superseded/presented images close. Worker cache bytes and composition/source ownership counts are separate from native/GPU memory. [Media engine contract](MEDIA_ENGINE.md).

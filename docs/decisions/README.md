@@ -13,3 +13,4 @@ ADRs 0001–0005 form the owner-approved M0 baseline. ADR 0006 records the owner
 For a significant new choice, add the next numbered ADR with status/date, context, decision, alternatives, consequences and validation/revisit conditions. Supersede old decisions with links; do not erase their rationale. Routine implementation choices belong in feature docs/PRs.
 
 - [0007 Executable timeline and durable revisions](0007-timeline-and-persistence.md) — owner-authorized M2 implementation and bounded media scope adjustment.
+- [0008 Synchronized preview](0008-synchronized-preview.md) — M3 worker ownership, shared composition/audio, bounded pre-roll and master-clock decisions.

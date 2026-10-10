@@ -483,7 +483,47 @@ h2 {
 .play-controls {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 7px;
+}
+.preview-status {
+  font-size: 10px;
+  padding: 5px 14px;
+  color: #b9c3d1;
+  min-height: 24px;
+}
+.audio-clipping {
+  color: #f2c279;
+  font-size: 10px;
+}
+.preview-loading {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  padding: 4px 7px;
+  background: #15191dcc;
+  color: #e0e7ef;
+  font-size: 10px;
+}
+.timecode small {
+  display: block;
+  font-size: 9px;
+  color: #909bad;
+  padding-top: 3px;
+}
+.preview-diagnostics {
+  font-size: 10px;
+  padding: 5px 14px;
+  border-top: 1px solid #22262f;
+  max-height: 160px;
+  overflow: auto;
+}
+.preview-diagnostics pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.preview-transport {
+  padding-inline: 10px;
+  gap: 5px;
 }
 .play-button {
   background: #252a34;

@@ -38,7 +38,11 @@ async function setupClip(page: Page) {
   await page.goto('/');
   await expect(page.getByRole('button', { name: 'Import media', exact: true })).toBeEnabled();
   await page.getByLabel('Choose media file').setInputFiles(fixture);
-  await expect(page.getByRole('button', { name: 'Add blue-vp8.webm at playhead' })).toBeVisible();
+  // Actual configuration probing/first-frame decoding may exceed the default
+  // five-second assertion budget during a full native-media suite.
+  await expect(page.getByRole('button', { name: 'Add blue-vp8.webm at playhead' })).toBeVisible({
+    timeout: 15_000,
+  });
   await page.getByRole('button', { name: 'Add blue-vp8.webm at playhead' }).click();
   await expect(page.getByTestId('timeline-clip')).toHaveCount(1);
   await saved(page);
@@ -89,7 +93,7 @@ test('real import, tracks, edits, history and save/reopen preserve a valid timel
   await expect(page.getByTestId('timeline-clip')).toHaveCount(3);
   expect(await documentOf(page)).toEqual(before);
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
-  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Export video' })).toBeDisabled();
 });
 test('pointer move commits once, Escape cancels, snapping is visible and trim persists', async ({

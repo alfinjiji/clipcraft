@@ -1,6 +1,6 @@
 # Product specification
 
-Status: approved design baseline; M1 foundation and owner-authorized M2 timeline/persistence implemented. Real timeline edits and local snapshots work with bounded video/audio import. Preview/playback/export, image/text import and processing remain later milestones. See implementation STATUS for exact evidence.
+Status: approved design baseline; owner-authorized M3 video/audio preview is implemented and qualified in the recorded local environment, awaiting owner review. Timeline edits/snapshots, bounded imports, Canvas composition and synchronized Web Audio playback work. Image/text import, analysis UI, effects and export remain unimplemented. The M3 task's explicit video/audio acceptance scope is narrower than the original roadmap; remaining full-MVP features still require delivery and parity before release. See implementation STATUS for exact evidence.
 
 ## Users and vision
 

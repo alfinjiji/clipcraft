@@ -15,6 +15,7 @@ import type { ProjectSummary } from '@clipcraft/media-engine';
 import type { Project, Track } from '@clipcraft/project-schema';
 import { readMedia } from '../services/import-media';
 import type { AspectRatio, ClipId } from '@clipcraft/project-schema';
+import type { PlaybackState } from '@clipcraft/rendering';
 
 export const tools = [
   'Media',
@@ -28,7 +29,6 @@ export const tools = [
 export type Tool = (typeof tools)[number];
 export interface WorkspaceState {
   settings: {
-    readonly previewRatio: AspectRatio;
     readonly previewScale: 'fit' | '50' | '75' | '100';
   };
   layout: {
@@ -69,7 +69,9 @@ export interface WorkspaceState {
   reportError: (message: string) => void;
   selectedTool: Tool;
   selectedTimelineItem: ClipId | null;
-  playbackUi: { readonly status: 'unavailable'; readonly playheadFrame: number };
+  playbackUi: PlaybackState;
+  seekSerial: number;
+  updatePlayback: (state: PlaybackState) => void;
   timelineZoom: number;
   renameProject: (name: string) => void;
   selectTool: (tool: Tool) => void;
@@ -153,7 +155,8 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
           ? get().selectedTimelineItem
           : null,
         playbackUi: {
-          status: 'unavailable',
+          status: 'paused',
+          message: null,
           playheadFrame: seekFrame(s, get().playbackUi.playheadFrame),
         },
         saveStatus: failed ? 'error' : 'unsaved',
@@ -195,7 +198,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
         canUndo: false,
         canRedo: false,
         selectedTimelineItem: null,
-        playbackUi: { status: 'unavailable', playheadFrame: 0 },
+        playbackUi: { status: 'paused', playheadFrame: 0, message: null },
         savedRevision: expected,
         saveStatus: dirty ? 'unsaved' : 'saved',
         error: null,
@@ -221,7 +224,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
         }
       });
     return {
-      settings: { previewRatio: '16:9', previewScale: 'fit' },
+      settings: { previewScale: 'fit' },
       layout: { ...initialLayout },
       project: session.project,
       canUndo: false,
@@ -391,8 +394,10 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       },
       setPlayhead: (frame) =>
         set({
+          seekSerial: get().seekSerial + 1,
           playbackUi: {
-            status: 'unavailable',
+            status: 'paused',
+            message: null,
             playheadFrame: seekFrame(sequenceOf(session.project), frame),
           },
         }),
@@ -497,7 +502,9 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
         }),
       selectedTool: 'Media',
       selectedTimelineItem: null,
-      playbackUi: { status: 'unavailable', playheadFrame: 0 },
+      playbackUi: { status: 'paused', playheadFrame: 0, message: null },
+      seekSerial: 0,
+      updatePlayback: (playbackUi) => set({ playbackUi }),
       timelineZoom: 100,
       renameProject: (name) => {
         execute({ type: 'rename', name });
@@ -509,8 +516,15 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
             ? id
             : null,
         }),
-      setPreviewRatio: (previewRatio) =>
-        set((state) => ({ settings: { ...state.settings, previewRatio } })),
+      setPreviewRatio: (previewRatio) => {
+        const [width, height] =
+          previewRatio === '16:9'
+            ? [1920, 1080]
+            : previewRatio === '9:16'
+              ? [1080, 1920]
+              : [1080, 1080];
+        execute({ type: 'sequenceSize', width: width!, height: height! });
+      },
       setPreviewScale: (previewScale) =>
         set((state) => ({ settings: { ...state.settings, previewScale } })),
       setPanelSize: (panel, value) =>

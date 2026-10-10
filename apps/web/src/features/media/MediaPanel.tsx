@@ -1,6 +1,6 @@
 import { useRef } from 'react';
 import { Icon } from '../../components/Icon';
-import { useWorkspace } from '../../state/workspace-context';
+import { useWorkspace, useWorkspaceDocument } from '../../state/workspace-context';
 const content = {
   Media: {
     title: 'Make room for your ideas',
@@ -41,7 +41,7 @@ const content = {
 export function MediaPanel() {
   const tool = useWorkspace((s) => s.selectedTool);
   const item = content[tool];
-  const state = useWorkspace((s) => s);
+  const state = useWorkspaceDocument();
   const input = useRef<HTMLInputElement>(null);
   const assets = state.project.assets.filter(
     (a) => tool !== 'Audio' || a.streams.some((s) => s.kind === 'audio'),
@@ -88,8 +88,8 @@ export function MediaPanel() {
           </button>
           {state.importing && <button onClick={state.cancelImport}>Cancel import</button>}
           <p>
-            Video/audio ≤10 MiB, ≤1080p, ≤10 minutes. Timeline metadata only; preview and export
-            arrive later.
+            VP8/WebM, H.264/MP4, Opus or PCM WAV. ≤10 MiB, ≤1080p, ≤10 minutes. Two video layers /
+            four audio sources; export is not implemented.
           </p>
           {assets.length === 0 && <p>No imported media. Choose your own file to begin.</p>}
           {assets.map((a) => (

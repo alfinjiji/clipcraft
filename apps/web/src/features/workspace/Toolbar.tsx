@@ -2,14 +2,14 @@ import { useState } from 'react';
 import { foundationTransport } from '@clipcraft/rendering';
 import { Icon } from '../../components/Icon';
 import { UnavailableButton } from '../../components/UnavailableButton';
-import { useWorkspace } from '../../state/workspace-context';
+import { useWorkspace, useWorkspaceDocument } from '../../state/workspace-context';
 export function Toolbar() {
   const project = useWorkspace((s) => s.project);
   const rename = useWorkspace((s) => s.renameProject);
   const toggleProperties = useWorkspace((s) => s.toggleProperties);
   const propertiesOpen = useWorkspace((s) => s.layout.propertiesOpen);
   const [draft, setDraft] = useState<string | null>(null);
-  const state = useWorkspace((s) => s);
+  const state = useWorkspaceDocument();
   const [openId, setOpenId] = useState('');
   function commit() {
     rename(draft ?? project.name);

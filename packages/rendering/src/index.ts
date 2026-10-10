@@ -4,11 +4,12 @@ export interface TransportPort {
   readonly playback: Availability;
   readonly export: Availability;
 }
-/** No playback clock or export job is simulated by the foundation. */
+/** Export remains unavailable until M4. Playback availability is checked per real project/browser. */
 export const foundationTransport: TransportPort = {
   playback: {
-    available: false,
-    reason: 'Playback requires the preview engine, which arrives in Milestone 3.',
+    available: true,
   },
   export: { available: false, reason: 'Video export is not implemented yet.' },
 };
+export * from './evaluator';
+export * from './playback';

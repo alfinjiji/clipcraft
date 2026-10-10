@@ -1,6 +1,6 @@
 # Dependency-aware implementation roadmap
 
-M0/M1 were approved and M2 was explicitly authorized. M2 timeline/persistence is delivered for review; M3 is not authorized or started. Every later milestone starts with repository/doc review, a concrete plan and significant tradeoffs, followed by owner approval. Implement features in small vertical slices; completion requires recorded evidence for all exit conditions. Dates and effort estimates are intentionally unset until runtime qualification establishes capacity.
+M0–M2 were approved; the owner explicitly authorized M3 media playback/preview from c0d12106592922b88f4df5b1b028aa8d7f799fec. M3's authorized video/audio scope is complete with recorded qualification and awaits owner review; M4 is not authorized or started. Every later milestone requires owner approval. Completion requires recorded evidence for its authorized exit conditions. Dates and effort estimates remain unset for unqualified future capacity.
 
 Critical path: M0 review → M1 foundation/qualification plan → M2 domain and persistence → M3 import/preview → M4 faithful export → M5 advanced parity → M6 optional inference → M7 production readiness. AI experiments may eventually be isolated, but must not delay or destabilize local editing.
 
@@ -62,6 +62,8 @@ Exit: core/schema/persistence suites pass, no domain dependency on React/browser
 ## M3 — Real media import and synchronized preview
 
 Objective: edit user-selected bytes and show their actual composed content with truthful capability limits.
+
+Owner's M3 request narrows the original feature list below to real video/audio playback, exact seeks/steps, basic transforms, volume/mute, synchronization, cleanup and measurement. The implementation also evaluates the existing crop/rotation/fades. Images/static text/fonts, thumbnails/waveforms and larger streaming import remain undelivered full-MVP dependencies; this milestone's video/audio acceptance does not imply they work. [ADR 0008](../decisions/0008-synchronized-preview.md).
 
 Features: import video/audio/images, metadata, thumbnails/waveforms, byte storage/relink, decoded frame seek/playback, master audio clock, multi-track preview, basic transforms/crop/opacity, static text, gain/fades and aspect ratios.
 
@@ -143,4 +145,4 @@ Exit: owner accepts release checklist and deployment plan. Publishing and option
 
 M0 architecture was committed at 4bfc48e and approved by the owner. M1 foundation is delivered on `feature/milestone-1-foundation`: pinned workspace/tooling, genuine empty editor UI, working transient controls, contract boundaries, isolated media exercise, tests and CI. Exact evidence and limitations are in [STATUS](STATUS.md) and [MEDIA_QUALIFICATION](MEDIA_QUALIFICATION.md).
 
-Recommended next task after M1 review: approve M2's exact-time utilities and version-1 project validation as the first domain slice, then transactional commands/history and persistence. Do not begin M2 in this session.
+M2's domain/persistence is delivered at c0d12106592922b88f4df5b1b028aa8d7f799fec; [historical M2 report](MILESTONE_2_STATUS.md). M3 now qualifies and implements shared video/audio preview; [current evidence](MILESTONE_3_MEDIA.md). Next gate is owner review of M3. Do not start M4 until explicitly approved. Export depends on shared evaluator reuse, independent codec/mux/destination validation, complete supported-feature parity and the remaining image/text/font work for full MVP acceptance.
