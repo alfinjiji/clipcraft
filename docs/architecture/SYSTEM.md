@@ -1,0 +1,78 @@
+# System architecture
+
+Status: selected Milestone 0 design, pending owner review and later measured qualification. See [ADRs](../decisions/README.md).
+
+## Structure and module responsibilities
+
+Use a small npm-workspace monorepo with one deployable browser application. Keep domain rules independent of React and media APIs. Create the following paths only as implemented:
+
+```text
+clipcraft/
+  apps/web/                     React workspace, feature UI, composition root
+  packages/project-schema/      persisted contracts, validation, time utilities
+  packages/editor-core/         timeline commands, queries, history
+  packages/media-engine/        container/codecs, assets, storage, jobs
+  packages/rendering/           visual/audio evaluation, preview/export planning
+  tests/fixtures/               owned deterministic media and provenance
+  tests/integration/            cross-package validation
+  tests/e2e/                    user journeys
+  docs/                         product, architecture, decisions, implementation
+  apps/api/                     future optional Laravel deployment
+  services/ai/                  future optional local inference
+  infrastructure/               future hosting/CI/deployment requirements
+```
+
+Do not create separate `timeline` or `shared` packages initially. Timeline widgets belong under `apps/web/src/features/timeline`; pure timeline semantics belong in editor-core. Extract UI packages only with an independent consumer or demonstrated maintenance benefit.
+
+- project-schema: versioned JSON types, structural/semantic validators, canonical rational arithmetic and IDs. No DOM, React, Zustand, browser I/O, or codec library.
+- editor-core: transactional commands, inverses/history, interval queries, selection-independent edits and snapping candidates. Imports project-schema only.
+- media-engine: AssetRepository, ProjectRepository implementations, metadata/container I/O, decode/encode adapters, capability probes, thumbnail/waveform jobs and resource disposal. Imports project-schema, not editor UI or rendering. Mediabunny remains behind this boundary.
+- rendering: compile immutable project revisions into frame/audio plans; transforms, compositing, gain envelopes, clock and export orchestration. Imports schema/core query APIs; consumes media-engine interfaces without constructing global media services.
+- web: wires services, worker entrypoints, Zustand slices, React features, shortcuts, capability messages, storage status, and download interactions. Project document, transient UI state, and runtime resource state remain separate.
+
+```mermaid
+flowchart TD
+  UI[React workspace and Zustand adapters] --> CORE[editor-core commands and history]
+  UI --> RENDER[rendering evaluator and job controllers]
+  UI --> MEDIA[media-engine asset and persistence adapters]
+  CORE --> SCHEMA[project-schema and exact time]
+  RENDER --> CORE
+  RENDER --> SCHEMA
+  RENDER --> MEDIA
+  MEDIA --> SCHEMA
+  MEDIA --> CODECS[WebCodecs and container adapter]
+  MEDIA --> STORE[IndexedDB and OPFS]
+  RENDER --> CANVAS[Canvas compositor and Web Audio]
+```
+
+## Contracts and dependency control
+
+ProjectRepository loads/saves validated revisions and reports quota/conflict failures. AssetRepository resolves stable asset IDs to byte sources and stores/relinks user-selected bytes. DecoderAdapter returns owned timestamped frames/PCM; EncoderAdapter consumes composed samples with backpressure. CapabilityService returns per-config support plus reasons. FrameEvaluator produces ordered visual instructions; AudioEvaluator produces timed source/gain plans. JobController exposes start, progress, cancellation, completion, and structured failures.
+
+These are planned interfaces; M1 defines UI ports, M2 fixes domain contracts, and M3 qualifies media signatures. Use dependency injection at the application composition root, public package exports, and import-boundary lint checks when tooling exists. Prevent imports into another package's internals. Document ownership of transferable buffers and frames explicitly.
+
+## Data flow
+
+1. User selects a file; validate budgets, inspect streams, probe decoder, store bytes, and register metadata only after successful storage. Generate thumbnails/waveforms asynchronously.
+2. UI dispatches a typed edit; core validates references, source ranges, locks and overlaps, then returns a new revision and undo data atomically.
+3. A debounced persistence adapter commits the revision; UI reports saved only after the transaction succeeds. Runtime URLs/decoders never enter the document.
+4. Preview reads the revision and playhead, evaluates clips, requests frames/PCM, composites visuals and schedules audio. Stale seek results are discarded.
+5. Export freezes a revision, checks all used assets/features and output config, then evaluates the same rules at offline timestamps, encodes and muxes, finalizes, and provides a download only after success.
+
+Edits during export affect the live project, not the job snapshot. Deletion of bytes referenced by an export or history is prohibited until those references are released.
+
+## State and worker communication
+
+Zustand slices contain document revision references and transient selection, panels, zoom, tool and transport state. Keep native resources in injected registries. Playhead ticks use a transport subscription/canvas update rather than re-rendering the whole React tree every frame.
+
+Start with a media worker and an export worker rather than one worker per clip. Messages carry protocol version, request/job ID, project revision, seek generation, bounded payload, and typed result/error. Use transferables where safe; receiving owner must close transferred VideoFrames. Reject malformed messages. AbortSignal at API boundaries maps to cancel messages; stale jobs never publish newer state. Worker crashes release job registries and expose restart/retry.
+
+## Local deployment and future services
+
+MVP runs from a local Vite server or static HTTPS hosting, with local byte sources and no API. Secure-context APIs require HTTPS or a qualified localhost context. The core editing pipeline works without network access while the app is loaded; cold-start offline/PWA caching is a later qualified feature. Never describe a static hosted page as cold-start offline-ready before implementing asset caching.
+
+Self-host app assets and fonts. Cross-origin isolation is not needed for the baseline; a future multithreaded Wasm adapter may require COOP/COEP and must assess embedding/asset compatibility. Add Laravel only for authenticated synchronization, durable cloud asset storage or job orchestration; queue render jobs in isolated workers, not HTTP request handlers. Local AI is independently deployable and optional. No database, Redis, container, or remote render service is initialized in M0.
+
+## Failure boundaries
+
+Project errors must not corrupt saved revisions; failed media imports must not leave visible fake assets; codec failures must not be presented as valid preview/export. Recover worker/context failures by restarting or falling back to the same qualified compositor. A fallback that changes content fidelity is a different unsupported capability, not a silent recovery. See [RISKS](RISKS.md) and [RENDERING](RENDERING.md).

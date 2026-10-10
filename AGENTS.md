@@ -1,0 +1,53 @@
+# ClipCraft engineering instructions
+
+## Purpose and current gate
+
+ClipCraft is an independently built, local-first browser video editor for creators. Prefer free and open-source technology and original code, branding, and assets. Editing must be non-destructive and exported media must reflect every supported edit.
+
+Milestone 0 delivers documentation only. **Do not start Milestone 1, initialize frameworks, install application dependencies, or implement application code until the owner reviews Milestone 0 and authorizes the next milestone.** Read [README](README.md), [product scope](docs/PRODUCT.md), [system design](docs/architecture/SYSTEM.md), and the relevant milestone in [ROADMAP](docs/implementation/ROADMAP.md) before work. Status and evidence live in [STATUS](docs/implementation/STATUS.md).
+
+## Architecture and boundaries
+
+- Prioritize timeline correctness, non-destructive editing, preview accuracy, rendering correctness, performance, extensibility, then UX.
+- React presents state; pure TypeScript domain commands implement edits. Zustand adapts state to UI and must not become a second project model.
+- `project-schema` owns serialized types, validators, versioning, and exact time utilities; `editor-core` owns commands, history, and timeline queries.
+- `media-engine` owns codecs, containers, asset I/O, persistence adapters, and resource lifetimes. `rendering` owns composition and shared audio evaluation. Neither imports React or Zustand.
+- Timeline widgets remain an application feature initially. Create packages only when the documented boundary has an implementation. No generic `shared` dumping ground or premature services.
+- Preview and export evaluate one immutable project snapshot through the same composition rules. Keep capability detection explicit; never assume container support implies codec support.
+- Laravel, native render services, and AI are optional future systems. Basic local editing must never require authentication, a server, a paid API, or a GPU service.
+
+## Coding standards
+
+Use strict TypeScript, explicit public interfaces, discriminated unions, validated external inputs, immutable domain updates, and structured errors. Avoid `any`, circular imports, hidden mutation, floating-point timeline accumulation, and module-level media side effects. Separate components, commands, selectors, workers, and adapters. UI components do not decode media or encode exports.
+
+Sequence boundaries use integer frames; source time and frame rates use canonical rationals. Convert to floating point only at browser/display boundaries. Use half-open intervals throughout. Keep File, Blob, handles, object URLs, decoders, frames, and AudioContext out of serialized project data.
+
+## Real functionality
+
+Never fabricate projects, simulate progress, or add controls that suggest unsupported editing works. A new project starts empty. Fixtures belong in tests; examples, if later added, require explicit labels and user action. Disable unavailable operations with a specific reason or omit them. Playback, persistence, and export successes require actual completed operations. Never silently drop an effect, mute unavailable audio, substitute a codec, or export with missing assets. Document any approximation.
+
+## Testing and performance
+
+Follow [TESTING](docs/implementation/TESTING.md). Test command invariants, inverse operations, source mapping, persistence failures, cancellation, and rendered frames/audio with deterministic owned fixtures. Integration tests must cross real boundaries; mocks alone do not validate media. Run relevant checks, fix failures, and record exact results. No claiming tests passed when tooling or hardware prevented execution.
+
+Keep decoding, hashing, waveform generation, and export off the UI thread where supported. Bound queues and caches by bytes, close media resources, virtualize visible timeline content, cancel stale work, and measure representative hardware. Performance budgets are targets until measured; report hardware/browser and regressions.
+
+## Security and privacy
+
+Treat media, project files, names, metadata, archives, and worker messages as untrusted. Enforce byte/dimension/count/time limits; reject invalid references and prototype keys; render text as text, not HTML. No remote project asset fetches in MVP. No automatic media uploads, analytics containing project content, or secrets in source, logs, fixtures, or commits. Keep local services on loopback with origin restrictions if later introduced. Audit dependency and model licenses before adoption; a permissive wrapper does not license its codecs or weights.
+
+## Development and Git workflow
+
+1. Inspect repository state and relevant docs; preserve unrelated owner changes.
+2. State scope, dependencies, acceptance criteria, and significant tradeoffs before implementation. Obtain the active milestone's required approval; do not reinterpret approval of one milestone as approval of later ones.
+3. Implement a focused vertical slice, test, review the diff, and update docs and status.
+4. Work on `feature/<scope>` branches and use conventional commits. Never push directly to main or merge without explicit approval. Do not discard work, rewrite history, or publish without authorization.
+5. Prepare a focused PR explaining resulting behavior, architecture impact, validation evidence, risks, and limitations. A local PR draft is sufficient when publication is not authorized.
+
+Do not introduce paid dependencies or substantially redesign architecture without owner approval. Do not scaffold all future directories or dependencies. Prefer small, reviewable changes and stable module APIs.
+
+## Definition of Done and documentation
+
+A feature is done only when its acceptance criteria pass, edits survive undo/redo and save/load where applicable, preview/export parity is validated where applicable, failures/cancellation clean up resources, accessibility is checked, and known limits are documented. A milestone is done only when all exit conditions have evidence.
+
+Update architecture docs with changed contracts, PRODUCT with scope, ROADMAP with dependencies, and STATUS with evidence and next gate. Record significant choices in numbered ADRs with alternatives and consequences; supersede decisions rather than silently rewriting history. Keep README commands accurate and distinguish planned functionality from working functionality. Store no machine-specific credentials or private media in documentation.

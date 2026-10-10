@@ -1,0 +1,50 @@
+# Product specification
+
+Status: Milestone 0 design baseline, 2026-10-10. All capabilities below are requirements, not implemented features.
+
+## Users and vision
+
+Primary users are individual creators assembling local footage into short social videos or modest YouTube edits. Secondary users are learners and open-source contributors. Start with desktop editing by a single person; no account or network service should be needed to edit local media. Professional quality here means predictable edits and faithful output, not an early promise of broadcast workflows or unlimited media sizes.
+
+Build an original ClipCraft workspace: top toolbar and project controls, media browser, preview and transport, contextual properties, and multi-track timeline. Accessible keyboard alternatives, visible state, actionable errors, and explicit capability limits take precedence over imitating another product's visual assets.
+
+## Functional requirements and delivery ownership
+
+- FR-01 Workspace (M1): responsive desktop panels, focus order, panel resizing, command interfaces, truthful empty states. Export/import/playback appear only as supported actions or explanatory disabled states.
+- FR-02 Projects (M2–M3): create, rename, save, load, JSON backup, autosave recovery, immutable asset references, missing-media relink. Preserve originals.
+- FR-03 Media (M3): user-selected video/audio/images, metadata, thumbnails, bounded waveform generation, selected audio/video streams, cancellation, format errors, quota-aware asset storage. No silent uploads.
+- FR-04 Timeline (M2): visual and audio tracks; drag/drop and numeric placement; move, trim, split, delete, duplicate; snapping, zoom, playhead, selection, undo/redo, visibility/mute/lock. Source A/V linkage must survive edits.
+- FR-05 Basic video (M3, parity M4): position, uniform/nonuniform scale, rotation, crop, opacity, fit, image/video overlays, and landscape/portrait/square output. Black/silent gaps have defined behavior.
+- FR-06 Audio (M3, parity M4): multiple music/source tracks, gain, linear fades, waveforms, synchronized playback and mixing; deterministic clipping policy.
+- FR-07 Basic text (M3, parity M4): static titles, font family/size/weight/color/alignment, position, and line wrapping. Font availability is validated. Animated text and subtitle authoring come later.
+- FR-08 Export (M4): actual encoding and muxing, selected size/FPS, supported codec/container profiles, progress from real work, cancellation, readable errors, playable download, and fidelity to edits.
+- FR-09 Advanced (M5): constant positive speed, audio speed policy, effects, transitions, filters/color adjustments, keyframes, text animation, masks; variable speed/reverse require additional qualified slices.
+- FR-10 AI (M6): local optional speech recognition, editable captions and subtitle export; investigate segmentation, speech enhancement, and video analysis separately. Suggestions require user application through normal undoable commands.
+- FR-11 Services (post-MVP): optional authentication, sync, remote asset management, rendering jobs, and AI orchestration. Their outage must not stop local editing.
+
+## MVP boundaries: exit of M4
+
+One active sequence per project with fixed rational FPS, integer-frame edits, multiple non-overlapping clips per track, and overlays via separate visual tracks. Support static text, still images, decoded video, linked source audio, separate audio, transforms/crop/opacity, gain/fades, editing operations, persistence/relink, and real export.
+
+Target SDR sRGB/Rec.709 content and normal-rate forward playback. Reject HDR, unsupported multichannel layouts, DRM/encrypted media, and unqualified codecs with clear explanations. No nested sequences, collaborative editing, reverse playback, animated images, speed curves, transitions, GPU effects, AI, 4K guarantee, or mobile support in MVP. Preserve room in the model without showing fake controls.
+
+Proposed qualification envelope: 60-second output, up to 1080p30, two concurrent visual media layers plus static text, four concurrent audio sources, and 500 timeline clips on an 8 GB desktop. This is a benchmark target, not a universal hard limit or a measured guarantee. M3/M4 establish actual limits. Longer YouTube projects remain a later performance target.
+
+Export choices initially include 720p/1080p profiles at 24/25/30 FPS and qualified rational rates. MP4 H.264 + AAC is available only after an exact configuration probe and real encode succeed; offer WebM VP8/VP9 + Opus where qualified. No automatic format substitution. Export FPS conversion samples the same source mapping at output timestamps without changing the sequence's edit grid.
+
+## Nonfunctional requirements
+
+- NFR-01 Correctness: exact edit boundaries, deterministic commands, source preservation, no cumulative frame drift.
+- NFR-02 Fidelity: shared render/audio evaluation; unsupported features block export instead of being dropped.
+- NFR-03 Privacy: local media stays local by default; optional services require explicit user initiation and explain transfers.
+- NFR-04 Durability: saved revisions are transactional, failed saves do not replace valid data, missing bytes are recoverable by relink, JSON backups are portable manifests rather than media backups.
+- NFR-05 Performance: bounded memory, worker queues, cancellation, responsive gestures and measured preview budgets; see TESTING.
+- NFR-06 Compatibility: capability-based support with recorded browser/OS/device configurations; lack of hardware acceleration must be handled, not hidden.
+- NFR-07 Accessibility: labeled controls, visible focus, keyboard editing, contrast, reduced motion, and focus-safe shortcuts.
+- NFR-08 Maintainability/security: module contracts, runtime input validation, license inventory, deterministic fixtures, and documented failure states.
+
+## MVP acceptance scenario
+
+Import two owned test videos, one image, and one audio file; create visual overlays and a static title; move, trim, split, duplicate, undo and redo; set crop/rotation/opacity and audio gain/fades. Save, reload, relink a deliberately missing file, and verify edit equivalence. Play and seek across boundaries. Export a supported profile and independently decode the result to verify dimensions, duration, frame order, composition, text, cuts, and audio timing. Cancel an export and recover without damaging the project. An unsupported codec, denied storage, invalid project, or missing asset must produce an actionable error with no false success.
+
+MVP release requires every M4 exit criterion and this scenario to pass on the declared qualification environment. No prior milestone implies the full editor or export is ready.
