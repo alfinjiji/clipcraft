@@ -219,6 +219,27 @@
       "path": "node_modules/@csstools/css-tokenizer"
     },
     {
+      "name": "@emnapi/core",
+      "version": "1.11.1",
+      "license": "MIT",
+      "scope": "development",
+      "path": "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/core"
+    },
+    {
+      "name": "@emnapi/runtime",
+      "version": "1.11.1",
+      "license": "MIT",
+      "scope": "development",
+      "path": "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/runtime"
+    },
+    {
+      "name": "@emnapi/wasi-threads",
+      "version": "1.2.2",
+      "license": "MIT",
+      "scope": "development",
+      "path": "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@emnapi/wasi-threads"
+    },
+    {
       "name": "@eslint-community/eslint-utils",
       "version": "4.10.1",
       "license": "MIT",
@@ -364,6 +385,13 @@
       "license": "MIT",
       "scope": "development",
       "path": "node_modules/@keyv/serialize"
+    },
+    {
+      "name": "@napi-rs/wasm-runtime",
+      "version": "1.1.4",
+      "license": "MIT",
+      "scope": "development",
+      "path": "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@napi-rs/wasm-runtime"
     },
     {
       "name": "@oxc-project/types",
@@ -625,6 +653,13 @@
       "path": "node_modules/@testing-library/user-event"
     },
     {
+      "name": "@tybys/wasm-util",
+      "version": "0.10.2",
+      "license": "MIT",
+      "scope": "development",
+      "path": "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@tybys/wasm-util"
+    },
+    {
       "name": "@types/aria-query",
       "version": "5.0.4",
       "license": "MIT",
@@ -649,14 +684,14 @@
       "name": "@types/dom-mediacapture-transform",
       "version": "0.1.12",
       "license": "MIT",
-      "scope": "development",
+      "scope": "runtime",
       "path": "node_modules/@types/dom-mediacapture-transform"
     },
     {
       "name": "@types/dom-webcodecs",
       "version": "0.1.13",
       "license": "MIT",
-      "scope": "development",
+      "scope": "runtime",
       "path": "node_modules/@types/dom-webcodecs"
     },
     {
@@ -1594,7 +1629,7 @@
       "name": "mediabunny",
       "version": "1.61.3",
       "license": "MPL-2.0",
-      "scope": "development",
+      "scope": "runtime",
       "path": "node_modules/mediabunny"
     },
     {
@@ -1939,6 +1974,13 @@
       "license": "MIT",
       "scope": "development",
       "path": "node_modules/ts-api-utils"
+    },
+    {
+      "name": "tslib",
+      "version": "2.8.1",
+      "license": "0BSD",
+      "scope": "development",
+      "path": "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/tslib"
     },
     {
       "name": "type-check",

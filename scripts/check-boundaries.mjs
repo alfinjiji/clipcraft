@@ -36,7 +36,8 @@ for (const file of [...(await walk('packages')), ...(await walk('apps/web/src'))
     } else if (
       owner !== 'web' &&
       !specifier.startsWith('.') &&
-      !(file.endsWith('.test.ts') && specifier === 'vitest')
+      !(file.endsWith('.test.ts') && specifier === 'vitest') &&
+      !(owner === 'media-engine' && specifier === 'mediabunny')
     )
       failures.push(`${name}: external dependency ${specifier} in pure contract package`);
     if (specifier.startsWith('.')) {

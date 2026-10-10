@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { App } from './App';
 import { WorkspaceProvider } from './state/WorkspaceProvider';
@@ -41,11 +41,12 @@ describe('foundation workspace', () => {
       expect(screen.getByRole('tab', { name })).toHaveAttribute('aria-selected', 'true');
       expect(screen.getByRole('tabpanel', { name })).toBeInTheDocument();
     }
-    expect(screen.getByRole('button', { name: 'Import media' })).toBeDisabled();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Import media' })).toBeEnabled());
   });
   it('commits a renamed session and cancels an edit with Escape', async () => {
     const user = setup();
     const input = screen.getByRole('textbox', { name: 'Project name' });
+    await waitFor(() => expect(input).toBeEnabled());
     await user.clear(input);
     await user.type(input, 'Morning walk{Enter}');
     expect(input).toHaveValue('Morning walk');

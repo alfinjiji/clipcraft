@@ -2,9 +2,11 @@ import { foundationTransport } from '@clipcraft/rendering';
 import { Icon } from '../../components/Icon';
 import { UnavailableButton } from '../../components/UnavailableButton';
 import { useWorkspace } from '../../state/workspace-context';
+import { sequenceOf, extent } from '@clipcraft/project-schema';
 import type { AspectRatio } from '@clipcraft/project-schema';
 import type { WorkspaceState } from '../../state/workspace-store';
 export function PreviewPanel() {
+  const state = useWorkspace((s) => s);
   const settings = useWorkspace((s) => s.settings);
   const setRatio = useWorkspace((s) => s.setPreviewRatio);
   const setScale = useWorkspace((s) => s.setPreviewScale);
@@ -51,19 +53,23 @@ export function PreviewPanel() {
             <p>
               Preview will appear here when
               <br />
-              media editing is available.
+              preview is implemented in M3.
             </p>
           </div>
         </div>
       </div>
       <div className="preview-transport">
         <span className="timecode" aria-label="Current time and duration">
-          00:00:00:00 <span>/ 00:00:00:00</span>
+          Frame {state.playbackUi.playheadFrame} <span>/ {extent(sequenceOf(state.project))}</span>
         </span>
         <div className="play-controls">
-          <UnavailableButton label="Go to start" reason={reason} className="icon-button">
+          <button
+            aria-label="Go to start"
+            onClick={() => state.setPlayhead(0)}
+            className="icon-button"
+          >
             <Icon name="skip" size={16} />
-          </UnavailableButton>
+          </button>
           <UnavailableButton label="Play" reason={reason} className="play-button">
             <Icon name="play" size={18} />
           </UnavailableButton>

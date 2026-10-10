@@ -4,9 +4,9 @@
 
 ClipCraft is an independently built, local-first browser video editor for creators. Prefer free and open-source technology and original code, branding, and assets. Editing must be non-destructive and exported media must reflect every supported edit.
 
-Milestone 0 was approved and Milestone 1 frontend foundation was explicitly authorized. This repository now contains foundation tooling, an empty workspace and isolated media qualification. **Do not begin Milestone 2, implement the full project/timeline model, or add persistence/preview/export engines until the owner reviews M1 and authorizes M2.** Read [README](README.md), [product scope](docs/PRODUCT.md), [system design](docs/architecture/SYSTEM.md), and the relevant milestone in [ROADMAP](docs/implementation/ROADMAP.md) before work. Status and evidence live in [STATUS](docs/implementation/STATUS.md).
+Milestones 0/1 were approved and Milestone 2 timeline/persistence was explicitly authorized. The repository now has a versioned document, pure timeline commands/history, real editing UI, bounded metadata-only media import and local snapshots. **Do not begin Milestone 3 or implement editor preview/playback/export until the owner reviews M2 and authorizes the next milestone.** Read [README](README.md), [product scope](docs/PRODUCT.md), [system design](docs/architecture/SYSTEM.md), and [ROADMAP](docs/implementation/ROADMAP.md) before work. Evidence lives in [STATUS](docs/implementation/STATUS.md).
 
-Run `npm run typecheck`, `npm run lint`, `npm run test`, `npm run build` and relevant Playwright suites. `npm run lint` checks package boundaries and formatting. Use `npm ci` with the pinned Node/npm toolchain; do not bypass engine checks. Keep `apps/web/qualification` isolated from `apps/web/src`. The small package contracts are not a saved version-1 project or a working timeline/rendering engine.
+Run `npm run typecheck`, `npm run lint`, `npm run test`, `npm run build` and relevant dev/production Playwright suites. Lint checks public package imports and formatting. Use pinned toolchains and `npm ci`; never bypass engine checks. Keep `apps/web/qualification` separate from editor imports. Production metadata inspection belongs to media-engine and an app-owned worker. No decoding occurs in React or pure core; saved manifests contain no native resources.
 
 ## Architecture and boundaries
 

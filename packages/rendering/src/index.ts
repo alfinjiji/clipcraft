@@ -8,7 +8,7 @@ export interface TransportPort {
 export const foundationTransport: TransportPort = {
   playback: {
     available: false,
-    reason: 'Playback requires imported media and the preview engine, which are not available yet.',
+    reason: 'Playback requires the preview engine, which arrives in Milestone 3.',
   },
   export: { available: false, reason: 'Video export is not implemented yet.' },
 };

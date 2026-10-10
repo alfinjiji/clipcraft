@@ -1,6 +1,6 @@
 # Testing and qualification strategy
 
-M1 supplies Vitest/RTL, Playwright, strict type checking, ESLint, Prettier, boundary checks and CI. The strategy below includes future domain/rendering suites; do not confuse those plans with executed foundation tests. Each milestone's evidence belongs in STATUS.
+M1 supplies Vitest/RTL, Playwright, strict type checking, ESLint, Prettier, boundary checks and CI. M2 executes schema/core/autosave and real browser persistence suites; rendering/playback/export strategies below remain future work. Each milestone's evidence belongs in STATUS.
 
 ## Layers and tools
 
@@ -50,3 +50,9 @@ For M0, check all required documents and ADRs exist, Markdown relative links res
 `npm run test` covers state boundaries, normalization, actual empty workspace, all tool tabs, rename/escape, keyboard tab/resize behavior, preview settings, zoom and properties visibility. Playwright covers startup/no page errors, session reset on reload, pointer and keyboard resize, actual preview/zoom geometry, viewports 390/768/1024/1440, worker frame/pixel/cleanup validation, corrupt/oversized media, fixture generation/native playback, H.264 qualification and cancellation with real retry. The cancellation-only branch uses an explicitly stalled test worker; decode/encode/pixel suites use actual APIs. Run `npm run test:e2e:production` after build to exercise emitted worker/page assets, and `npm run test:e2e:headed` for visible-browser qualification. CI runs both dev and production suites.
 
 M1 does not claim project persistence, timeline correctness, audio synchronization, full export validation, hardware acceleration or performance budgets are tested. Those suites await M2–M4 implementations.
+
+## M2 executed coverage
+
+Schema/time/core tests cover half-open intervals, source and trim bounds, mixed rational FPS, 119 repeated splits, atomic links, track flags/locks/removal, compatibility, overlap rollback, snap ties/zoom/validity, inverses, history caps, portable JSON and malicious/unknown manifests. A seeded LCG runs 12 × 80 randomized commands; successful transactions undergo undo/redo equivalence and failed transactions leave content/history unchanged. Autosave tests use delayed writes and failure injection to verify debounce, one-flight/newest-slot CAS chaining and explicit retry.
+
+Real Chrome browser integration crosses imported VP8/WAV metadata, worker hashing, OPFS and actual IndexedDB transactions: editing, keyboard/numeric/pointer movement/trimming/cancel, cross-track drop, save/reload, project switching, manifest backup/restore, corrupt-current recovery, missing-media relink, Blob fallback, injected quota failure and two-tab conflict. Existing responsive and real codec-lab tests continue. Failure injection is labeled; ordinary media/storage journeys use real APIs. Run both dev and production suites. STATUS records results; remote CI is not claimed before publication.

@@ -1,6 +1,6 @@
 # Project format and persistence
 
-Status: approved normative design for version 1; executable document validators/schema are planned for M2. M1 exports only session identity/name normalization, not this persisted schema.
+Status: executable version-1 schema, validation and snapshots implemented in M2. The sections below include later text/effect/media extensions; unsupported records fail safely in this implementation.
 
 ## Document structure
 
@@ -43,3 +43,17 @@ Startup validates the current snapshot; if corrupt, offer the prior valid snapsh
 ## Backup and garbage collection
 
 MVP supports manifest download/upload and relink, alongside local stored bytes; explain that backing up originals separately is necessary. A self-contained archive is future work and must address streaming, path traversal and decompression budgets. Byte deletion requires absence of references in current/prior snapshots, history, live jobs and other projects; no automatic destructive cleanup in MVP. Thumbnails/waveforms are disposable caches keyed by asset hash and algorithm version. Test interrupted import, failed autosave, corrupt snapshots, missing bytes, denied persistence and tab conflicts.
+
+## M2 implementation and version boundary
+
+Public types in `packages/project-schema/src/model.ts` are the executable wire contract. Current asset/clip kinds are video/audio/image; the UI imports/places video/audio only. Text/effects/keyframes/extension bags are not accepted yet and must receive an explicit validated schema evolution before authoring. Unsupported fields/versions fail without rewriting stored bytes; no migration or read-only render capability is claimed. Structural validation checks exact keys, bounds, canonical rationals, unique IDs, full reference graph, track membership/compatibility, overlap, source intervals, linked pairs, fades and 24-hour extent. The parser bounds UTF-8 JSON to 10 MiB and scans nesting before JSON.parse. Names/IDs/array/rational budgets follow the design; native resources and unsafe prototype keys are rejected.
+
+The wire fields `Stream.start/duration` mean common-origin streamStart/streamDuration, and `Clip.rate` means the designed speed rational. `sourceOut` is stored as required by the M2 task, but strictly derived/validated against duration and sourceIn so it cannot disagree. Stream descriptors currently record codec string, oriented dimensions, rotation, pixel-aspect policy, SDR/presentation timing and nullable source FPS; complete decoder configuration, color/PTS qualification and image/text support belong to M3. Library timestamps are converted once from finite decimal seconds to rational strings; integer-frame and rational edits thereafter are exact. This does not claim recovery of finer container timestamps beyond the library's numeric boundary.
+
+`LocalRepository` owns IndexedDB `projects` (current/prior JSON plus CAS revision pointer) and `bindings` (keyed by asset ID + hash; asset metadata and OPFS path or bounded Blob). Writes to projects are transactional, optionally Web-Locks serialized, and always revision-CAS checked. Corrupt current snapshots require explicit prior recovery; corrupt bytes survive until a recovered revision successfully saves. Current/prior pointer IDs and revisions are checked. Autosave waits 500 ms, has one active write and one newest pending slot, and stops after failure until explicit retry. Switching waits for saves and blocks edits during loading; failed saves block switching unless the user explicitly confirms discard/reopen. Browser-close dirty warnings do not attempt asynchronous unload saving.
+
+Imports stage a unique OPFS object, close it, verify byte length and SHA-256 in a worker, then commit its binding before document registration. When OPFS is absent, ≤10 MiB Blobs use IndexedDB. Errors/cancellation before binding leave no visible asset. Unreferenced staged objects/bindings are retained conservatively; destructive orphan cleanup and large-file streaming hashes remain M3 work. No automatic deletion can remove bytes needed by current/prior snapshots or undo. Reopen checks binding/hash identity and byte length; relink verifies both original hash and inspected metadata. It does not continuously rehash every asset at startup.
+
+The Projects menu creates/saves/opens, explicitly recovers prior revisions, downloads manifests (without bytes), and restores validated manifests as new copies to avoid overwriting existing project identities. Missing bindings retain all editing intent, mark media unavailable and offer original-file relink. Storage eviction/denial/quota and other-tab conflicts stay visible; originals and manifests require separate backups.
+
+Per-tab sessionStorage remembers only the active project ID; denial falls back to the newest stored project. It stores no media or authoritative document. Binding identity includes content hash so different restored projects can reuse an opaque asset ID without overwriting each other’s original bytes. Metadata matching ignores display labels and JSON property/stream order.

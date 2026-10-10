@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 
-test('starts with honest empty regions and supports session naming and tools', async ({ page }) => {
+test('starts with honest empty regions and supports persistent naming and tools', async ({
+  page,
+}) => {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto('/');
@@ -17,13 +19,14 @@ test('starts with honest empty regions and supports session naming and tools', a
   await name.press('Escape');
   await name.press('Tab');
   await expect(name).toHaveValue('Weekend film');
-  await expect(page.getByRole('status', { name: 'Save status' })).toContainText('Not saved');
+  await expect(page.getByRole('status', { name: 'Save status' })).toContainText('Saved locally');
   for (const tool of ['Audio', 'Text', 'Captions', 'Transitions', 'Effects', 'Filters', 'Media']) {
     await page.getByRole('tab', { name: tool, exact: true }).click();
     await expect(page.getByRole('tabpanel', { name: tool, exact: true })).toBeVisible();
   }
+  await expect(page.getByRole('status', { name: 'Save status' })).toContainText('Saved locally');
   await page.reload();
-  await expect(name).toHaveValue('Untitled project');
+  await expect(name).toHaveValue('Weekend film');
   expect(errors).toEqual([]);
 });
 

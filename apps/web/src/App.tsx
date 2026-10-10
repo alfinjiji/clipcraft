@@ -10,6 +10,8 @@ import { Icon } from './components/Icon';
 import { useWorkspace } from './state/workspace-context';
 export function App() {
   const layout = useWorkspace((s) => s.layout);
+  const error = useWorkspace((s) => s.error);
+  const clearError = useWorkspace((s) => s.clearError);
   const reset = useWorkspace((s) => s.resetLayout);
   const style = {
     '--media-width': `${layout.mediaWidth}px`,
@@ -22,6 +24,14 @@ export function App() {
         Skip to editor workspace
       </a>
       <Toolbar />
+      {error && (
+        <div className="error-banner" role="alert">
+          {error}
+          <button onClick={clearError} aria-label="Dismiss error">
+            ×
+          </button>
+        </div>
+      )}
       <main id="workspace" className="workspace" tabIndex={-1}>
         <ToolNavigation />
         <MediaPanel />
@@ -38,7 +48,7 @@ export function App() {
         <span>
           <span className="small-dot" />
           Local workspace <span className="footer-divider">/</span>
-          <span>Changes clear on reload</span>
+          <span>Local snapshots · back up your originals</span>
         </span>
         <button type="button" onClick={reset}>
           <Icon name="reset" size={12} />

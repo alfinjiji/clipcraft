@@ -1,6 +1,6 @@
 # Architecture decision records
 
-ADRs 0001–0005 form the owner-approved M0 baseline. ADR 0006 records the owner-authorized M1 implementation boundary. Runtime-dependent assumptions remain qualification gates rather than proven compatibility.
+ADRs 0001–0005 form the owner-approved M0 baseline. ADR 0006 records the owner-authorized M1 boundary; ADR 0007 records the M2 timeline/persistence implementation and bounded import scope. Runtime-dependent assumptions remain qualification gates rather than proven compatibility.
 
 - [0001 Local-first modular monorepo](0001-local-first-monorepo.md)
 - [0002 Exact timeline time and transactional commands](0002-exact-time-and-commands.md)
@@ -11,3 +11,5 @@ ADRs 0001–0005 form the owner-approved M0 baseline. ADR 0006 records the owner
 - [0006 Foundation scope, state and isolated qualification](0006-foundation-scope-and-state.md)
 
 For a significant new choice, add the next numbered ADR with status/date, context, decision, alternatives, consequences and validation/revisit conditions. Supersede old decisions with links; do not erase their rationale. Routine implementation choices belong in feature docs/PRs.
+
+- [0007 Executable timeline and durable revisions](0007-timeline-and-persistence.md) — owner-authorized M2 implementation and bounded media scope adjustment.

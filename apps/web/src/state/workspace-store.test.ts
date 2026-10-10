@@ -1,9 +1,9 @@
 import { describe, it, expect } from 'vitest';
 import { createWorkspaceStore } from './workspace-store';
 describe('workspace state boundaries', () => {
-  it('starts with an actual empty session and no timeline model or simulated transport', () => {
+  it('starts with an actual empty session and a single authoritative empty document and no simulated transport', () => {
     const s = createWorkspaceStore().getState();
-    expect(s.activeProject.name).toBe('Untitled project');
+    expect(s.project.name).toBe('Untitled project');
     expect(s.selectedTimelineItem).toBeNull();
     expect(s.playbackUi).toEqual({ status: 'unavailable', playheadFrame: 0 });
     expect(s).not.toHaveProperty('clips');
@@ -13,10 +13,10 @@ describe('workspace state boundaries', () => {
     const store = createWorkspaceStore();
     store.getState().selectTool('Text');
     store.getState().renameProject('  Summer film  ');
-    expect(store.getState().activeProject.name).toBe('Summer film');
+    expect(store.getState().project.name).toBe('Summer film');
     expect(store.getState().selectedTool).toBe('Text');
     store.getState().renameProject('   ');
-    expect(store.getState().activeProject.name).toBe('Untitled project');
+    expect(store.getState().project.name).toBe('Untitled project');
   });
   it('bounds layout and zoom, handles invalid values, and restores defaults', () => {
     const store = createWorkspaceStore();

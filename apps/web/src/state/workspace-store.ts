@@ -1,6 +1,20 @@
 import { createStore } from 'zustand/vanilla';
-import { normalizeProjectName } from '@clipcraft/project-schema';
-import type { AspectRatio, ClipId, ProjectReference } from '@clipcraft/project-schema';
+import {
+  createProject,
+  sequenceOf,
+  makeClip,
+  floorFrames,
+  validateProject,
+  parseProject,
+  serializeProject,
+} from '@clipcraft/project-schema';
+import { EditorSession, linkedClips, seekFrame } from '@clipcraft/editor-core';
+import type { Command } from '@clipcraft/editor-core';
+import { LocalRepository, Autosaver, sameAssetMetadata } from '@clipcraft/media-engine';
+import type { ProjectSummary } from '@clipcraft/media-engine';
+import type { Project, Track } from '@clipcraft/project-schema';
+import { readMedia } from '../services/import-media';
+import type { AspectRatio, ClipId } from '@clipcraft/project-schema';
 
 export const tools = [
   'Media',
@@ -23,10 +37,39 @@ export interface WorkspaceState {
     readonly timelineHeight: number;
     readonly propertiesOpen: boolean;
   };
-  activeProject: ProjectReference;
+  project: Project;
+  canUndo: boolean;
+  canRedo: boolean;
+  ready: boolean;
+  saveStatus: 'unsaved' | 'saving' | 'saved' | 'error';
+  savedRevision: number | null;
+  error: string | null;
+  projects: ProjectSummary[];
+  missingAssets: string[];
+  importing: boolean;
+  initialize: () => Promise<void>;
+  execute: (command: Command | Command[]) => boolean;
+  undo: () => void;
+  redo: () => void;
+  addTrack: (kind: Track['kind']) => void;
+  addAssetClip: (assetId: string) => void;
+  splitSelected: () => void;
+  duplicateSelected: () => void;
+  deleteSelected: () => void;
+  setPlayhead: (frame: number) => void;
+  save: () => Promise<void>;
+  newProject: () => Promise<void>;
+  openProject: (id: string, recover?: boolean) => Promise<void>;
+  restoreManifest: (text: string) => Promise<void>;
+  reopenStored: () => Promise<void>;
+  downloadManifest: () => void;
+  importMedia: (file: File, relinkId?: string) => Promise<void>;
+  cancelImport: () => void;
+  clearError: () => void;
+  reportError: (message: string) => void;
   selectedTool: Tool;
   selectedTimelineItem: ClipId | null;
-  playbackUi: { readonly status: 'unavailable'; readonly playheadFrame: 0 };
+  playbackUi: { readonly status: 'unavailable'; readonly playheadFrame: number };
   timelineZoom: number;
   renameProject: (name: string) => void;
   selectTool: (tool: Tool) => void;
@@ -53,35 +96,435 @@ function clamp(value: number, min: number, max: number): number {
   return Number.isFinite(value) ? Math.round(Math.min(max, Math.max(min, value))) : min;
 }
 
-export function createWorkspaceStore() {
-  return createStore<WorkspaceState>()((set) => ({
-    settings: { previewRatio: '16:9', previewScale: 'fit' },
-    layout: { ...initialLayout },
-    activeProject: { id: 'local-session', name: 'Untitled project' },
-    selectedTool: 'Media',
-    selectedTimelineItem: null,
-    playbackUi: { status: 'unavailable', playheadFrame: 0 },
-    timelineZoom: 100,
-    renameProject: (name) =>
-      set((state) => ({
-        activeProject: { ...state.activeProject, name: normalizeProjectName(name) },
-      })),
-    selectTool: (selectedTool) => set({ selectedTool }),
-    selectTimelineItem: (selectedTimelineItem) => set({ selectedTimelineItem }),
-    setPreviewRatio: (previewRatio) =>
-      set((state) => ({ settings: { ...state.settings, previewRatio } })),
-    setPreviewScale: (previewScale) =>
-      set((state) => ({ settings: { ...state.settings, previewScale } })),
-    setPanelSize: (panel, value) =>
-      set((state) => ({
-        layout: { ...state.layout, [panel]: clamp(value, bounds[panel][0], bounds[panel][1]) },
-      })),
-    toggleProperties: () =>
-      set((state) => ({
-        layout: { ...state.layout, propertiesOpen: !state.layout.propertiesOpen },
-      })),
-    setTimelineZoom: (value) => set({ timelineZoom: clamp(value, 50, 200) }),
-    resetLayout: () => set({ layout: { ...initialLayout }, timelineZoom: 100 }),
-  }));
+export function createWorkspaceStore(repository = new LocalRepository()) {
+  const fresh = () =>
+    createProject(crypto.randomUUID(), crypto.randomUUID(), new Date().toISOString());
+  let session = new EditorSession(fresh()),
+    saver: Autosaver | null = null,
+    initializing: Promise<void> | null = null,
+    importJob: AbortController | null = null;
+  const date = () => new Date().toISOString();
+  const uid = () => crypto.randomUUID();
+  const store = createStore<WorkspaceState>()((set, get) => {
+    const remember = (id: string) => {
+      try {
+        sessionStorage.setItem('clipcraft-active-project', id);
+      } catch {
+        /* session preference is optional, durable project storage remains authoritative */
+      }
+    };
+    const refresh = () => {
+      void repository
+        .list()
+        .then((projects) => set({ projects }))
+        .catch(() => {});
+    };
+    const startSaver = (expected: number | null) => {
+      saver?.discard();
+      saver = new Autosaver(
+        repository,
+        expected,
+        (revision) => {
+          remember(session.project.id);
+          set({
+            savedRevision: revision,
+            saveStatus: get().project.revision === revision ? 'saved' : 'unsaved',
+          });
+          refresh();
+        },
+        (error) =>
+          set({
+            saveStatus: 'error',
+            error: error instanceof Error ? error.message : String(error),
+          }),
+        500,
+        () => set({ saveStatus: 'saving' }),
+      );
+    };
+    const publish = () => {
+      const p = session.project;
+      const s = sequenceOf(p);
+      const failed = get().saveStatus === 'error';
+      set({
+        project: p,
+        canUndo: session.canUndo,
+        canRedo: session.canRedo,
+        selectedTimelineItem: s.clips.some((c) => c.id === get().selectedTimelineItem)
+          ? get().selectedTimelineItem
+          : null,
+        playbackUi: {
+          status: 'unavailable',
+          playheadFrame: seekFrame(s, get().playbackUi.playheadFrame),
+        },
+        saveStatus: failed ? 'error' : 'unsaved',
+        error: failed ? get().error : null,
+      });
+      if (!saver) startSaver(null);
+      saver!.queue(p);
+    };
+    const execute = (command: Command | Command[]) => {
+      if (!get().ready) {
+        set({ error: 'Wait for project storage to finish loading.' });
+        return false;
+      }
+      const r = session.execute(command, date());
+      if (!r.ok) {
+        set({ error: r.error });
+        return false;
+      }
+      if (r.project !== get().project) publish();
+      return true;
+    };
+    const beforeSwitch = async () => {
+      if (get().importing)
+        throw new Error('Finish or cancel media import before switching projects.');
+      await saver?.flush();
+      if (get().saveStatus === 'error')
+        throw new Error(
+          'Save failed. Download your manifest and resolve the storage error before switching.',
+        );
+    };
+    const accept = async (p: Project, expected: number | null, dirty: boolean) => {
+      const validated = validateProject(p);
+      const missingAssets = await repository.missing(validated);
+      session = new EditorSession(validated);
+      remember(validated.id);
+      startSaver(expected);
+      set({
+        project: session.project,
+        canUndo: false,
+        canRedo: false,
+        selectedTimelineItem: null,
+        playbackUi: { status: 'unavailable', playheadFrame: 0 },
+        savedRevision: expected,
+        saveStatus: dirty ? 'unsaved' : 'saved',
+        error: null,
+        missingAssets,
+      });
+      if (dirty) saver!.queue(p);
+    };
+    const guarded = async (action: () => Promise<void>) => {
+      try {
+        await action();
+      } catch (error) {
+        set({ error: error instanceof Error ? error.message : String(error) });
+      }
+    };
+    const switchProject = (action: () => Promise<void>) =>
+      guarded(async () => {
+        if (!get().ready) throw new Error('Project loading is already in progress.');
+        set({ ready: false });
+        try {
+          await action();
+        } finally {
+          set({ ready: true });
+        }
+      });
+    return {
+      settings: { previewRatio: '16:9', previewScale: 'fit' },
+      layout: { ...initialLayout },
+      project: session.project,
+      canUndo: false,
+      canRedo: false,
+      ready: true,
+      saveStatus: 'unsaved',
+      savedRevision: null,
+      error: null,
+      projects: [],
+      missingAssets: [],
+      importing: false,
+      clearError: () => set({ error: null }),
+      reportError: (message) => set({ error: message }),
+      initialize: () => {
+        if (!initializing) {
+          set({ ready: false });
+          initializing = guarded(async () => {
+            const projects = await repository.list();
+            set({ projects });
+            let remembered: string | null = null;
+            try {
+              remembered = sessionStorage.getItem('clipcraft-active-project');
+            } catch {
+              /* optional */
+            }
+            const selected = projects.find((p) => p.id === remembered) ?? projects[0];
+            if (selected) {
+              const loaded = await repository.load(selected.id);
+              await accept(loaded.project, loaded.storedRevision, false);
+            }
+          }).finally(() => set({ ready: true }));
+        }
+        return initializing;
+      },
+      execute,
+      undo: () => {
+        if (!get().ready) return;
+        const r = session.undo(date());
+        if (r.ok) publish();
+        else set({ error: r.error });
+      },
+      redo: () => {
+        if (!get().ready) return;
+        const r = session.redo(date());
+        if (r.ok) publish();
+        else set({ error: r.error });
+      },
+      addTrack: (kind) => {
+        const s = sequenceOf(session.project);
+        execute({
+          type: 'addTrack',
+          track: {
+            id: uid(),
+            name: `${kind === 'visual' ? 'Video' : 'Audio'} ${s.tracks.filter((t) => t.kind === kind).length + 1}`,
+            kind,
+            visible: true,
+            muted: false,
+            locked: false,
+            clipIds: [],
+          },
+        });
+      },
+      addAssetClip: (assetId) => {
+        try {
+          const s = sequenceOf(session.project);
+          const asset = session.project.assets.find((a) => a.id === assetId);
+          if (!asset) throw new Error('Asset missing.');
+          const video = asset.streams.find((st) => st.kind === 'video'),
+            audio = asset.streams.find((st) => st.kind === 'audio');
+          const primary = video ?? audio;
+          if (!primary) throw new Error('Image placement is deferred.');
+          const duration = floorFrames(primary.duration, s.fps);
+          if (duration < 1) throw new Error('Media is shorter than one timeline frame.');
+          const commands: Command[] = [],
+            clips = [];
+          const group = video && audio ? uid() : null;
+          for (const stream of [video, audio])
+            if (stream) {
+              const kind = stream.kind === 'video' ? 'visual' : 'audio';
+              let track = s.tracks.find(
+                (t) =>
+                  t.kind === kind &&
+                  !t.locked &&
+                  !t.clipIds.some((id) => {
+                    const c = s.clips.find((c) => c.id === id)!;
+                    return (
+                      c.startFrame < get().playbackUi.playheadFrame + duration &&
+                      c.startFrame + c.durationFrames > get().playbackUi.playheadFrame
+                    );
+                  }),
+              );
+              if (!track) {
+                track = {
+                  id: uid(),
+                  name: `${kind === 'visual' ? 'Video' : 'Audio'} ${s.tracks.filter((t) => t.kind === kind).length + 1}`,
+                  kind,
+                  visible: true,
+                  muted: false,
+                  locked: false,
+                  clipIds: [],
+                };
+                commands.push({ type: 'addTrack', track });
+              }
+              const c = makeClip(
+                uid(),
+                asset,
+                stream,
+                track.id,
+                get().playbackUi.playheadFrame,
+                duration,
+                s.fps,
+              );
+              if (video && audio) {
+                c.sourceIn = video.start;
+                c.sourceOut = makeClip(
+                  c.id,
+                  asset,
+                  video,
+                  track.id,
+                  c.startFrame,
+                  duration,
+                  s.fps,
+                ).sourceOut;
+                c.linkGroupId = group;
+              }
+              clips.push(c);
+            }
+          commands.push({ type: 'insert', clips });
+          if (execute(commands)) set({ selectedTimelineItem: clips[0]!.id });
+        } catch (error) {
+          set({ error: String(error) });
+        }
+      },
+      splitSelected: () => {
+        const id = get().selectedTimelineItem;
+        if (id) {
+          const cs = linkedClips(sequenceOf(session.project), id);
+          execute({
+            type: 'split',
+            clipId: id,
+            frame: get().playbackUi.playheadFrame,
+            newIds: cs.map(uid),
+            groupIds: [uid(), uid()],
+          });
+        }
+      },
+      duplicateSelected: () => {
+        const id = get().selectedTimelineItem;
+        if (id) {
+          const cs = linkedClips(sequenceOf(session.project), id);
+          const newIds = cs.map(uid);
+          if (
+            execute({
+              type: 'duplicate',
+              clipId: id,
+              startFrame: cs[0]!.startFrame + cs[0]!.durationFrames,
+              newIds,
+              groupId: cs.length === 2 ? uid() : null,
+            })
+          )
+            set({ selectedTimelineItem: newIds[0]! });
+        }
+      },
+      deleteSelected: () => {
+        const id = get().selectedTimelineItem;
+        if (id) execute({ type: 'delete', clipId: id });
+      },
+      setPlayhead: (frame) =>
+        set({
+          playbackUi: {
+            status: 'unavailable',
+            playheadFrame: seekFrame(sequenceOf(session.project), frame),
+          },
+        }),
+      save: () =>
+        guarded(async () => {
+          if (!saver) startSaver(null);
+          if (get().savedRevision === session.project.revision) return;
+          set({ saveStatus: 'saving' });
+          saver!.queue(session.project);
+          await saver!.flush();
+        }),
+      newProject: () =>
+        switchProject(async () => {
+          await beforeSwitch();
+          await accept(fresh(), null, true);
+          await get().save();
+          refresh();
+        }),
+      openProject: (id, recover = false) =>
+        switchProject(async () => {
+          await beforeSwitch();
+          const loaded = await repository.load(id, recover);
+          await accept(loaded.project, loaded.storedRevision, loaded.recovered);
+          if (loaded.warning) set({ error: loaded.warning });
+        }),
+      reopenStored: () =>
+        switchProject(async () => {
+          if (get().importing) throw new Error('Cancel import first.');
+          const loaded = await repository.load(session.project.id);
+          await accept(loaded.project, loaded.storedRevision, false);
+        }),
+      restoreManifest: (text) =>
+        switchProject(async () => {
+          const p = parseProject(text);
+          await beforeSwitch();
+          await accept(
+            { ...p, id: uid(), revision: 0, createdAt: date(), updatedAt: date() },
+            null,
+            true,
+          );
+          await get().save();
+          refresh();
+        }),
+      downloadManifest: () => {
+        const url = URL.createObjectURL(
+          new Blob([serializeProject(session.project)], { type: 'application/json' }),
+        );
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'project.clipcraft.json';
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      },
+      cancelImport: () => importJob?.abort(),
+      importMedia: (file, relinkId) =>
+        guarded(async () => {
+          if (!get().ready) throw new Error('Wait for project loading.');
+          if (!file.size || file.size > 10 * 1024 * 1024)
+            throw new Error('M2 imports are limited to nonempty video/audio files ≤10 MiB.');
+          if (importJob) throw new Error('Another import is active.');
+          importJob = new AbortController();
+          set({ importing: true, error: null });
+          try {
+            const asset = await readMedia(file, relinkId ?? uid(), importJob.signal);
+            validateProject({
+              ...session.project,
+              assets: relinkId ? session.project.assets : [...session.project.assets, asset],
+            });
+            const verifyHash = async (blob: Blob) =>
+              (
+                await readMedia(
+                  new File([blob], file.name, { type: file.type }),
+                  asset.id,
+                  importJob!.signal,
+                )
+              ).hash;
+            if (importJob.signal.aborted) throw new Error('Media import cancelled.');
+            if (relinkId) {
+              const original = session.project.assets.find((a) => a.id === relinkId);
+              if (!original || original.hash !== asset.hash || !sameAssetMetadata(original, asset))
+                throw new Error(
+                  'Relink rejected: bytes or stream metadata differ from the original.',
+                );
+              await repository.storeAsset(original, file, verifyHash);
+              if (importJob.signal.aborted)
+                throw new Error(
+                  'Media import cancelled after byte storage; binding remains available.',
+                );
+              set({ missingAssets: get().missingAssets.filter((id) => id !== relinkId) });
+            } else {
+              await repository.storeAsset(asset, file, verifyHash);
+              if (importJob.signal.aborted)
+                throw new Error(
+                  'Media import cancelled; unreferenced bytes are retained for safe later recovery.',
+                );
+              execute({ type: 'registerAsset', asset });
+            }
+          } finally {
+            importJob = null;
+            set({ importing: false });
+          }
+        }),
+      selectedTool: 'Media',
+      selectedTimelineItem: null,
+      playbackUi: { status: 'unavailable', playheadFrame: 0 },
+      timelineZoom: 100,
+      renameProject: (name) => {
+        execute({ type: 'rename', name });
+      },
+      selectTool: (selectedTool) => set({ selectedTool }),
+      selectTimelineItem: (id) =>
+        set({
+          selectedTimelineItem: sequenceOf(session.project).clips.some((c) => c.id === id)
+            ? id
+            : null,
+        }),
+      setPreviewRatio: (previewRatio) =>
+        set((state) => ({ settings: { ...state.settings, previewRatio } })),
+      setPreviewScale: (previewScale) =>
+        set((state) => ({ settings: { ...state.settings, previewScale } })),
+      setPanelSize: (panel, value) =>
+        set((state) => ({
+          layout: { ...state.layout, [panel]: clamp(value, bounds[panel][0], bounds[panel][1]) },
+        })),
+      toggleProperties: () =>
+        set((state) => ({
+          layout: { ...state.layout, propertiesOpen: !state.layout.propertiesOpen },
+        })),
+      setTimelineZoom: (value) => set({ timelineZoom: clamp(value, 50, 200) }),
+      resetLayout: () => set({ layout: { ...initialLayout }, timelineZoom: 100 }),
+    };
+  });
+  return store;
 }
 export type WorkspaceStore = ReturnType<typeof createWorkspaceStore>;

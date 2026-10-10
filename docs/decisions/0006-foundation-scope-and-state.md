@@ -19,3 +19,5 @@ Use `/qualification.html` with an independently built page/worker. It imports th
 Initializing the full project schema or pretending to save would move M2 work into the foundation. Duplicating media/timeline arrays in UI would violate the approved boundary. Empty packages add no executable contract; large processing adapters are premature. Putting the lab in the production editor would confuse genuine import/export capabilities with technical experiments.
 
 This release is useful for validating workspace interactions and media feasibility, not editing videos. Tests exercise geometry, accessibility, true unavailable states, actual codec decode/encode and failure recovery. The lab ships as a separate artifact in the local multi-page build; it can be excluded from a future public deployment. M2 supplies the authoritative document/commands/storage behind these ports after approval.
+
+M2 evolution: the owner subsequently authorized the document/commands/storage implementation. [ADR 0007](0007-timeline-and-persistence.md) advances this implementation boundary while preserving M1 history and the approved architecture.

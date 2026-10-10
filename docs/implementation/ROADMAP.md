@@ -1,6 +1,6 @@
 # Dependency-aware implementation roadmap
 
-M0 was approved and M1 was explicitly authorized by the owner. M1 delivers the frontend foundation; M2 is not authorized. Every later milestone starts with repository/doc review, a concrete plan and significant tradeoffs, followed by owner approval. Implement features in small vertical slices; completion requires recorded evidence for all exit conditions. Dates and effort estimates are intentionally unset until runtime qualification establishes capacity.
+M0/M1 were approved and M2 was explicitly authorized. M2 timeline/persistence is delivered for review; M3 is not authorized or started. Every later milestone starts with repository/doc review, a concrete plan and significant tradeoffs, followed by owner approval. Implement features in small vertical slices; completion requires recorded evidence for all exit conditions. Dates and effort estimates are intentionally unset until runtime qualification establishes capacity.
 
 Critical path: M0 review → M1 foundation/qualification plan → M2 domain and persistence → M3 import/preview → M4 faithful export → M5 advanced parity → M6 optional inference → M7 production readiness. AI experiments may eventually be isolated, but must not delay or destabilize local editing.
 
@@ -49,7 +49,7 @@ Objective: make edits correct, non-destructive and durable before connecting com
 
 Features: executable version-1 schema, project/track/clip model, commands and undo/redo, timeline widgets, numeric/keyboard and drag edits, snapping/zoom/playhead, track flags, linked A/V rules, JSON manifest backup and snapshot recovery.
 
-Dependencies: M1 ports/tooling; TIMELINE and PROJECT_FORMAT contracts. Production UI remains empty until real import in M3; synthetic timelines are explicitly labeled development fixtures outside ordinary project flows.
+Dependencies: M1 ports/tooling; TIMELINE and PROJECT_FORMAT contracts. The owner’s M2 definition of done requires real clip placement: bounded video/audio metadata/storage import is brought forward from M3 by ADR 0007. Default projects remain genuinely empty; synthetic fixtures stay in tests.
 
 Tasks: implement canonical rational helpers/validation; project creation; pure interval queries/commands with atomic inverses; immutable history; track UI/gestures; IndexedDB ProjectRepository and asset-binding interfaces; autosave/revision conflict/recovery; manifest import/export and version policy. Add boundary tests before connecting pointer operations.
 
@@ -57,7 +57,7 @@ Tests: unit/property cases for source mapping, splits/trims/collisions/links/loc
 
 Acceptance: approved semantics hold at integer/rational boundaries, invalid edits roll back, drag coalesces, undo/redo is equivalent, save/load/recovery preserves data and storage conflicts/errors are visible.
 
-Exit: core/schema/persistence suites pass, no domain dependency on React/browser codecs, no fake imported media, owner reviews M2.
+Exit: core/schema/persistence suites pass, no domain dependency on React/browser codecs, no fake imported media, owner reviews M2. See STATUS for delivered evidence and remaining M3 media/performance gates.
 
 ## M3 — Real media import and synchronized preview
 

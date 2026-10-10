@@ -1,6 +1,6 @@
 # Product specification
 
-Status: approved M0 design baseline; M1 workspace foundation implemented on 2026-10-10. The functional list below remains the full delivery plan. Only workspace navigation, session naming, layout/preview geometry and zoom are implemented; editing and persistence remain unavailable. See implementation STATUS for evidence.
+Status: approved design baseline; M1 foundation and owner-authorized M2 timeline/persistence implemented. Real timeline edits and local snapshots work with bounded video/audio import. Preview/playback/export, image/text import and processing remain later milestones. See implementation STATUS for exact evidence.
 
 ## Users and vision
 

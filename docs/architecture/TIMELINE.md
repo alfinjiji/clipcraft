@@ -1,6 +1,6 @@
 # Timeline semantics
 
-Status: approved design; the timeline engine and commands remain unimplemented in M1.
+Status: approved semantics implemented in M2 for normal-rate video/audio/image-reference clips; image placement and text/rendering remain future UI/media work.
 
 This contract is independent of pointer coordinates and browser media clocks. Source files are immutable; commands alter references and parameters only.
 
@@ -57,3 +57,11 @@ Ripple is explicitly deferred. Future ripple delete removes an interval across a
 ## Required tests
 
 Boundary/end-exclusive queries; split at first/last invalid boundaries; rational FPS and nonzero sourceIn; repeated splits with no drift; trim extension limits; multi-selection collision rollback; linked A/V edits; locks; duplicate IDs; deterministic snapping; undo/redo equivalence; random valid command sequences with invariant checks. Real frame identity is verified separately in M3/M4 media fixtures.
+
+## M2 executable contract
+
+`project-schema` implements canonical rational seconds and fixed rational FPS; `editor-core` implements typed commands, half-open queries, deterministic valid-candidate snapping and seeking. Commands receive IDs and informational timestamps from callers, never randomize internally. Content commands return a validated revision, description and inverse branch patch. The session freezes revisions, structurally shares unchanged objects, and stores bounded before/after patches only for changed document branches (100 transactions, 8 MiB conservative JSON estimate). This is controlled branch-snapshot history, not a per-pointer log. Undo/redo increments revision while restoring content/IDs; loading resets history. Rejected batches leave both content and history unchanged.
+
+Linked pairs move/trim/split/duplicate/delete together. Lock checks include the partner track. Unlink rejects a standalone audio interval outside its real coverage rather than silently changing its mapping. Track removal confirms populated deletion, including linked partners, and is undoable. Asset byte deletion is not exposed. Placement rounds primary-stream availability down to full sequence frames; linked audio shares the video's interval and preserves its own coverage metadata for future evaluation.
+
+The UI keeps gesture previews separate, validates candidate placements, commits once on release, and cancels on Escape, pointercancel, lost capture or unmount. Numeric/keyboard edits dispatch the same commands. Selection, playhead and zoom live only in transient UI state. Document FPS defaults to 30 at creation; imported 24/25/29.97/etc. sources retain their metadata without moving the sequence grid. Each clip carries validated `sourceOut = sourceIn + frameTime(durationFrames) * rate`; no rounded offset accumulation. M3 must qualify actual presentation-interval frame selection, especially VFR, B frames and audio padding. Performance evidence is in STATUS; UI virtualization and large-scale interaction qualification remain open.

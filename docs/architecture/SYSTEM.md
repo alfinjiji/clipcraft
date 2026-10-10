@@ -1,6 +1,6 @@
 # System architecture
 
-Status: approved M0 design; M1 foundation implemented, with later media/performance qualification still required. See [ADRs](../decisions/README.md).
+Status: approved M0 design; M1 foundation and M2 domain/persistence implemented, with M3/M4 media/performance qualification still required. See [ADRs](../decisions/README.md).
 
 ## Structure and module responsibilities
 
@@ -79,6 +79,10 @@ Project errors must not corrupt saved revisions; failed media imports must not l
 
 ## M1 implementation boundary
 
-The four packages now export identity and availability contracts only. Their future responsibilities above remain unchanged. The browser app has per-feature components and a per-provider Zustand store; no serialized timeline model or native resource registry is implemented. Session name changes are honest unsaved identity updates; preview shape/scale and timeline zoom are transient geometry settings. `apps/web/qualification` is a separate page/worker build entry and is excluded from editor imports by boundary checks. [ADR 0006](../decisions/0006-foundation-scope-and-state.md).
+At M1, the four packages exported identity and availability contracts only. Their future responsibilities above remain unchanged. The browser app has per-feature components and a per-provider Zustand store; no serialized timeline model or native resource registry is implemented. Session name changes are honest unsaved identity updates; preview shape/scale and timeline zoom are transient geometry settings. `apps/web/qualification` is a separate page/worker build entry and is excluded from editor imports by boundary checks. [ADR 0006](../decisions/0006-foundation-scope-and-state.md).
 
 Development and built-preview servers bind to loopback; CI checks the same scripts with pinned versions. There is no application API, sync, cold-start offline cache or runtime export service.
+
+## Current M2 implementation
+
+The authoritative immutable Project now lives behind an EditorSession; Zustand exposes its single revision reference and transient view/selection state. Schema/core remain browser-independent. media-engine implements metadata inspection and IndexedDB/OPFS repositories; the app owns the import worker, AbortController and autosave/controller lifetimes outside serialized state. Mediabunny is promoted from isolated qualification to a pinned runtime metadata dependency behind media-engine, not a React decoder. The old foundation undo/save/import stubs are removed. Rendering still exposes honest unavailable transport/export. [ADR 0007](../decisions/0007-timeline-and-persistence.md) explains M2 scope changes; M3 is not started.

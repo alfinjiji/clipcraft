@@ -1,17 +1,16 @@
 import { useState } from 'react';
-import { createFoundationCommands } from '@clipcraft/editor-core';
-import { foundationSaveState } from '@clipcraft/media-engine';
 import { foundationTransport } from '@clipcraft/rendering';
 import { Icon } from '../../components/Icon';
 import { UnavailableButton } from '../../components/UnavailableButton';
 import { useWorkspace } from '../../state/workspace-context';
 export function Toolbar() {
-  const project = useWorkspace((s) => s.activeProject);
+  const project = useWorkspace((s) => s.project);
   const rename = useWorkspace((s) => s.renameProject);
   const toggleProperties = useWorkspace((s) => s.toggleProperties);
   const propertiesOpen = useWorkspace((s) => s.layout.propertiesOpen);
   const [draft, setDraft] = useState<string | null>(null);
-  const commands = createFoundationCommands(project);
+  const state = useWorkspace((s) => s);
+  const [openId, setOpenId] = useState('');
   function commit() {
     rename(draft ?? project.name);
     setDraft(null);
@@ -36,6 +35,7 @@ export function Toolbar() {
         </label>
         <input
           id="project-name"
+          disabled={!state.ready}
           value={draft ?? project.name}
           maxLength={120}
           onChange={(e) => setDraft(e.target.value)}
@@ -55,26 +55,114 @@ export function Toolbar() {
         className="save-status"
         role="status"
         aria-label="Save status"
-        title={foundationSaveState.explanation}
+        title="Browser storage can be cleared. Download a manifest and back up original media."
       >
         <span className="status-dot" />
-        Not saved<span className="save-detail"> · session only</span>
+        {state.saveStatus === 'saved'
+          ? 'Saved locally'
+          : state.saveStatus === 'saving'
+            ? 'Saving…'
+            : state.saveStatus === 'error'
+              ? 'Save failed'
+              : 'Not saved'}
       </span>
       <div className="toolbar-actions">
-        <UnavailableButton
-          label="Undo"
-          reason={commands.undo.available ? '' : commands.undo.reason}
+        <button
+          aria-label="Undo"
           className="icon-button"
+          disabled={!state.canUndo}
+          onClick={state.undo}
         >
           <Icon name="undo" />
-        </UnavailableButton>
-        <UnavailableButton
-          label="Redo"
-          reason={commands.redo.available ? '' : commands.redo.reason}
+        </button>
+        <button
+          aria-label="Redo"
           className="icon-button"
+          disabled={!state.canRedo}
+          onClick={state.redo}
         >
           <Icon name="redo" />
-        </UnavailableButton>
+        </button>
+        <details className="project-menu">
+          <summary>Projects</summary>
+          <div>
+            <button
+              disabled={!state.ready || state.importing}
+              onClick={() => void state.newProject()}
+            >
+              New project
+            </button>
+            <button onClick={() => void state.save()}>Save project</button>
+            <label>
+              Stored project
+              <select
+                aria-label="Stored project"
+                value={openId}
+                onChange={(e) => setOpenId(e.target.value)}
+              >
+                <option value="">Choose project</option>
+                {state.projects.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              disabled={!openId || state.importing}
+              onClick={() => void state.openProject(openId)}
+            >
+              Open project
+            </button>
+            <button
+              disabled={!openId || state.importing}
+              onClick={() => void state.openProject(openId, true)}
+            >
+              Recover prior snapshot
+            </button>
+            <button onClick={state.downloadManifest}>Download manifest</button>
+            {state.saveStatus === 'error' && (
+              <button
+                onClick={() => {
+                  if (
+                    window.confirm(
+                      'Discard unsaved changes and reopen the stored project? Download a manifest first to retain your edits.',
+                    )
+                  )
+                    void state.reopenStored();
+                }}
+              >
+                Discard unsaved and reopen
+              </button>
+            )}
+            <label>
+              Restore manifest
+              <input
+                aria-label="Restore manifest"
+                type="file"
+                accept=".json"
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (f) {
+                    if (f.size > 10 * 1024 * 1024) {
+                      state.reportError('Manifest exceeds the 10 MiB import limit.');
+                      return;
+                    }
+                    void f
+                      .text()
+                      .then(state.restoreManifest)
+                      .catch((error) => state.reportError(String(error)));
+                  }
+                }}
+              />
+            </label>
+            <p>
+              Manifests exclude media. Keep original files and backups; browser storage can be
+              cleared.
+            </p>
+          </div>
+        </details>
         <span className="toolbar-divider" />
         <button
           className="icon-button inspector-toggle"

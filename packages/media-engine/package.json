@@ -10,6 +10,7 @@
     }
   },
   "dependencies": {
-    "@clipcraft/project-schema": "0.1.0"
+    "@clipcraft/project-schema": "0.1.0",
+    "mediabunny": "1.61.3"
   }
 }

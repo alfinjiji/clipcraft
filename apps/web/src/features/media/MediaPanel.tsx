@@ -1,6 +1,5 @@
-import { foundationAssets } from '@clipcraft/media-engine';
+import { useRef } from 'react';
 import { Icon } from '../../components/Icon';
-import { UnavailableButton } from '../../components/UnavailableButton';
 import { useWorkspace } from '../../state/workspace-context';
 const content = {
   Media: {
@@ -42,6 +41,11 @@ const content = {
 export function MediaPanel() {
   const tool = useWorkspace((s) => s.selectedTool);
   const item = content[tool];
+  const state = useWorkspace((s) => s);
+  const input = useRef<HTMLInputElement>(null);
+  const assets = state.project.assets.filter(
+    (a) => tool !== 'Audio' || a.streams.some((s) => s.kind === 'audio'),
+  );
   return (
     <section
       id="tool-panel"
@@ -57,27 +61,72 @@ export function MediaPanel() {
       {tool === 'Media' && (
         <div className="library-toolbar">
           <span className="library-active">
-            Project media <span>0</span>
+            Project media <span>{state.project.assets.length}</span>
           </span>
         </div>
       )}
-      <div className="library-empty">
-        <div className="empty-library-icon">
-          <Icon name={item.icon} size={28} />
-        </div>
-        <h3>{item.title}</h3>
-        <p>{item.description}</p>
-        {tool === 'Media' && (
-          <UnavailableButton
-            label="Import media"
-            reason={foundationAssets.importAvailability.reason}
+      {tool === 'Media' || tool === 'Audio' ? (
+        <div className="asset-library">
+          <input
+            ref={input}
+            className="sr-only"
+            type="file"
+            aria-label="Choose media file"
+            accept=".mp4,.webm,.wav,.mp3"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) void state.importMedia(f);
+            }}
+          />
+          <button
             className="import-button"
+            disabled={!state.ready || state.importing}
+            onClick={() => input.current?.click()}
           >
-            <Icon name="plus" size={16} />
             Import media
-          </UnavailableButton>
-        )}
-      </div>
+          </button>
+          {state.importing && <button onClick={state.cancelImport}>Cancel import</button>}
+          <p>
+            Video/audio ≤10 MiB, ≤1080p, ≤10 minutes. Timeline metadata only; preview and export
+            arrive later.
+          </p>
+          {assets.length === 0 && <p>No imported media. Choose your own file to begin.</p>}
+          {assets.map((a) => (
+            <article className="asset-card" key={a.id}>
+              <strong>{a.name}</strong>
+              <span>{a.streams.map((s) => s.kind + ' / ' + s.codec).join(' · ')}</span>
+              {state.missingAssets.includes(a.id) ? (
+                <>
+                  <span role="status">Missing media · edits preserved</span>
+                  <label>
+                    Relink original
+                    <input
+                      type="file"
+                      aria-label={`Relink ${a.name}`}
+                      disabled={state.importing}
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        e.target.value = '';
+                        if (f) void state.importMedia(f, a.id);
+                      }}
+                    />
+                  </label>
+                </>
+              ) : null}
+              <button onClick={() => state.addAssetClip(a.id)}>Add {a.name} at playhead</button>
+            </article>
+          ))}
+        </div>
+      ) : (
+        <div className="library-empty">
+          <div className="empty-library-icon">
+            <Icon name={item.icon} size={28} />
+          </div>
+          <h3>{item.title}</h3>
+          <p>{item.description}</p>
+        </div>
+      )}
       <div className="library-note">
         <span className="small-dot" />
         Your files stay on your device.
