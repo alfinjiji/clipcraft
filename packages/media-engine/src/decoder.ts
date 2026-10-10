@@ -11,7 +11,7 @@ import {
 import type { InputVideoTrack, InputAudioTrack } from 'mediabunny';
 import { toMicroseconds, compare, sub, add, decimalTime } from '@clipcraft/project-schema';
 import type { Asset, Stream, Rational } from '@clipcraft/project-schema';
-import { boundedSource, checkVideoSize, IMPORT_LIMITS } from './import-policy';
+import { boundedSource, checkVideoSize, checkVideoColor, IMPORT_LIMITS } from './import-policy';
 
 export interface PcmBlock {
   timestamp: number;
@@ -118,16 +118,10 @@ export class MediaDecoder {
           throw new Error(
             'Video has an ambiguous final-frame duration. Use MP4 with explicit durations or CFR WebM.',
           );
-        const color = (await video.getDecoderConfig())?.colorSpace;
         const config = await video.getDecoderConfig();
         if (config?.codedWidth && config.codedHeight)
           checkVideoSize(config.codedWidth, config.codedHeight);
-        if (
-          (color?.primaries && !['bt709', 'smpte170m'].includes(color.primaries)) ||
-          (color?.transfer && !['bt709', 'smpte170m', 'iec61966-2-1'].includes(color.transfer)) ||
-          (color?.matrix && !['bt709', 'smpte170m', 'rgb'].includes(color.matrix))
-        )
-          throw new Error('HDR/wide-gamut input is outside this preview release.');
+        checkVideoColor(config?.colorSpace);
       }
       if (
         audio &&

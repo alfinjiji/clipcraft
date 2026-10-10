@@ -47,6 +47,20 @@ export function checkVideoSize(width: number, height: number) {
       `Video ${width}×${height} exceeds the 4K pixel budget (3840×2160, portrait allowed). Reduce resolution locally.`,
     );
 }
+/** Legacy PAL/NTSC SDR metadata must not be mistaken for HDR or wide gamut. */
+export function checkVideoColor(
+  color?: { primaries?: string | null; transfer?: string | null; matrix?: string | null } | null,
+) {
+  if (
+    (color?.primaries && !['bt709', 'smpte170m', 'bt470bg'].includes(color.primaries)) ||
+    (color?.transfer && !['bt709', 'smpte170m', 'iec61966-2-1'].includes(color.transfer)) ||
+    (color?.matrix && !['bt709', 'smpte170m', 'bt470bg', 'rgb'].includes(color.matrix))
+  )
+    throw new MediaImportFailure(
+      'video',
+      'HDR/wide-gamut video is not supported yet. Convert locally to SDR before import.',
+    );
+}
 export function checkCancelled(signal?: AbortSignal) {
   if (signal?.aborted) throw new DOMException('Media import cancelled.', 'AbortError');
 }

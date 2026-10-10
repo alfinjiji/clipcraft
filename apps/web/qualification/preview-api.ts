@@ -38,6 +38,7 @@ async function diagnoseImport(file: File) {
             height: await video.getDisplayHeight(),
             duration: await video.computeDuration(),
             canDecode: await video.canDecode(),
+            colorSpace: (await video.getDecoderConfig())?.colorSpace,
           }
         : null,
       audio: audio

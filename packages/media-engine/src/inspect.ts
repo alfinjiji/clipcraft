@@ -14,6 +14,7 @@ import {
   boundedSource,
   checkFileSize,
   checkVideoSize,
+  checkVideoColor,
   hashMedia,
   IMPORT_LIMITS,
   MediaImportFailure,
@@ -72,13 +73,7 @@ export async function inspectMedia(
           const config = await video.getDecoderConfig();
           if (config?.codedWidth && config.codedHeight)
             checkVideoSize(config.codedWidth, config.codedHeight);
-          const color = config?.colorSpace;
-          if (
-            (color?.primaries && !['bt709', 'smpte170m'].includes(color.primaries)) ||
-            (color?.transfer && !['bt709', 'smpte170m', 'iec61966-2-1'].includes(color.transfer)) ||
-            (color?.matrix && !['bt709', 'smpte170m', 'rgb'].includes(color.matrix))
-          )
-            throw new Error('HDR/wide-gamut input is outside this release.');
+          checkVideoColor(config?.colorSpace);
           if (!['vp8', 'avc'].includes((await video.getCodec()) ?? ''))
             throw new MediaImportFailure(
               'video',

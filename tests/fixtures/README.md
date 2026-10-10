@@ -26,6 +26,8 @@ Recipe: [preview-fixtures.ts](../../apps/web/qualification/preview-fixtures.ts).
 
 ## M3.1 originals and large I/O fixtures
 
+`pal-sdr-avc.mp4` is the owned `colors-avc.mp4` with H.264 metadata changed to BT.470BG primaries/matrix and SMPTE 170M transfer by FFmpeg’s `h264_metadata` bitstream filter. Compressed picture samples are retained, and the same CC0 dedication applies. It covers an SDR false rejection found during owner-media testing. The generator includes its recipe; [compatibility.json](compatibility.json) records the checked-in bytes/hash. Browser tests verify first/last field colors, playback and reopening; unit tests retain rejection of HDR/P3 configurations. Native browser conversion handles these SDR tags; this does not introduce HDR tone mapping or arbitrary color grading.
+
 The same CC0-1.0 dedication covers all M3.1 synthetic bytes. `av-h264-aac.mp4` copies the owned H.264 color/marker video and encodes the owned stereo PCM to AAC-LC at 128 kbit/s. `tone.mp3` uses libmp3lame at 128 kbit/s from that same PCM. `av-h264-alac.mp4` pairs the owned H.264 with ALAC for the deliberately unsupported-audio/video-only choice. `red-4k.mp4` is one second of synthetic 3840×2160 red at 30 FPS; `long-601s.mp4` is a synthetic blue 160×90, 1 FPS, 601-second source. [Sizes and SHA-256](compatibility.json). No external footage/music is used.
 
 Regenerate with optional native FFmpeg 6.1.1 (the recorded Ubuntu build includes libx264/libmp3lame):

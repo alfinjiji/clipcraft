@@ -6,6 +6,8 @@ Base: completed M3 `b09e1fb0fffe8220033b30ecff27b4b0fe43161f`. Head: `feature/mi
 
 H.264/AAC MP4 and MP3 were rejected even when Chrome decoded them. Import now probes actual native samples, preserves AAC's exact common clock, and offers a deliberate video-only choice for unsupported optional audio. Files above ten MiB use bounded reads/incremental SHA-256 and journaled OPFS persistence, with actual progress, cancellation, quota/failure cleanup and safe recovery across tabs/restarts. Native sources through a 4K pixel budget use scaled preview bitmaps; arbitrary ten-minute rejection is replaced with the schema ceiling.
 
+The follow-up also corrects false HDR classification of BT.601 PAL SDR metadata in both inspection and preview, with an owned rendered-frame regression fixture and anonymized owner-media checks. README explains isolated worktree URLs and the empty frame ruler.
+
 ## Architecture impact
 
 Mediabunny remains behind media-engine; the sole new runtime dependency is pinned MIT-licensed @noble/hashes 2.4.0. Workers inspect/hash and verify stored bytes without repeated decode. IndexedDB upgrades additively to v2 for a staging journal, while project manifests remain v1. Binding insertion and journal removal are atomic. A per-job Web Lock prevents recovery from deleting live imports. Byte/native resources remain outside React's document and serialized project data. Pure timeline/schema/rendering semantics remain unchanged; the inspector and decoder perform rational common-origin cancellation before native numeric timestamps.
@@ -16,7 +18,7 @@ Mediabunny remains behind media-engine; the sole new runtime dependency is pinne
 
 ## Known limitations and risks
 
-The exact two-GiB fixture uses legal MP4 padding: it qualifies I/O, not arbitrary camera decoding. The separately qualified encoded file is 19.95 MiB. Actual one-second 4K and high-bitrate 720p playback are slower than real time on this laptop; bounded native decode/proxy throughput needs further work. Final AAC/MP3 overlap playback measured 29/30/28.33 FPS with three/zero/five drops and zero audio underruns; a color cut lagged up to 49.33 ms. Earlier cycles were smoother, so sustained smooth presentation is not guaranteed. Audio/clock measurements do not calibrate physical speaker/display latency. Native MP3 delay is retained, without a gapless promise. Other browsers and prolonged camera/long-project behavior remain unqualified.
+The exact two-GiB fixture uses legal MP4 padding: it qualifies I/O, not arbitrary camera decoding. Initial encoded-file qualification covered 19.95 MiB; owner-media follow-up now verifies actual 118.12-MiB H.264/AAC recording import/reopen/seek and linked edits, with short playback advancement only. Actual one-second 4K and high-bitrate 720p playback are slower than real time on this laptop; bounded native decode/proxy throughput needs further work. Final AAC/MP3 overlap playback measured 29/30/28.33 FPS with three/zero/five drops and zero audio underruns; a color cut lagged up to 49.33 ms. Earlier cycles were smoother, so sustained smooth presentation is not guaranteed. Audio/clock measurements do not calibrate physical speaker/display latency. Native MP3 delay is retained, without a gapless promise. Other browsers and prolonged camera/long-project behavior remain unqualified.
 
 The one-way IndexedDB upgrade means older M3 code requesting version 1 cannot reopen the upgraded store. Close old tabs and retain originals/manifests. Browser storage can be evicted; quota estimates are advisory. Without Web Locks deferred abandoned-stage cleanup is safer than deleting live work. Committed originals remain conservatively retained. Preview bitmap cache budgets do not bound all native/browser/GPU memory. Export and M4 remain unavailable.
 
@@ -49,6 +51,7 @@ From this feature checkout: `npm ci`, `npm run typecheck`, `npm run lint`, `npm 
 - `docs/implementation/MILESTONE_3_1_LARGE_IMPORT.json`
 - `docs/implementation/MILESTONE_3_1_LARGE_IMPORT_PRODUCTION.json`
 - `docs/implementation/MILESTONE_3_1_MEDIA.md`
+- `docs/implementation/MILESTONE_3_1_OWNER_MEDIA.json`
 - `docs/implementation/MILESTONE_3_1_PERFORMANCE.json`
 - `docs/implementation/MILESTONE_3_1_PERFORMANCE_BASELINE.json`
 - `docs/implementation/MILESTONE_3_1_PERFORMANCE_INTERMEDIATE.json`
@@ -67,6 +70,7 @@ From this feature checkout: `npm ci`, `npm run typecheck`, `npm run lint`, `npm 
 - `packages/media-engine/src/index.ts`
 - `packages/media-engine/src/inspect.ts`
 - `packages/media-engine/src/repository.ts`
+- `packages/media-engine/src/video-color.test.ts`
 - `playwright.config.ts`
 - `scripts/benchmark-import-preview.mjs`
 - `scripts/benchmark-preview.mjs`
@@ -82,6 +86,7 @@ From this feature checkout: `npm ci`, `npm run typecheck`, `npm run lint`, `npm 
 - `tests/fixtures/av-h264-alac.mp4`
 - `tests/fixtures/compatibility.json`
 - `tests/fixtures/long-601s.mp4`
+- `tests/fixtures/pal-sdr-avc.mp4`
 - `tests/fixtures/red-4k.mp4`
 - `tests/fixtures/tone.mp3`
 - `tests/integration/asset-identity.test.ts`

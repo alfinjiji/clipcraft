@@ -98,3 +98,7 @@ The controller prepares four future composed frames but presents only the master
 ## M3.1 import integration
 
 Workers now inspect/hash with bounded chunks and report actual stage/byte progress. Storage uses one-MiB OPFS writes and independent stored-byte hashes, a version-2 IndexedDB stage journal and per-import Web Locks for safe cancellation/restart recovery. Commit bindings only after length/hash verification. Native AAC/MP3 qualifies in the recorded Chrome environment; explicit video-only selection persists in existing stream descriptors. Source metadata remains native resolution while cached preview images are scaled to 960 pixels per axis. No new service or project schema is introduced. [ADR 0009](../decisions/0009-resource-aware-media-import.md), [current evidence](../implementation/MILESTONE_3_1_MEDIA.md).
+
+## SDR validation correction
+
+Inspection and preview share one color-profile guard in media-engine. BT.601 PAL (`bt470bg`) primaries/matrix are accepted alongside existing BT.709 and SMPTE 170M SDR metadata; an owner-provided H.264/AAC portrait MP4 had been incorrectly classified as HDR because this metadata was missing from the old allowlist. Native decoding/Canvas conversion retains the declared configuration. Unsupported profiles produce a structured video error, while HDR/wide-gamut input remains restricted. This correction changes neither project schema nor codec/storage ownership. An owned PAL-tagged regression fixture covers first/last rendering, playback and reopen.

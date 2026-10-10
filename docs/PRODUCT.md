@@ -26,7 +26,7 @@ Build an original ClipCraft workspace: top toolbar and project controls, media b
 
 One active sequence per project with fixed rational FPS, integer-frame edits, multiple non-overlapping clips per track, and overlays via separate visual tracks. Support static text, still images, decoded video, linked source audio, separate audio, transforms/crop/opacity, gain/fades, editing operations, persistence/relink, and real export.
 
-Target SDR sRGB/Rec.709 content and normal-rate forward playback. Reject HDR, unsupported multichannel layouts, DRM/encrypted media, and unqualified codecs with clear explanations. No nested sequences, collaborative editing, reverse playback, animated images, speed curves, transitions, GPU effects, AI, 4K guarantee, or mobile support in MVP. Preserve room in the model without showing fake controls.
+Target SDR sRGB/Rec.709 content, qualified legacy BT.601 PAL/NTSC metadata, and normal-rate forward playback. Reject HDR, unsupported multichannel layouts, DRM/encrypted media, and unqualified codecs with clear explanations. No nested sequences, collaborative editing, reverse playback, animated images, speed curves, transitions, GPU effects, AI, 4K guarantee, or mobile support in MVP. Preserve room in the model without showing fake controls.
 
 Proposed qualification envelope: 60-second output, up to 1080p30, two concurrent visual media layers plus static text, four concurrent audio sources, and 500 timeline clips on an 8 GB desktop. This is a benchmark target, not a universal hard limit or a measured guarantee. M3/M4 establish actual limits. Longer YouTube projects remain a later performance target.
 

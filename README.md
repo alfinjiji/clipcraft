@@ -33,7 +33,11 @@ npm ci
 npm run dev
 ```
 
-Open the URL Vite prints (normally `http://127.0.0.1:5173`). The server binds to loopback. Nothing uploads project media. Projects reopen from validated local storage; selection and view settings reset. Browser storage can be cleared or evicted: back up manifests and original media separately. Cold-start offline/PWA support is not implemented.
+Open the URL Vite prints (normally `http://127.0.0.1:5173`).
+
+When running an isolated feature worktree beside an older checkout, use the feature server’s printed URL. M3.1 validation uses dev port 4373 and production preview port 4374; port 5173 may still serve the older M3 checkout. Browser projects/media storage are separate per origin, so changing ports does not automatically migrate projects. The timeline ruler currently displays integer frames: its empty 300-frame minimum is ten seconds at 30 FPS and extends to placed clips’ end plus 60 frames. This is a view extent, not a media duration cap.
+
+The server binds to loopback. Nothing uploads project media. Projects reopen from validated local storage; selection and view settings reset. Browser storage can be cleared or evicted: back up manifests and original media separately. Cold-start offline/PWA support is not implemented.
 
 ## Commands
 

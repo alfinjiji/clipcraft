@@ -13,6 +13,17 @@ const run = (args) => {
 run([
   '-i',
   'tests/fixtures/colors-avc.mp4',
+  '-c:v',
+  'copy',
+  '-bsf:v',
+  'h264_metadata=colour_primaries=5:transfer_characteristics=6:matrix_coefficients=5',
+  '-movflags',
+  '+faststart',
+  'tests/fixtures/pal-sdr-avc.mp4',
+]);
+run([
+  '-i',
+  'tests/fixtures/colors-avc.mp4',
   '-i',
   'tests/fixtures/stereo-48000.wav',
   '-map',

@@ -25,3 +25,7 @@ Whole-file SubtleCrypto or Web Audio decodeAudioData recreates the bottleneck an
 The 2 GiB padded MP4 qualifies hash/write/verification/reopen/seek I/O; a separate 19.95 MiB encoded H.264 file qualifies actual compressed media. Neither proves arbitrary camera files or long/4K throughput. Upgrades close old connections; M3 code opening database version 1 cannot operate after upgrade. Keep backups. Unsupported audio never becomes silent fallback. Native decoding can fail after probing. MP3 delay/padding is measured, not promised gapless. Expand codecs/rates/packet budgets/proxies with owned media and resource evidence.
 
 [Before failures](../implementation/MILESTONE_3_1_BEFORE.json), [production large I/O evidence](../implementation/MILESTONE_3_1_LARGE_IMPORT_PRODUCTION.json), [status](../implementation/STATUS.md). API references: [Mediabunny source options](https://mediabunny.dev/guide/reading-media-files), [WebCodecs](https://www.w3.org/TR/webcodecs/).
+
+## Owner-media follow-up
+
+A real 118.12-MiB H.264/AAC recording exposed a BT.601 PAL SDR false rejection. The bounded/native design remains unchanged; inspection/preview now share a color guard and qualify PAL metadata with an owned fixture. Anonymized owner-media results cover verified storage/reopen/last-frame seeks and linked edit/history smoke checks, without a sustained-playback or arbitrary-two-GiB-camera promise. Browser-only per-file conversion consent is a preference for a separately reviewed future scope, not an implementation delivered by this decision.

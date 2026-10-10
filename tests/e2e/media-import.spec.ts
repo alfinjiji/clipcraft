@@ -73,6 +73,37 @@ async function stored(page: Page) {
     };
   });
 }
+test('PAL-tagged SDR video imports, decodes both ends, plays and reopens', async ({ page }) => {
+  await page.goto('/');
+  await importFile(page, 'pal-sdr-avc.mp4');
+  await page.getByRole('button', { name: 'Add pal-sdr-avc.mp4 at playhead' }).click();
+  await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('paused');
+  for (const [frame, dominant] of [
+    [0, 0],
+    [89, 2],
+  ] as const) {
+    await page.getByLabel('Seek frame').fill(String(frame));
+    const canvas = page.locator('.preview-frame canvas');
+    await expect(canvas).toHaveAttribute('data-frame', String(frame));
+    const rgb = await canvas.evaluate((element) =>
+      Array.from((element as HTMLCanvasElement).getContext('2d')!.getImageData(50, 50, 1, 1).data),
+    );
+    expect(rgb[dominant]).toBeGreaterThan(150);
+    expect(rgb[(dominant + 1) % 3]).toBeLessThan(100);
+  }
+  await page.getByLabel('Seek frame').fill('0');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('playing');
+  await expect
+    .poll(async () => Number(await page.getByLabel('Seek frame').inputValue()))
+    .toBeGreaterThan(10);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Save status' })).toHaveText('Saved locally');
+  await page.reload();
+  await expect(page.getByTestId('timeline-clip')).toHaveCount(1);
+  await page.getByLabel('Seek frame').fill('89');
+  await expect(page.locator('.preview-frame canvas')).toHaveAttribute('data-frame', '89');
+});
 for (const name of ['av-h264-aac.mp4', 'tone.mp3']) {
   test(`${name} imports, plays, seeks, trims, changes gain/mute, undoes and reopens`, async ({
     page,
