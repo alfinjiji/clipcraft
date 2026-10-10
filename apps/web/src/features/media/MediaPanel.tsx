@@ -72,6 +72,7 @@ export function MediaPanel() {
             className="sr-only"
             type="file"
             aria-label="Choose media file"
+            disabled={!state.ready || state.importing || !!state.importChoice}
             accept=".mp4,.webm,.wav,.mp3"
             onChange={(e) => {
               const f = e.target.files?.[0];
@@ -81,15 +82,48 @@ export function MediaPanel() {
           />
           <button
             className="import-button"
-            disabled={!state.ready || state.importing}
+            disabled={!state.ready || state.importing || !!state.importChoice}
             onClick={() => input.current?.click()}
           >
             Import media
           </button>
-          {state.importing && <button onClick={state.cancelImport}>Cancel import</button>}
+          {state.importing && (
+            <>
+              <p role="status" aria-label="Import progress">
+                {state.importProgress?.stage}:{' '}
+                {Math.floor(
+                  ((state.importProgress?.completedBytes ?? 0) /
+                    Math.max(1, state.importProgress?.totalBytes ?? 1)) *
+                    100,
+                )}
+                % · {state.importProgress?.completedBytes ?? 0} /{' '}
+                {state.importProgress?.totalBytes ?? 0} bytes
+              </p>
+              <button
+                disabled={state.importProgress?.stage === 'committing'}
+                onClick={state.cancelImport}
+              >
+                Cancel import
+              </button>
+            </>
+          )}
+          {state.importChoice && (
+            <div role="alert" aria-label="Unsupported audio">
+              <p>
+                {state.importChoice.name}: {state.importChoice.reason}
+              </p>
+              <p>
+                Import video only? Audio will be excluded from this asset. The original file bytes
+                remain intact.
+              </p>
+              <button onClick={() => void state.importVideoOnly()}>Import video only</button>
+              <button onClick={state.cancelImport}>Cancel video-only import</button>
+            </div>
+          )}
           <p>
-            VP8/WebM, H.264/MP4, Opus or PCM WAV. ≤10 MiB, ≤1080p, ≤10 minutes. Two video layers /
-            four audio sources; export is not implemented.
+            VP8/WebM, H.264/AAC MP4, MP3, Opus or PCM WAV. Up to 2 GiB with OPFS, 4K pixels, 24-hour
+            project time. Actual codec checks apply. Preview is reduced to 960 pixels per axis. Two
+            video layers / four audio sources; export is not implemented.
           </p>
           {assets.length === 0 && <p>No imported media. Choose your own file to begin.</p>}
           {assets.map((a) => (
@@ -104,7 +138,7 @@ export function MediaPanel() {
                     <input
                       type="file"
                       aria-label={`Relink ${a.name}`}
-                      disabled={state.importing}
+                      disabled={!state.ready || state.importing || !!state.importChoice}
                       onChange={(e) => {
                         const f = e.target.files?.[0];
                         e.target.value = '';
@@ -114,7 +148,9 @@ export function MediaPanel() {
                   </label>
                 </>
               ) : null}
-              <button onClick={() => state.addAssetClip(a.id)}>Add {a.name} at playhead</button>
+              <button disabled={!state.ready} onClick={() => state.addAssetClip(a.id)}>
+                Add {a.name} at playhead
+              </button>
             </article>
           ))}
         </div>

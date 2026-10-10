@@ -8,6 +8,7 @@ const browser = await chromium.launch({
   headless: process.env.CLIPCRAFT_HEADED !== '1',
 });
 const baseURL = process.env.CLIPCRAFT_BASE_URL ?? 'http://127.0.0.1:4173';
+const compatibility = process.env.CLIPCRAFT_BENCHMARK_COMPATIBILITY === '1';
 const report = {
   browser: browser.version(),
   platform: os.platform(),
@@ -62,7 +63,9 @@ try {
   const diag = async () => JSON.parse(await page.getByTestId('preview-diagnostics').textContent());
   await page.goto(baseURL);
   await expect(page.getByRole('button', { name: 'Import media', exact: true })).toBeEnabled();
-  for (const name of ['colors-avc.mp4', 'av-vp8-opus.webm', 'mono-44100.wav', 'stereo-48000.wav']) {
+  for (const name of compatibility
+    ? ['colors-avc.mp4', 'av-h264-aac.mp4', 'tone.mp3', 'mono-44100.wav']
+    : ['colors-avc.mp4', 'av-vp8-opus.webm', 'mono-44100.wav', 'stereo-48000.wav']) {
     const start = performance.now();
     await page.getByLabel('Choose media file').setInputFiles(resolve('tests/fixtures', name));
     const add = page.getByRole('button', { name: `Add ${name} at playhead` });
@@ -132,11 +135,13 @@ try {
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('paused');
   }
-  await page.screenshot({ path: 'docs/implementation/screenshots/m3-workspace-desktop.png' });
+  await page.screenshot({
+    path: `docs/implementation/screenshots/${compatibility ? 'm3-1' : 'm3'}-workspace-desktop.png`,
+  });
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('paused');
   await page.screenshot({
-    path: 'docs/implementation/screenshots/m3-workspace-narrow.png',
+    path: `docs/implementation/screenshots/${compatibility ? 'm3-1' : 'm3'}-workspace-narrow.png`,
     fullPage: true,
   });
   await page.locator('.project-menu summary').click();
@@ -149,7 +154,12 @@ try {
     audioContexts: globalThis.clipcraftBenchmarkAudit.audioContexts.map((c) => c.state),
   }));
   await page.goto(new URL('/qualification.html', baseURL).href);
-  for (const name of ['mono-44100.wav', 'stereo-48000.wav', 'av-vp8-opus.webm']) {
+  for (const name of [
+    'mono-44100.wav',
+    'stereo-48000.wav',
+    'av-vp8-opus.webm',
+    ...(compatibility ? ['av-h264-aac.mp4', 'tone.mp3'] : []),
+  ]) {
     const bytes = Array.from(await readFile(resolve('tests/fixtures', name)));
     report.audio.push({
       name,
@@ -159,10 +169,11 @@ try {
       )),
     });
   }
-  const bytes = Array.from(await readFile(resolve('tests/fixtures/av-vp8-opus.webm')));
+  const cleanupName = compatibility ? 'av-h264-aac.mp4' : 'av-vp8-opus.webm';
+  const bytes = Array.from(await readFile(resolve('tests/fixtures', cleanupName)));
   report.nativeCleanup = await page.evaluate(
-    (bytes) => globalThis.clipcraftMediaLab.verifyResources(bytes, 'av-vp8-opus.webm'),
-    bytes,
+    ({ bytes, name }) => globalThis.clipcraftMediaLab.verifyResources(bytes, name),
+    { bytes, name: cleanupName },
   );
   const sorted = report.seeksMs.slice().sort((a, b) => a - b);
   report.seekMedianMs = sorted[Math.floor(sorted.length / 2)];
@@ -170,7 +181,7 @@ try {
   report.measurementLimits =
     'Three-second 320×180 fixtures, two video layers/four audio sources. Seek resets the worker, so latencies are cold decoder generations. A/V offset compares presented frame identity with AudioContext time; frame-hold excess and actual one-second color-cut lag are separately recorded. No physical speaker/display latency calibration. Heap samples cover the main renderer after GC, excluding worker/native/GPU memory. No universal 1080p/long-project/browser claim.';
   await writeFile(
-    'docs/implementation/MILESTONE_3_PERFORMANCE.json',
+    `docs/implementation/${compatibility ? 'MILESTONE_3_1' : 'MILESTONE_3'}_PERFORMANCE.json`,
     JSON.stringify(report, null, 2) + '\n',
   );
   console.log(

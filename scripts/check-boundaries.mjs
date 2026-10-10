@@ -37,7 +37,7 @@ for (const file of [...(await walk('packages')), ...(await walk('apps/web/src'))
       owner !== 'web' &&
       !specifier.startsWith('.') &&
       !(file.endsWith('.test.ts') && specifier === 'vitest') &&
-      !(owner === 'media-engine' && specifier === 'mediabunny')
+      !(owner === 'media-engine' && ['mediabunny', '@noble/hashes/sha2.js'].includes(specifier))
     )
       failures.push(`${name}: external dependency ${specifier} in pure contract package`);
     if (specifier.startsWith('.')) {

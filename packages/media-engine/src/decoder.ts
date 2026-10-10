@@ -1,16 +1,17 @@
 import {
   Input,
-  BlobSource,
   MP4,
   WEBM,
   WAVE,
+  MP3,
   VideoSampleSink,
   AudioSampleSink,
   EncodedPacketSink,
 } from 'mediabunny';
 import type { InputVideoTrack, InputAudioTrack } from 'mediabunny';
-import { toMicroseconds, compare, sub, add } from '@clipcraft/project-schema';
+import { toMicroseconds, compare, sub, add, decimalTime } from '@clipcraft/project-schema';
 import type { Asset, Stream, Rational } from '@clipcraft/project-schema';
+import { boundedSource, checkVideoSize, IMPORT_LIMITS } from './import-policy';
 
 export interface PcmBlock {
   timestamp: number;
@@ -73,7 +74,7 @@ export class MediaDecoder {
       this.entries.set(key, entry);
       return entry;
     }
-    if (!blob.size || blob.size !== asset.byteLength || blob.size > 10 * 1024 * 1024)
+    if (!blob.size || blob.size !== asset.byteLength || blob.size > IMPORT_LIMITS.fileBytes)
       throw new Error(
         'Media bytes exceed the budget or do not match the asset. Relink the original.',
       );
@@ -85,10 +86,16 @@ export class MediaDecoder {
         this.stats.disposedInputs++;
       }
     }
-    const input = new Input({ source: new BlobSource(blob), formats: [MP4, WEBM, WAVE] });
+    const input = new Input({ source: boundedSource(blob), formats: [MP4, WEBM, WAVE, MP3] });
     try {
-      const video = await input.getPrimaryVideoTrack(),
-        audio = await input.getPrimaryAudioTrack();
+      const primaryVideo = await input.getPrimaryVideoTrack(),
+        primaryAudio = await input.getPrimaryAudioTrack();
+      const firsts = await Promise.all([
+        primaryVideo?.getFirstTimestamp(),
+        primaryAudio?.getFirstTimestamp(),
+      ]);
+      const video = asset.streams.some((s) => s.kind === 'video') ? primaryVideo : null,
+        audio = asset.streams.some((s) => s.kind === 'audio') ? primaryAudio : null;
       if (
         video &&
         (!['vp8', 'avc'].includes((await video.getCodec()) ?? '') || !(await video.canDecode()))
@@ -96,15 +103,14 @@ export class MediaDecoder {
         throw new Error('Video codec is unavailable. Use qualified VP8/WebM or H.264/MP4.');
       if (
         audio &&
-        (!['opus', 'pcm-s16'].includes((await audio.getCodec()) ?? '') ||
+        (!['opus', 'pcm-s16', 'aac', 'mp3'].includes((await audio.getCodec()) ?? '') ||
           !(await audio.canDecode()))
       )
-        throw new Error('Audio codec is unavailable. Use Opus or signed 16-bit PCM WAV.');
+        throw new Error('Audio codec is unavailable. Use qualified AAC, MP3, Opus or PCM WAV.');
       if (video) {
         const width = await video.getDisplayWidth(),
           height = await video.getDisplayHeight();
-        if (width > 1920 || height > 1920 || width * height > 1920 * 1080)
-          throw new Error('Video exceeds the 1080p pixel budget.');
+        checkVideoSize(width, height);
         const terminal = await new EncodedPacketSink(video).getPacket(Infinity, {
           metadataOnly: true,
         });
@@ -113,6 +119,9 @@ export class MediaDecoder {
             'Video has an ambiguous final-frame duration. Use MP4 with explicit durations or CFR WebM.',
           );
         const color = (await video.getDecoderConfig())?.colorSpace;
+        const config = await video.getDecoderConfig();
+        if (config?.codedWidth && config.codedHeight)
+          checkVideoSize(config.codedWidth, config.codedHeight);
         if (
           (color?.primaries && !['bt709', 'smpte170m'].includes(color.primaries)) ||
           (color?.transfer && !['bt709', 'smpte170m', 'iec61966-2-1'].includes(color.transfer)) ||
@@ -126,7 +135,6 @@ export class MediaDecoder {
           ![44100, 48000].includes(await audio.getSampleRate()))
       )
         throw new Error('Only bounded mono/stereo audio is supported.');
-      const firsts = await Promise.all([video?.getFirstTimestamp(), audio?.getFirstTimestamp()]);
       entry = {
         input,
         video,
@@ -155,7 +163,10 @@ export class MediaDecoder {
       if (!entry.video) throw new Error('Selected video stream is missing. Relink the original.');
       // Demux APIs use seconds; keep the exact rational boundary until this conversion.
       // Quantizing to microseconds before packet lookup can select the preceding CFR frame.
-      const nativeTime = Number(time.num) / Number(time.den) + entry.origin;
+      // Cancel AAC's common-origin offset exactly before crossing the finite-seconds API.
+      // Adding/subtracting the offset as floats can select a preceding presentation packet.
+      const native = add(time, decimalTime(entry.origin));
+      const nativeTime = Number(native.num) / Number(native.den);
       const packet = await new EncodedPacketSink(entry.video).getPacket(nativeTime, {
         metadataOnly: true,
       });
@@ -177,10 +188,10 @@ export class MediaDecoder {
         )) {
           this.stats.openedSamples++;
           try {
-            const width = sample.displayWidth,
-              height = sample.displayHeight;
-            if (width > 1920 || height > 1920 || width * height > 1920 * 1080)
-              throw new Error('Decoded video exceeds the preview pixel budget.');
+            checkVideoSize(sample.displayWidth, sample.displayHeight);
+            const scale = Math.min(1, 960 / Math.max(sample.displayWidth, sample.displayHeight));
+            const width = Math.max(1, Math.round(sample.displayWidth * scale)),
+              height = Math.max(1, Math.round(sample.displayHeight * scale));
             const canvas = new OffscreenCanvas(width, height),
               context = canvas.getContext('2d');
             if (!context) throw new Error('Worker Canvas 2D is unavailable.');

@@ -1,0 +1,499 @@
+{
+  "browser": "154.0.8037.97",
+  "files": [
+    {
+      "name": "av-h264-aac.mp4",
+      "bytes": 47661,
+      "inspection": {
+        "id": "diagnosis",
+        "name": "av-h264-aac.mp4",
+        "kind": "video",
+        "byteLength": 47661,
+        "hash": "7a8be0e6b5548a876c563a5cae059bd500e592bf344bed3f65b73754994868c9",
+        "streams": [
+          {
+            "id": "diagnosis-video",
+            "kind": "video",
+            "codec": "avc1.640c0d",
+            "start": {
+              "num": "21333333333333333",
+              "den": "1000000000000000000"
+            },
+            "duration": {
+              "num": "3",
+              "den": "1"
+            },
+            "width": 320,
+            "height": 180,
+            "sampleRate": 0,
+            "channels": 0,
+            "rotation": 0,
+            "pixelAspect": {
+              "num": "1",
+              "den": "1"
+            },
+            "color": "sdr",
+            "timing": "presentation",
+            "sourceFps": null
+          },
+          {
+            "id": "diagnosis-audio",
+            "kind": "audio",
+            "codec": "mp4a.40.2",
+            "start": {
+              "num": "0",
+              "den": "1"
+            },
+            "duration": {
+              "num": "3021333333333333333",
+              "den": "1000000000000000000"
+            },
+            "width": 0,
+            "height": 0,
+            "sampleRate": 48000,
+            "channels": 2,
+            "rotation": 0,
+            "pixelAspect": {
+              "num": "1",
+              "den": "1"
+            },
+            "color": "sdr",
+            "timing": "presentation",
+            "sourceFps": null
+          }
+        ],
+        "width": 320,
+        "height": 180
+      },
+      "video": {
+        "codec": "avc1.640c0d",
+        "width": 320,
+        "height": 180,
+        "duration": 3,
+        "canDecode": true
+      },
+      "audio": {
+        "codec": "mp4a.40.2",
+        "rate": 48000,
+        "channels": 2,
+        "duration": 3,
+        "canDecode": true,
+        "actualDecode": {
+          "samples": 1024,
+          "timestamp": -0.021333333333333333
+        }
+      }
+    },
+    {
+      "name": "colors-avc.mp4",
+      "bytes": 10352,
+      "inspection": {
+        "id": "diagnosis",
+        "name": "colors-avc.mp4",
+        "kind": "video",
+        "byteLength": 10352,
+        "hash": "393de4eb3d1fe5e215d53776557f789c2cee8cdccdfdabd815fe3996b3f2f13c",
+        "streams": [
+          {
+            "id": "diagnosis-video",
+            "kind": "video",
+            "codec": "avc1.640c0d",
+            "start": {
+              "num": "0",
+              "den": "1"
+            },
+            "duration": {
+              "num": "3",
+              "den": "1"
+            },
+            "width": 320,
+            "height": 180,
+            "sampleRate": 0,
+            "channels": 0,
+            "rotation": 0,
+            "pixelAspect": {
+              "num": "1",
+              "den": "1"
+            },
+            "color": "sdr",
+            "timing": "presentation",
+            "sourceFps": null
+          }
+        ],
+        "width": 320,
+        "height": 180
+      },
+      "video": {
+        "codec": "avc1.640c0d",
+        "width": 320,
+        "height": 180,
+        "duration": 3,
+        "canDecode": true
+      },
+      "audio": null
+    },
+    {
+      "name": "av-vp8-opus.webm",
+      "bytes": 40087,
+      "inspection": {
+        "id": "diagnosis",
+        "name": "av-vp8-opus.webm",
+        "kind": "video",
+        "byteLength": 40087,
+        "hash": "a2c90da8c943ba258af321af25ef581e8eab9290175bd0102466a955af15d9db",
+        "streams": [
+          {
+            "id": "diagnosis-video",
+            "kind": "video",
+            "codec": "vp8",
+            "start": {
+              "num": "0",
+              "den": "1"
+            },
+            "duration": {
+              "num": "3",
+              "den": "1"
+            },
+            "width": 320,
+            "height": 180,
+            "sampleRate": 0,
+            "channels": 0,
+            "rotation": 0,
+            "pixelAspect": {
+              "num": "1",
+              "den": "1"
+            },
+            "color": "sdr",
+            "timing": "presentation",
+            "sourceFps": null
+          },
+          {
+            "id": "diagnosis-audio",
+            "kind": "audio",
+            "codec": "opus",
+            "start": {
+              "num": "0",
+              "den": "1"
+            },
+            "duration": {
+              "num": "3",
+              "den": "1"
+            },
+            "width": 0,
+            "height": 0,
+            "sampleRate": 48000,
+            "channels": 2,
+            "rotation": 0,
+            "pixelAspect": {
+              "num": "1",
+              "den": "1"
+            },
+            "color": "sdr",
+            "timing": "presentation",
+            "sourceFps": null
+          }
+        ],
+        "width": 320,
+        "height": 180
+      },
+      "video": {
+        "codec": "vp8",
+        "width": 320,
+        "height": 180,
+        "duration": 3,
+        "canDecode": true
+      },
+      "audio": {
+        "codec": "opus",
+        "rate": 48000,
+        "channels": 2,
+        "duration": 3,
+        "canDecode": true,
+        "actualDecode": {
+          "samples": 648,
+          "timestamp": 0
+        }
+      }
+    },
+    {
+      "name": "tone.mp3",
+      "bytes": 48813,
+      "inspection": {
+        "id": "diagnosis",
+        "name": "tone.mp3",
+        "kind": "audio",
+        "byteLength": 48813,
+        "hash": "114e9b473edaf5cf547fb8db9ee81e3d333684ca6f2c3bff9f5e632a334cb7b0",
+        "streams": [
+          {
+            "id": "diagnosis-audio",
+            "kind": "audio",
+            "codec": "mp3",
+            "start": {
+              "num": "0",
+              "den": "1"
+            },
+            "duration": {
+              "num": "378",
+              "den": "125"
+            },
+            "width": 0,
+            "height": 0,
+            "sampleRate": 48000,
+            "channels": 2,
+            "rotation": 0,
+            "pixelAspect": {
+              "num": "1",
+              "den": "1"
+            },
+            "color": "sdr",
+            "timing": "presentation",
+            "sourceFps": null
+          }
+        ],
+        "width": 0,
+        "height": 0
+      },
+      "video": null,
+      "audio": {
+        "codec": "mp3",
+        "rate": 48000,
+        "channels": 2,
+        "duration": 3.024,
+        "canDecode": true,
+        "actualDecode": {
+          "samples": 1152,
+          "timestamp": 0
+        }
+      }
+    },
+    {
+      "name": "stereo-48000.wav",
+      "bytes": 576044,
+      "inspection": {
+        "id": "diagnosis",
+        "name": "stereo-48000.wav",
+        "kind": "audio",
+        "byteLength": 576044,
+        "hash": "31ddc2b7c686098490d4343b4bcc33de21a73e76b4a6c95807d088077a7248ad",
+        "streams": [
+          {
+            "id": "diagnosis-audio",
+            "kind": "audio",
+            "codec": "pcm-s16",
+            "start": {
+              "num": "0",
+              "den": "1"
+            },
+            "duration": {
+              "num": "3",
+              "den": "1"
+            },
+            "width": 0,
+            "height": 0,
+            "sampleRate": 48000,
+            "channels": 2,
+            "rotation": 0,
+            "pixelAspect": {
+              "num": "1",
+              "den": "1"
+            },
+            "color": "sdr",
+            "timing": "presentation",
+            "sourceFps": null
+          }
+        ],
+        "width": 0,
+        "height": 0
+      },
+      "video": null,
+      "audio": {
+        "codec": "pcm-s16",
+        "rate": 48000,
+        "channels": 2,
+        "duration": 3,
+        "canDecode": true,
+        "actualDecode": {
+          "samples": 2048,
+          "timestamp": 0
+        }
+      }
+    },
+    {
+      "name": "clipcraft-large-real.mp4",
+      "bytes": 20917682,
+      "inspection": {
+        "id": "diagnosis",
+        "name": "clipcraft-large-real.mp4",
+        "kind": "video",
+        "byteLength": 20917682,
+        "hash": "bcad2786328b5282c941b42997199f8d0d76d84ed9419595639ce6cb01812ce6",
+        "streams": [
+          {
+            "id": "diagnosis-video",
+            "kind": "video",
+            "codec": "avc1.42c01f",
+            "start": {
+              "num": "0",
+              "den": "1"
+            },
+            "duration": {
+              "num": "12",
+              "den": "1"
+            },
+            "width": 1280,
+            "height": 720,
+            "sampleRate": 0,
+            "channels": 0,
+            "rotation": 0,
+            "pixelAspect": {
+              "num": "1",
+              "den": "1"
+            },
+            "color": "sdr",
+            "timing": "presentation",
+            "sourceFps": null
+          }
+        ],
+        "width": 1280,
+        "height": 720
+      },
+      "video": {
+        "codec": "avc1.42c01f",
+        "width": 1280,
+        "height": 720,
+        "duration": 12,
+        "canDecode": true
+      },
+      "audio": null
+    },
+    {
+      "name": "long-601s.mp4",
+      "bytes": 10054,
+      "inspection": {
+        "id": "diagnosis",
+        "name": "long-601s.mp4",
+        "kind": "video",
+        "byteLength": 10054,
+        "hash": "ab64d21f08b9bb5e365896fc00ba410c07f5e63caeacde031cd5b78ef99a6b6f",
+        "streams": [
+          {
+            "id": "diagnosis-video",
+            "kind": "video",
+            "codec": "avc1.42c00a",
+            "start": {
+              "num": "0",
+              "den": "1"
+            },
+            "duration": {
+              "num": "601",
+              "den": "1"
+            },
+            "width": 160,
+            "height": 90,
+            "sampleRate": 0,
+            "channels": 0,
+            "rotation": 0,
+            "pixelAspect": {
+              "num": "1",
+              "den": "1"
+            },
+            "color": "sdr",
+            "timing": "presentation",
+            "sourceFps": null
+          }
+        ],
+        "width": 160,
+        "height": 90
+      },
+      "video": {
+        "codec": "avc1.42c00a",
+        "width": 160,
+        "height": 90,
+        "duration": 601,
+        "canDecode": true
+      },
+      "audio": null
+    },
+    {
+      "name": "red-4k.mp4",
+      "bytes": 26303,
+      "inspection": {
+        "id": "diagnosis",
+        "name": "red-4k.mp4",
+        "kind": "video",
+        "byteLength": 26303,
+        "hash": "a01ac18ed58ef53c1af1ffcffb99194008314055256cdf77d03037f364cd6f7d",
+        "streams": [
+          {
+            "id": "diagnosis-video",
+            "kind": "video",
+            "codec": "avc1.42c033",
+            "start": {
+              "num": "0",
+              "den": "1"
+            },
+            "duration": {
+              "num": "1",
+              "den": "1"
+            },
+            "width": 3840,
+            "height": 2160,
+            "sampleRate": 0,
+            "channels": 0,
+            "rotation": 0,
+            "pixelAspect": {
+              "num": "1",
+              "den": "1"
+            },
+            "color": "sdr",
+            "timing": "presentation",
+            "sourceFps": null
+          }
+        ],
+        "width": 3840,
+        "height": 2160
+      },
+      "video": {
+        "codec": "avc1.42c033",
+        "width": 3840,
+        "height": 2160,
+        "duration": 1,
+        "canDecode": true
+      },
+      "audio": null
+    },
+    {
+      "name": "av-h264-alac.mp4",
+      "bytes": 97324,
+      "inspection": {
+        "error": "MediaImportFailure: Unknown audio codec. Convert locally to a qualified format."
+      },
+      "video": {
+        "codec": "avc1.640c0d",
+        "width": 320,
+        "height": 180,
+        "duration": 3,
+        "canDecode": true
+      },
+      "audio": {
+        "codec": null,
+        "rate": 48000,
+        "channels": 2,
+        "duration": 3,
+        "canDecode": false,
+        "actualDecode": {
+          "error": "Error: This audio track cannot be decoded in this environment. Make sure to check decodability before using a track."
+        }
+      }
+    },
+    {
+      "name": "README.md",
+      "bytes": 12066,
+      "inspection": {
+        "error": "MediaImportFailure: Unsupported or unrecognizable container. Choose MP4, WebM, MP3 or WAV; check that the file is complete."
+      },
+      "containerError": "UnsupportedInputFormatError: Input has an unsupported or unrecognizable format."
+    }
+  ]
+}

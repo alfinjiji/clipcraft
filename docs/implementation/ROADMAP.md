@@ -1,6 +1,6 @@
 # Dependency-aware implementation roadmap
 
-M0–M2 were approved; the owner explicitly authorized M3 media playback/preview from c0d12106592922b88f4df5b1b028aa8d7f799fec. M3's authorized video/audio scope is complete with recorded qualification and awaits owner review; M4 is not authorized or started. Every later milestone requires owner approval. Completion requires recorded evidence for its authorized exit conditions. Dates and effort estimates remain unset for unqualified future capacity.
+M0–M2 were approved; the owner explicitly authorized M3 media playback/preview from c0d12106592922b88f4df5b1b028aa8d7f799fec. M3's authorized video/audio scope is complete. The owner authorized the isolated M3.1 import-compatibility follow-up from its completed commit; current M3.1 evidence is in STATUS. M4 is not authorized or started. Every later milestone requires owner approval. Completion requires recorded evidence for its authorized exit conditions. Dates and effort estimates remain unset for unqualified future capacity.
 
 Critical path: M0 review → M1 foundation/qualification plan → M2 domain and persistence → M3 import/preview → M4 faithful export → M5 advanced parity → M6 optional inference → M7 production readiness. AI experiments may eventually be isolated, but must not delay or destabilize local editing.
 
@@ -145,4 +145,10 @@ Exit: owner accepts release checklist and deployment plan. Publishing and option
 
 M0 architecture was committed at 4bfc48e and approved by the owner. M1 foundation is delivered on `feature/milestone-1-foundation`: pinned workspace/tooling, genuine empty editor UI, working transient controls, contract boundaries, isolated media exercise, tests and CI. Exact evidence and limitations are in [STATUS](STATUS.md) and [MEDIA_QUALIFICATION](MEDIA_QUALIFICATION.md).
 
-M2's domain/persistence is delivered at c0d12106592922b88f4df5b1b028aa8d7f799fec; [historical M2 report](MILESTONE_2_STATUS.md). M3 now qualifies and implements shared video/audio preview; [current evidence](MILESTONE_3_MEDIA.md). Next gate is owner review of M3. Do not start M4 until explicitly approved. Export depends on shared evaluator reuse, independent codec/mux/destination validation, complete supported-feature parity and the remaining image/text/font work for full MVP acceptance.
+M2's domain/persistence is delivered at c0d12106592922b88f4df5b1b028aa8d7f799fec; [historical M2 report](MILESTONE_2_STATUS.md). M3 qualifies and implements shared video/audio preview; [historical evidence](MILESTONE_3_MEDIA.md). M3.1 adds qualified native AAC/MP3 and resource-aware import; [current evidence](MILESTONE_3_1_MEDIA.md). Next gate is owner review of M3.1 and the Git integration plan. Do not start M4 until explicitly approved. Export depends on shared evaluator reuse, independent codec/mux/destination validation, complete supported-feature parity and the remaining image/text/font work for full MVP acceptance.
+
+## M3.1 — Owner-authorized import compatibility fixes
+
+Authorized from completed M3 commit b09e1fb0fffe8220033b30ecff27b4b0fe43161f on `feature/milestone-3.1-media-import-fixes`. Scope: reproduce actual AAC/MP3 and byte/duration/resolution restrictions; qualify native decoding, explicit video-only choice, chunked identity/OPFS persistence, quota/progress/cancel/restart recovery, scaled higher-resolution preview and M2/M3 regressions. No export or M4 work. [ADR 0009](../decisions/0009-resource-aware-media-import.md), [status](STATUS.md), [media limits](MILESTONE_3_1_MEDIA.md).
+
+The next gate is owner review of M3.1 and the separately prepared Git integration plan. Do not push/merge without approval. M4 still requires explicit approval plus full-resolution evaluator/output parity and independent codec/mux qualification.

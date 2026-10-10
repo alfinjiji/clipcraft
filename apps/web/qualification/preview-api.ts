@@ -2,6 +2,61 @@ import { MediaDecoder, inspectMedia } from '@clipcraft/media-engine';
 import type { PreviewMedia } from '@clipcraft/media-engine';
 import { createProject, sequenceOf, makeClip, floorFrames } from '@clipcraft/project-schema';
 import { audioChunk } from '@clipcraft/rendering';
+import { Input, BlobSource, MP4, WEBM, WAVE, MP3, AudioSampleSink } from 'mediabunny';
+/** Container, codec and actual native decode evidence, independent of import policy. */
+async function diagnoseImport(file: File) {
+  const input = new Input({ source: new BlobSource(file), formats: [MP4, WEBM, WAVE, MP3] });
+  let inspection: unknown;
+  try {
+    inspection = await inspectMedia(file, 'diagnosis');
+  } catch (error) {
+    inspection = { error: String(error) };
+  }
+  try {
+    const video = await input.getPrimaryVideoTrack(),
+      audio = await input.getPrimaryAudioTrack();
+    let audioDecode: unknown = null;
+    if (audio) {
+      try {
+        const sample = await new AudioSampleSink(audio).getSample(await audio.getFirstTimestamp());
+        try {
+          audioDecode = { samples: sample?.numberOfFrames, timestamp: sample?.timestamp };
+        } finally {
+          sample?.close();
+        }
+      } catch (error) {
+        audioDecode = { error: String(error) };
+      }
+    }
+    return {
+      bytes: file.size,
+      inspection,
+      video: video
+        ? {
+            codec: await video.getCodecParameterString(),
+            width: await video.getDisplayWidth(),
+            height: await video.getDisplayHeight(),
+            duration: await video.computeDuration(),
+            canDecode: await video.canDecode(),
+          }
+        : null,
+      audio: audio
+        ? {
+            codec: await audio.getCodecParameterString(),
+            rate: await audio.getSampleRate(),
+            channels: await audio.getNumberOfChannels(),
+            duration: await audio.computeDuration(),
+            canDecode: await audio.canDecode(),
+            actualDecode: audioDecode,
+          }
+        : null,
+    };
+  } catch (error) {
+    return { bytes: file.size, inspection, containerError: String(error) };
+  } finally {
+    input.dispose();
+  }
+}
 /** Real-media integration oracle, available only on the isolated qualification page. */
 async function verifyPcm(bytes: number[], name: string) {
   const decoder = new MediaDecoder(),
@@ -57,6 +112,36 @@ async function verifyPcm(bytes: number[], name: string) {
       if (firstToneSample < 0 && Math.abs(left[i]!) > 0.01) firstToneSample = i;
       stereoDifference = Math.max(stereoDifference, Math.abs(left[i]! - right[i]!));
     }
+    let linkedOnsetOffsetMs: number | null = null;
+    const video = asset.streams.find((s) => s.kind === 'video');
+    if (video) {
+      const visual = makeClip(
+        'visual',
+        asset,
+        video,
+        'visual-track',
+        0,
+        floorFrames(video.duration, seq.fps),
+        seq.fps,
+      );
+      const linked = makeClip(
+        clip.id,
+        asset,
+        stream,
+        clip.trackId,
+        0,
+        visual.durationFrames,
+        seq.fps,
+      );
+      linked.sourceIn = visual.sourceIn;
+      linked.sourceOut = visual.sourceOut;
+      seq.clips = [linked];
+      const chunk = await audioChunk(p, 36000, 24000, media, () => true);
+      const first = chunk.left.findIndex((value) => Math.abs(value) > 0.01);
+      if (first < 0) throw new Error('Linked fixture tone was not decoded.');
+      linkedOnsetOffsetMs = (36000 + first - 48000) / 48;
+      seq.clips = [clip];
+    }
     let chunkParityError = 0;
     for (let start = 36000; start < 84000; start += 12000) {
       const chunk = await audioChunk(p, start, 12000, media, () => true);
@@ -100,6 +185,7 @@ async function verifyPcm(bytes: number[], name: string) {
       outputRate: 48000,
       firstToneSample,
       onsetOffsetMs: (firstToneSample - 48000) / 48,
+      linkedOnsetOffsetMs,
       peak,
       stereoDifference,
       chunkParityError,
@@ -145,12 +231,14 @@ async function verifyResources(bytes: number[], name: string) {
     decoder = new MediaDecoder();
   try {
     const asset = await inspectMedia(file, 'resource-fixture');
-    const video = asset.streams.find((s) => s.kind === 'video')!,
+    const video = asset.streams.find((s) => s.kind === 'video'),
       audio = asset.streams.find((s) => s.kind === 'audio');
-    const { rational } = await import('@clipcraft/project-schema');
+    const { rational, add } = await import('@clipcraft/project-schema');
     for (let i = 0; i < 12; i++) {
-      const image = await decoder.video(asset, video, file, rational(i % 3));
-      image.bitmap.close();
+      if (video) {
+        const image = await decoder.video(asset, video, file, add(video.start, rational(i % 3)));
+        image.bitmap.close();
+      }
       if (audio) await decoder.audio(asset, audio, file, rational(1), rational(3, 2));
     }
     decoder.dispose();
@@ -199,7 +287,8 @@ declare global {
       verifyPcm: typeof verifyPcm;
       verifyResources: typeof verifyResources;
       verifyImportBudget: typeof verifyImportBudget;
+      diagnoseImport: typeof diagnoseImport;
     };
   }
 }
-window.clipcraftMediaLab = { verifyPcm, verifyResources, verifyImportBudget };
+window.clipcraftMediaLab = { verifyPcm, verifyResources, verifyImportBudget, diagnoseImport };

@@ -1,6 +1,6 @@
 # Architectural risk register
 
-Status: open risks as of 2026-10-10. M3 has real video/audio/seek/composition qualification and a short overlap benchmark; larger projects and other environments remain unqualified. Milestone gates require evidence.
+Status: open risks as of 2026-10-10. M3.1 adds native AAC/MP3, streamed large-file I/O and recovery evidence to M3 preview. Real-time 4K/high-bitrate throughput is limited on the qualification laptop; larger projects and other environments remain unqualified. Milestone gates require evidence.
 
 ## R1 Codec and browser variability — high
 
@@ -51,3 +51,9 @@ The broad 60-second/1080p/two-layer/four-source envelope is still unqualified. A
 ## M2 evidence and remaining risks (historical)
 
 Exact commands, linked transactions, bounded history, schema validation, autosave/CAS, actual OPFS/IndexedDB roundtrip, prior recovery and missing-byte relink now have automated evidence. Input is still deliberately bounded: 10 MiB, 1080p, ten-minute mono/stereo video/audio; images/text and broader media/PTS/color qualification await M3. Hashing runs in bounded workers and verifies stored bytes before binding. Staged orphan bytes are retained rather than automatically deleted, so repeated cancelled imports can consume quota. Browser eviction remains possible; manifests exclude originals. One measured 500-clip edit varied roughly 33–88 ms under local concurrent test load; responsive large-timeline gestures/virtualization need profiling before a performance claim. Schema extensions, playback/export fidelity, other browsers and application-license selection remain open. No M2 completion implies M3/M4 qualification.
+
+## M3.1 evidence and remaining risks
+
+Native Chrome AAC-LC/MP3 decoding and explicit unsupported-audio video-only selection now have actual media tests. One-MiB hash/read/write chunks remove whole-file JS buffers. Actual 19.95 MiB encoded H.264 and a 2 GiB padded MP4 pass import/hash verification/reopen/seek. The latter proves I/O, not two GiB of compressed camera footage. Quota, partial writes, hash mismatch, cancellation, interruption, live-tab locks and database upgrade have browser regressions. Only uncommitted stages are cleaned; committed originals still consume quota after removal from the live document. Browser estimates can change and cannot guarantee physical disk capacity. Without Web Locks abandoned cleanup is deferred.
+
+4K pixels and 601-second media have import/seek evidence; native frame allocations remain full-resolution and proxies/long-project throughput are unqualified. HDR, other codecs/rates/layouts, gapless MP3, unusual priming/edit lists/camera timing and other browsers remain open. A positive configuration probe does not guarantee future native resource availability. The database upgrade is non-destructive but older M3 application code cannot reopen version 2. Native/GPU/shared memory is outside cache counts; sampled RSS is not private memory or a continuous maximum. [Current compatibility/evidence](../implementation/MILESTONE_3_1_MEDIA.md).

@@ -64,3 +64,21 @@ M1 does not claim project persistence, timeline correctness, audio synchronizati
 Schema/time/core tests cover half-open intervals, source and trim bounds, mixed rational FPS, 119 repeated splits, atomic links, track flags/locks/removal, compatibility, overlap rollback, snap ties/zoom/validity, inverses, history caps, portable JSON and malicious/unknown manifests. A seeded LCG runs 12 × 80 randomized commands; successful transactions undergo undo/redo equivalence and failed transactions leave content/history unchanged. Autosave tests use delayed writes and failure injection to verify debounce, one-flight/newest-slot CAS chaining and explicit retry.
 
 Real Chrome browser integration crosses imported VP8/WAV metadata, worker hashing, OPFS and actual IndexedDB transactions: editing, keyboard/numeric/pointer movement/trimming/cancel, cross-track drop, save/reload, project switching, manifest backup/restore, corrupt-current recovery, missing-media relink, Blob fallback, injected quota failure and two-tab conflict. Existing responsive and real codec-lab tests continue. Failure injection is labeled; ordinary media/storage journeys use real APIs. Run both dev and production suites. STATUS records results; remote CI is not claimed before publication.
+
+## M3.1 import qualification
+
+Run the complete suites on isolated ports when another checkout/session is active:
+
+```sh
+CLIPCRAFT_E2E_PORT=4373 PLAYWRIGHT_CHANNEL=chrome npm run test:e2e -- --workers=2
+npm run build
+CLIPCRAFT_E2E_PORT=4374 PLAYWRIGHT_CHANNEL=chrome npm run test:e2e:production -- --workers=2
+```
+
+`media-import.spec.ts` covers AAC/MP3 import/preview/seek/edit/reopen, exact AAC origin/frame markers, standalone/linked PCM onset, chunk/gain/mute/native cleanup, >10 MiB persistence/relink, explicit video-only, 4K/601-second seek, quota/partial-write/hash-failure cleanup, repeated cancel/interruption recovery, live-tab locks, no-OPFS fallback and legacy database migration. Incremental-hash integration compares against independent Node SHA-256 across chunk boundaries and rejects whole-file reads. Existing M2/M3 suites remain enabled.
+
+Generate large owned fixtures using `scripts/generate-compatibility-fixtures.mjs`, then run `CLIPCRAFT_BASE_URL=http://127.0.0.1:4374 PLAYWRIGHT_CHANNEL=chrome node scripts/qualify-large-import.mjs /tmp/clipcraft-large-fixtures/large-real.mp4 /tmp/clipcraft-large-fixtures/io-2gib.mp4`. This dedicated test needs adequate free disk/quota (~4 GiB transient reserve). It independently hashes the original with Node, audits worker reads with a hard one-MiB rejection threshold, verifies stored identities, reopens/seeks and samples Chrome aggregate RSS. It is deliberately separate from ordinary CI; the production browser suite still tests >10 MiB storage. Use `CLIPCRAFT_LARGE_REPORT` for another evidence path.
+
+`CLIPCRAFT_BENCHMARK_COMPATIBILITY=1 CLIPCRAFT_HEADED=1 CLIPCRAFT_BASE_URL=http://127.0.0.1:4374 PLAYWRIGHT_CHANNEL=chrome node scripts/benchmark-preview.mjs` measures two video layers/four audio sources including AAC/MP3. It writes separate M3.1 screenshots/performance evidence, preserving M3 history. Native/physical device latency and universal camera/long-project/4K throughput remain unqualified.
+
+`CLIPCRAFT_HEADED=1 CLIPCRAFT_BASE_URL=http://127.0.0.1:4374 PLAYWRIGHT_CHANNEL=chrome node scripts/benchmark-import-preview.mjs tests/fixtures/red-4k.mp4 tests/fixtures/long-601s.mp4 /tmp/clipcraft-large-fixtures/large-real.mp4` records actual one-source presentation throughput, including slow/held frames. `scripts/diagnose-import.mjs` accepts fixture paths and `CLIPCRAFT_DIAGNOSIS_OUTPUT` to reproduce container/configuration/sample evidence; it is an isolated lab exercise, not the production large-file path.

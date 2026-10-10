@@ -1,6 +1,8 @@
 import { sameAssetMetadata } from './asset-identity';
 import { parseProject, serializeProject } from '@clipcraft/project-schema';
 import type { Project, Asset } from '@clipcraft/project-schema';
+import { checkCancelled, checkFileSize, IMPORT_LIMITS } from './import-policy';
+import type { ProgressCallback } from './import-policy';
 export class StorageFailure extends Error {
   constructor(
     public readonly kind: 'conflict' | 'invalid' | 'unavailable' | 'quota' | 'missing',
@@ -23,6 +25,14 @@ interface Binding {
   asset: Asset;
   path: string | null;
   blob: Blob | null;
+}
+interface StagedImport {
+  id: string;
+  path: string;
+}
+export interface StoreAssetOptions {
+  signal?: AbortSignal;
+  progress?: ProgressCallback;
 }
 export interface ProjectSummary {
   id: string;
@@ -66,10 +76,11 @@ export class LocalRepository {
           );
           return;
         }
-        const r = indexedDB.open(this.databaseName, 1);
+        const r = indexedDB.open(this.databaseName, 2);
         r.onupgradeneeded = () => {
-          r.result.createObjectStore('projects', { keyPath: 'id' });
-          r.result.createObjectStore('bindings', { keyPath: 'id' });
+          for (const name of ['projects', 'bindings', 'staging'])
+            if (!r.result.objectStoreNames.contains(name))
+              r.result.createObjectStore(name, { keyPath: 'id' });
         };
         r.onsuccess = () => {
           r.result.onversionchange = () => r.result.close();
@@ -209,41 +220,173 @@ export class LocalRepository {
     asset: Asset,
     blob: Blob,
     verifyHash: (blob: Blob) => Promise<string>,
+    options: StoreAssetOptions = {},
   ): Promise<void> {
-    if (blob.size !== asset.byteLength || blob.size > 10 * 1024 * 1024)
-      throw new Error('Asset byte length/budget mismatch.');
+    checkFileSize(blob.size);
+    checkCancelled(options.signal);
+    if (blob.size !== asset.byteLength) throw new Error('Asset byte length/budget mismatch.');
+    const opfs = typeof navigator !== 'undefined' && !!navigator.storage?.getDirectory;
+    if (!opfs && blob.size > IMPORT_LIMITS.fallbackBytes)
+      throw new StorageFailure(
+        'unavailable',
+        'Files above 10 MiB need OPFS storage in a qualified desktop browser. Enable site storage or use Chrome.',
+      );
+    if (typeof navigator !== 'undefined' && navigator.storage?.estimate) {
+      const estimate = await navigator.storage.estimate();
+      if (
+        estimate.quota !== undefined &&
+        estimate.usage !== undefined &&
+        estimate.quota - estimate.usage < blob.size * 2 + 64 * 1024 ** 2
+      )
+        throw new StorageFailure(
+          'quota',
+          'Insufficient browser storage for this import and its temporary write. Free site/disk space and retry; back up originals first.',
+        );
+    }
+    const stageId = crypto.randomUUID();
+    const run = () => this.writeAsset(asset, blob, verifyHash, options, opfs, stageId);
+    try {
+      if (typeof navigator !== 'undefined' && navigator.locks)
+        await navigator.locks.request(
+          this.importLock(stageId),
+          options.signal ? { signal: options.signal } : {},
+          run,
+        );
+      else await run();
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'QuotaExceededError')
+        throw new StorageFailure(
+          'quota',
+          'Browser storage quota or disk capacity was exhausted. The import was not committed. Free space and retry.',
+        );
+      throw error;
+    }
+  }
+  private importLock(id: string) {
+    return `clipcraft-import-${this.databaseName}-${id}`;
+  }
+  private async clearStage(stage: StagedImport) {
+    const root = await navigator.storage.getDirectory();
+    const dir = await root.getDirectoryHandle('clipcraft-assets', { create: true });
+    try {
+      await dir.removeEntry(stage.path);
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error;
+    }
+    const db = await this.open(),
+      tx = db.transaction('staging', 'readwrite'),
+      done = complete(tx);
+    tx.objectStore('staging').delete(stage.id);
+    await done;
+  }
+  /** Only uncommitted stages are eligible; the same per-job lock protects other live tabs. */
+  async recoverImports(): Promise<number> {
+    if (typeof navigator === 'undefined' || !navigator.locks || !navigator.storage?.getDirectory)
+      return 0;
+    const db = await this.open(),
+      tx = db.transaction(['staging', 'bindings'], 'readonly'),
+      done = complete(tx);
+    const stages = (await request(tx.objectStore('staging').getAll())) as StagedImport[];
+    const bindings = (await request(tx.objectStore('bindings').getAll())) as Binding[];
+    await done;
+    let removed = 0;
+    for (const stage of stages) {
+      if (bindings.some((binding) => binding.path === stage.path)) continue;
+      await navigator.locks.request(
+        this.importLock(stage.id),
+        { ifAvailable: true },
+        async (lock) => {
+          if (!lock) return;
+          // A live job can finish between the initial journal read and lock acquisition.
+          const check = db.transaction('staging', 'readonly'),
+            checked = complete(check);
+          const remaining = await request(check.objectStore('staging').get(stage.id));
+          await checked;
+          if (!remaining) return;
+          await this.clearStage(stage);
+          removed++;
+        },
+      );
+    }
+    return removed;
+  }
+  private async writeAsset(
+    asset: Asset,
+    blob: Blob,
+    verifyHash: (blob: Blob) => Promise<string>,
+    options: StoreAssetOptions,
+    opfs: boolean,
+    stageId: string,
+  ) {
+    const db = await this.open();
     let path: string | null = null;
     let storedBlob: Blob | null = blob;
     let verificationBlob = blob;
-    if (typeof navigator !== 'undefined' && navigator.storage?.getDirectory) {
-      const root = await navigator.storage.getDirectory();
-      const dir = await root.getDirectoryHandle('clipcraft-assets', { create: true });
-      path = crypto.randomUUID();
-      const handle = await dir.getFileHandle(path, { create: true });
-      const writer = await handle.createWritable();
-      try {
-        await writer.write(blob);
-        await writer.close();
-        verificationBlob = await handle.getFile();
-        if (verificationBlob.size !== blob.size) throw new Error('Stored asset length mismatch.');
-        storedBlob = null;
-      } catch (error) {
-        await writer.abort().catch(() => {});
-        throw error;
+    let staged = false,
+      committed = false;
+    try {
+      if (opfs) {
+        path = stageId;
+        const journal = db.transaction('staging', 'readwrite'),
+          journalDone = complete(journal);
+        journal.objectStore('staging').put({ id: stageId, path } satisfies StagedImport);
+        await journalDone;
+        staged = true;
+        checkCancelled(options.signal);
+        const root = await navigator.storage.getDirectory();
+        const dir = await root.getDirectoryHandle('clipcraft-assets', { create: true });
+        const handle = await dir.getFileHandle(path, { create: true });
+        const writer = await handle.createWritable();
+        const abortWriter = () => {
+          void writer.abort().catch(() => {});
+        };
+        options.signal?.addEventListener('abort', abortWriter, { once: true });
+        try {
+          for (let offset = 0; offset < blob.size; offset += IMPORT_LIMITS.chunkBytes) {
+            checkCancelled(options.signal);
+            const end = Math.min(blob.size, offset + IMPORT_LIMITS.chunkBytes);
+            await writer.write(blob.slice(offset, end));
+            options.progress?.({ stage: 'writing', completedBytes: end, totalBytes: blob.size });
+          }
+          checkCancelled(options.signal);
+          await writer.close();
+          verificationBlob = await handle.getFile();
+          if (verificationBlob.size !== blob.size) throw new Error('Stored asset length mismatch.');
+          storedBlob = null;
+        } catch (error) {
+          await writer.abort().catch(() => {});
+          checkCancelled(options.signal);
+          throw error;
+        } finally {
+          options.signal?.removeEventListener('abort', abortWriter);
+        }
       }
+      if ((await verifyHash(verificationBlob)) !== asset.hash)
+        throw new Error('Stored asset hash verification failed. Binding was not committed.');
+      checkCancelled(options.signal);
+      options.progress?.({ stage: 'committing', completedBytes: blob.size, totalBytes: blob.size });
+      const tx = db.transaction(['bindings', 'staging'], 'readwrite');
+      const done = complete(tx);
+      tx.objectStore('bindings').put({
+        id: bindingKey(asset),
+        asset,
+        path,
+        blob: storedBlob,
+      } satisfies Binding);
+      if (staged) tx.objectStore('staging').delete(stageId);
+      await done;
+      committed = true;
+    } catch (error) {
+      if (staged && !committed && path)
+        try {
+          await this.clearStage({ id: stageId, path });
+        } catch {
+          throw new Error(
+            `Import failed; staged bytes could not be removed. Restart ClipCraft to retry cleanup. ${error instanceof Error ? error.message : String(error)}`,
+          );
+        }
+      throw error;
     }
-    if ((await verifyHash(verificationBlob)) !== asset.hash)
-      throw new Error('Stored asset hash verification failed. Binding was not committed.');
-    const db = await this.open();
-    const tx = db.transaction('bindings', 'readwrite');
-    const done = complete(tx);
-    tx.objectStore('bindings').put({
-      id: bindingKey(asset),
-      asset,
-      path,
-      blob: storedBlob,
-    } satisfies Binding);
-    await done;
   }
   async resolveAsset(asset: Asset): Promise<Blob | null> {
     const db = await this.open();

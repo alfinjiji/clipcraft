@@ -10,10 +10,16 @@ import {
 } from '@clipcraft/project-schema';
 import { EditorSession, linkedClips, seekFrame } from '@clipcraft/editor-core';
 import type { Command } from '@clipcraft/editor-core';
-import { LocalRepository, Autosaver, sameAssetMetadata } from '@clipcraft/media-engine';
-import type { ProjectSummary } from '@clipcraft/media-engine';
+import {
+  LocalRepository,
+  Autosaver,
+  sameAssetMetadata,
+  checkFileSize,
+  MediaImportFailure,
+} from '@clipcraft/media-engine';
+import type { ProjectSummary, ImportProgress } from '@clipcraft/media-engine';
 import type { Project, Track } from '@clipcraft/project-schema';
-import { readMedia } from '../services/import-media';
+import { readMedia, verifyMediaHash } from '../services/import-media';
 import type { AspectRatio, ClipId } from '@clipcraft/project-schema';
 import type { PlaybackState } from '@clipcraft/rendering';
 
@@ -47,6 +53,9 @@ export interface WorkspaceState {
   projects: ProjectSummary[];
   missingAssets: string[];
   importing: boolean;
+  importProgress: ImportProgress | null;
+  importChoice: { name: string; reason: string } | null;
+  importVideoOnly: () => Promise<void>;
   initialize: () => Promise<void>;
   execute: (command: Command | Command[]) => boolean;
   undo: () => void;
@@ -63,7 +72,7 @@ export interface WorkspaceState {
   restoreManifest: (text: string) => Promise<void>;
   reopenStored: () => Promise<void>;
   downloadManifest: () => void;
-  importMedia: (file: File, relinkId?: string) => Promise<void>;
+  importMedia: (file: File, relinkId?: string, videoOnly?: boolean) => Promise<void>;
   cancelImport: () => void;
   clearError: () => void;
   reportError: (message: string) => void;
@@ -105,6 +114,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
     saver: Autosaver | null = null,
     initializing: Promise<void> | null = null,
     importJob: AbortController | null = null;
+  let pendingVideoOnly: File | null = null;
   const date = () => new Date().toISOString();
   const uid = () => crypto.randomUUID();
   const store = createStore<WorkspaceState>()((set, get) => {
@@ -190,6 +200,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
     const accept = async (p: Project, expected: number | null, dirty: boolean) => {
       const validated = validateProject(p);
       const missingAssets = await repository.missing(validated);
+      pendingVideoOnly = null;
       session = new EditorSession(validated);
       remember(validated.id);
       startSaver(expected);
@@ -198,6 +209,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
         canUndo: false,
         canRedo: false,
         selectedTimelineItem: null,
+        importChoice: null,
         playbackUi: { status: 'paused', playheadFrame: 0, message: null },
         savedRevision: expected,
         saveStatus: dirty ? 'unsaved' : 'saved',
@@ -236,12 +248,15 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       projects: [],
       missingAssets: [],
       importing: false,
+      importProgress: null,
+      importChoice: null,
       clearError: () => set({ error: null }),
       reportError: (message) => set({ error: message }),
       initialize: () => {
         if (!initializing) {
           set({ ready: false });
           initializing = guarded(async () => {
+            await repository.recoverImports();
             const projects = await repository.list();
             set({ projects });
             let remembered: string | null = null;
@@ -451,53 +466,81 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
         a.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
       },
-      cancelImport: () => importJob?.abort(),
-      importMedia: (file, relinkId) =>
+      cancelImport: () => {
+        if (get().importProgress?.stage === 'committing') return;
+        importJob?.abort();
+        pendingVideoOnly = null;
+        set({ importChoice: null });
+      },
+      importVideoOnly: async () => {
+        const file = pendingVideoOnly;
+        if (!file) return;
+        pendingVideoOnly = null;
+        set({ importChoice: null });
+        await get().importMedia(file, undefined, true);
+      },
+      importMedia: (file, relinkId, videoOnly = false) =>
         guarded(async () => {
           if (!get().ready) throw new Error('Wait for project loading.');
-          if (!file.size || file.size > 10 * 1024 * 1024)
-            throw new Error('M2 imports are limited to nonempty video/audio files ≤10 MiB.');
+          checkFileSize(file.size);
           if (importJob) throw new Error('Another import is active.');
+          pendingVideoOnly = null;
           importJob = new AbortController();
-          set({ importing: true, error: null });
+          const signal = importJob.signal;
+          const progress = (importProgress: ImportProgress) => set({ importProgress });
+          set({
+            importing: true,
+            error: null,
+            importChoice: null,
+            importProgress: { stage: 'inspecting', completedBytes: 0, totalBytes: file.size },
+          });
           try {
-            const asset = await readMedia(file, relinkId ?? uid(), importJob.signal);
+            const original = relinkId
+              ? session.project.assets.find((a) => a.id === relinkId)
+              : undefined;
+            const asset = await readMedia(
+              file,
+              relinkId ?? uid(),
+              signal,
+              progress,
+              videoOnly ||
+                (!!original &&
+                  original.kind === 'video' &&
+                  !original.streams.some((s) => s.kind === 'audio')),
+            );
             validateProject({
               ...session.project,
               assets: relinkId ? session.project.assets : [...session.project.assets, asset],
             });
-            const verifyHash = async (blob: Blob) =>
-              (
-                await readMedia(
-                  new File([blob], file.name, { type: file.type }),
-                  asset.id,
-                  importJob!.signal,
-                )
-              ).hash;
+            const verifyHash = (blob: Blob) => verifyMediaHash(blob, signal, progress);
             if (importJob.signal.aborted) throw new Error('Media import cancelled.');
             if (relinkId) {
-              const original = session.project.assets.find((a) => a.id === relinkId);
               if (!original || original.hash !== asset.hash || !sameAssetMetadata(original, asset))
                 throw new Error(
                   'Relink rejected: bytes or stream metadata differ from the original.',
                 );
-              await repository.storeAsset(original, file, verifyHash);
-              if (importJob.signal.aborted)
-                throw new Error(
-                  'Media import cancelled after byte storage; binding remains available.',
-                );
+              await repository.storeAsset(original, file, verifyHash, { signal, progress });
               set({ missingAssets: get().missingAssets.filter((id) => id !== relinkId) });
             } else {
-              await repository.storeAsset(asset, file, verifyHash);
-              if (importJob.signal.aborted)
-                throw new Error(
-                  'Media import cancelled; unreferenced bytes are retained for safe later recovery.',
-                );
+              await repository.storeAsset(asset, file, verifyHash, { signal, progress });
               execute({ type: 'registerAsset', asset });
             }
+          } catch (error) {
+            if (
+              !relinkId &&
+              !videoOnly &&
+              error instanceof MediaImportFailure &&
+              error.videoOnlyAvailable &&
+              !signal.aborted
+            ) {
+              pendingVideoOnly = file;
+              set({ importChoice: { name: file.name, reason: error.message } });
+              return;
+            }
+            throw error;
           } finally {
             importJob = null;
-            set({ importing: false });
+            set({ importing: false, importProgress: null });
           }
         }),
       selectedTool: 'Media',

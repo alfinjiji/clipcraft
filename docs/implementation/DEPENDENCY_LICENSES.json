@@ -394,6 +394,13 @@
       "path": "node_modules/@tailwindcss/oxide-wasm32-wasi/node_modules/@napi-rs/wasm-runtime"
     },
     {
+      "name": "@noble/hashes",
+      "version": "2.4.0",
+      "license": "MIT",
+      "scope": "runtime",
+      "path": "node_modules/@noble/hashes"
+    },
+    {
       "name": "@oxc-project/types",
       "version": "0.153.0",
       "license": "MIT",

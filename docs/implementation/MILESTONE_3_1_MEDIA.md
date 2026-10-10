@@ -1,0 +1,70 @@
+# Milestone 3.1 — Media import and compatibility qualification
+
+Owner-authorized local follow-up to M3 `b09e1fb0fffe8220033b30ecff27b4b0fe43161f`, on `feature/milestone-3.1-media-import-fixes`. Work is isolated in `/tmp/clipcraft-m31`; the original M3 checkout is preserved. No push, integration, export or M4 implementation is included. [Current status](STATUS.md), [ADR 0009](../decisions/0009-resource-aware-media-import.md).
+
+## Root causes and corrections
+
+The failures were reproduced against the original M3 code with owned real media, independently probing the browser: [before evidence](MILESTONE_3_1_BEFORE.json), [after evidence](MILESTONE_3_1_AFTER.json). AAC and MP3 decoded natively in Chrome even though the application rejected them. AAC encoding capability is unrelated to this import path.
+
+- Inspection and preview allowed only VP8/H.264 video and Opus/PCM audio. AAC was rejected before actual native probing; MP3 was also absent from the recognized container list. Both paths now recognize MP3 and qualify AAC/MP3 configurations with actual decoded samples.
+- Workspace, inspector, repository and preview each enforced 10 MiB. Whole-file SHA-256 and repeated inspection during storage verification would allocate large buffers. All production reads and hashes now use at most one MiB per physical read; OPFS writes use one-MiB Blob slices. Stored-byte verification hashes without a second decoder pass. The incremental hash implementation is pinned MIT-licensed `@noble/hashes` 2.4.0.
+- The 1080p/ten-minute caps preceded decoding regardless of actual resources. New guards permit up to 3840×2160 pixels, portrait included, and the schema's 24-hour maximum. Preview bitmaps scale to at most 960 pixels per axis. Actual qualification covers a one-second 4K source and a 601-second source; 24 hours is a policy ceiling, not a measured playback duration.
+- OPFS failure handling lacked a restart journal. An additive IndexedDB v2 migration preserves projects/bindings and adds staging records. Per-job Web Locks prevent startup cleanup from deleting another tab's live import. Close, length-check and hash verification precede atomic binding insertion/journal removal. Failures abort writers and remove uncommitted stages; committed originals remain untouched.
+- AAC has a negative native priming timestamp. Subtracting its common origin as floating point shortened a three-second video to just below three seconds, losing its last timeline frame. Stream times and packet lookup now cancel that offset with rational arithmetic before conversion to native seconds. Real white frame markers verify edit-grid boundaries, including frame 89 of 90.
+- Disabling source prefetch made cold reads expensive. Bounded file-system prefetch restores locality while preserving the one-MiB physical reads, eight-MiB source cache and 32-MiB requested-window rejection. The [earlier benchmark](MILESTONE_3_1_PERFORMANCE_BASELINE.json) is retained; no controlled speedup ratio is claimed.
+
+## Qualified compatibility matrix
+
+Environment: Linux x64, installed Chrome 154.0.8037.97, Intel i5-9300H at 2.40 GHz, eight logical CPUs, 7.59 GiB RAM. Native capabilities are checked for each import; these are measured configurations, not blanket guarantees for every file or browser. Fixtures and independent hashes/recipes: [provenance](../../tests/fixtures/README.md), [compatibility inventory](../../tests/fixtures/compatibility.json).
+
+- H.264/AAC MP4: `av-h264-aac.mp4`, 320×180, 30 FPS, stereo 48 kHz AAC. Native samples, linked placement, playback, seek, exact frame markers, trim, gain/mute, undo/redo, save/reopen and native cleanup pass.
+- H.264 MP4 without audio: original `colors-avc.mp4` and VFR MP4 fixtures retain their existing rendered-frame tests. Original first/cut/last identities, stepping and composition behavior pass.
+- VP8/Opus WebM: original 24 FPS stereo 48 kHz fixture remains enabled and passes native PCM/composition regressions. Original silent VP8 fixture also remains supported. Ambiguous final-frame durations continue to reject rather than guessing.
+- MP3: `tone.mp3`, stereo 48 kHz, native MP3 samples, timeline edits, audio playback/mix, seek, save/reopen and native cleanup pass. Native demux timestamps retain codec delay/padding; gapless MP3 is not promised.
+- WAV: original signed 16-bit PCM mono 44.1 kHz and stereo 48 kHz files retain import/mixing/resampling/PCM tests.
+- Larger encoded H.264 MP4: 20,917,682 bytes (19.95 MiB), 1280×720, 30 FPS, 12 seconds of actual compressed test-pattern video. Import, stored-byte identity, reopening and bidirectional seeks pass. Playback is slower than real time on this laptop; see measurements below.
+- Exact 2 GiB MP4: 2,147,483,648 bytes, original three-second H.264 plus a legal `free` box. This qualifies large-file read/hash/write/verification/reopen/seek I/O, not two GiB of compressed camera footage.
+- Higher resolution: `red-4k.mp4`, native 3840×2160, 30 FPS, one second; metadata survives and first/last seeks pass with reduced preview output. Full-resolution native decode limits playback throughput; no universal 4K real-time promise.
+- Longer duration: `long-601s.mp4`, 160×90, one source FPS, 601 seconds. The former ten-minute rejection is gone; first/last seeks and the beginning of playback pass. The entire 601-second duration was not played as a soak test.
+- Unsupported optional audio: H.264/ALAC MP4 first returns an actionable audio error and an explicit video-only choice. Cancelling leaves no asset/binding; accepting stores original bytes and a video-only stream selection. Reopen and relink preserve that selection. Unsupported audio is never silently dropped.
+- Malformed/unsupported containers and oversized dimensions: reject with guidance. The 8192-pixel malicious metadata test rejects before opening a native decoder. HDR/wide gamut, VP9/HEVC/AV1, multichannel audio and rates outside 44.1/48 kHz remain restricted or unqualified.
+
+## Storage, cancellation and limits
+
+OPFS is required above ten MiB. Without it, bounded small-file IndexedDB Blob persistence is still supported and tested. The import ceiling is exactly two GiB; usable browser quota/disk capacity may be lower. Preflight requires twice the file size plus 64 MiB reserve and reports insufficient space. Actual partial-write quota failures also roll back. Site storage is evictable: preserve originals and download project manifests.
+
+Inspection, hashing, writing, verification and commit progress represent actual completed work. Hash progress is throttled to ten updates per second, except transitions/completion. A 60-second worker inactivity timeout does not limit the total duration of a progressing large import. Cancellation terminates import workers, aborts OPFS writes and cleans the journal. Cancellation is disabled during the final atomic binding commit; a completed commit wins that final race.
+
+Regression tests cover repeated cancellation, reload during an interrupted write, cleanup on startup, another tab's live lock, quota preflight, failure after partial writes, stored-hash mismatch, retry, missing-byte relink, small-file fallback and v1 database migration. Without Web Locks abandoned-stage recovery is deferred; owned failure/cancel cleanup still runs. There is no garbage collection of committed originals.
+
+The database migration is one-way for old M3 code opening version 1. Close older ClipCraft tabs before upgrading and retain backups; the new application closes connections on version changes. Project wire schema remains version 1. An OPFS binding can remain without a document reference if the browser exits between successful byte commit and project registration; bytes are conservatively retained rather than risking deletion of originals.
+
+Read windows above 32 MiB reject before allocation, including unusually large metadata/packets that would otherwise need excessive buffering. Application video cache remains 64 MiB/12 scaled images; PCM remains eight MiB with bounded one-second windows. Native decoder, browser, operating-system and GPU memory are additional. Full proxy transcoding was investigated and deferred: the new scaled preview is not a proxy file. Local PCM WAV/Opus conversion remains the recovery option when native AAC/MP3 cannot decode; no runtime FFmpeg/Wasm, server or paid service was added.
+
+## Audio timing and cleanup
+
+The independent [FFmpeg PCM reference](MILESTONE_3_1_AUDIO_REFERENCE.json) uses owned generated tones with onset at one second. Shared rendering/native Web Audio parity, gain, mute and chunk-size parity are tested against actual decoded PCM.
+
+AAC's first native sample begins at −21.3333 ms. The shared origin places video at +21.3333 ms. Standalone audio measured tone onset at +21.3542 ms relative to the recipe; linked A/V placement starts both clips at the video start, cancelling the common 21.3333-ms origin. The remaining one-sample onset is 0.02083 ms. Exact video frame-marker tests confirm that this cancellation does not select the preceding frame or discard the last one.
+
+Native MP3 onset is +23.0625 ms relative to the recipe. FFmpeg trims Xing delay/padding and measures +0.04167 ms. This native MP3 delay is retained, under one 30 FPS frame in the qualified fixture; it is not described as gapless or as physical audio/display synchronization. WAV/Opus onset is one 48 kHz sample. PCM chunk parity and native OfflineAudioContext comparison errors are zero for the qualified fixtures.
+
+The final overlap audit balances 35 workers created/35 terminated/zero live after project switch. Direct native AAC audit balances 14 VideoDecoders, two AudioDecoders, 129 samples and 72 cached bitmaps, with one Input disposed and zero retained cache bytes. The AudioContext is suspended for reuse, not repeatedly recreated.
+
+## Performance measurements
+
+[Final headed production benchmark](MILESTONE_3_1_PERFORMANCE.json): two 320×180 video layers, four audio sources, six clips, three seconds. Initial preview 292.7 ms; twelve cold-generation seeks have median 143.3 ms and p95 254.7 ms. Playback cycles measure 29/30/28.33 FPS, three/zero/five dropped sequence frames and zero audio underruns. Maximum presented identity versus audio clock offset is 30.67 ms; the measured one-second color cut lags 6.67/17.33/49.33 ms. Maximum frame hold beyond an interval is 97.33 ms, so this is not a claim of perfectly smooth or uniformly frame-accurate real-time presentation. Physical speaker/display latency is uncalibrated.
+
+Main-renderer heap after GC across those cycles: 4,971,924 → 5,051,692 → 5,159,184 bytes, versus 4,818,940 before the first play. This small warm-up trend does not establish a long-run leak-free plateau, and excludes worker/native/GPU memory. Native resources are audited separately. An [intermediate run](MILESTONE_3_1_PERFORMANCE_INTERMEDIATE.json) measured 29.33/30/30 FPS and lower seek times, confirming variability rather than a universal 30-FPS guarantee. Both runs and the earlier baseline are retained.
+
+[Resolution and larger-video playback](MILESTONE_3_1_RESOLUTION_PERFORMANCE.json) measures actual presentations, rather than treating an advancing clock as successful FPS. The 4K one-second source presents five compositions including the exclusive end (4.91 presentations per source-clock second), with a maximum held interval excess of 873.3 ms. The 1280×720 high-bitrate file presents 52 frames in about three seconds (17.33 FPS), eight reported drops and a 1001.3-ms maximum hold excess. These are material throughput limitations. The 601-second low-resolution source presents about 30.32 sequence FPS during its first three seconds; its source is one FPS and held/repeated frames are expected. These short tests do not establish sustained 4K, camera or long-project performance. A bounded sequential decoder/proxy strategy is a future qualification item, not an implemented guarantee.
+
+[Production large-import evidence](MILESTONE_3_1_LARGE_IMPORT_PRODUCTION.json): the encoded 19.95-MiB file imports in 2.15 seconds; the exact two-GiB I/O fixture imports in 169.53 seconds, including both incremental hashes and verified storage. Browser usage after the second import is 2,168,428,611 bytes, including the earlier encoded file. Original/stored SHA-256 and byte lengths match; reload and six bidirectional seeks pass. Cold seeks are 181.3–797.6 ms for the encoded file and 58.8–112.2 ms for the padded I/O fixture.
+
+The hard browser read audit records a maximum 1,048,576-byte physical JavaScript read throughout import/verification; any larger read throws. Main-renderer heap after GC is 4,252,992 / 4,992,004 bytes for the two imports. Sampled Chrome process aggregate RSS rises from 1,118,289,920 to a peak 1,628,213,248 bytes (509,923,328-byte increase). This sums process RSS every 250 ms, includes shared-page double counting/browser overhead and is not private memory or a continuous peak. It does not bound every native/browser/OS allocation. Both project-switch audits balance all workers with zero live. [Earlier development evidence](MILESTONE_3_1_LARGE_IMPORT.json) is retained separately.
+
+## Verification
+
+Use Node 24.13.1/npm 11.8.0 and `npm ci`. Run type checking, lint (including formatting/boundaries), unit/integration tests and production build. Run the full development and production browser suites with `PLAYWRIGHT_CHANNEL=chrome` and isolated `CLIPCRAFT_E2E_PORT=4373` / `4374` while another session uses the original checkout. [Exact commands and fixture tooling](TESTING.md). Owned large fixtures are generated outside Git; the normal browser suite creates a 16-MiB MP4 I/O fixture without FFmpeg. Independent SHA-256 tests forbid whole-file arrayBuffer and verify bounded cancellation/progress.
+
+Other browsers, sustained long-file A/V drift, arbitrary AAC profiles, camera edit lists/B-frames, 4K real-time throughput and two GiB of compressed camera footage need further qualification. Export, images/text/fonts, thumbnails/waveforms, complete proxy generation and M4 are outside this change. No PR has been published and no integration branch was changed.

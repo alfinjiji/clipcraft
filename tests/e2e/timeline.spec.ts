@@ -15,7 +15,7 @@ async function projectsMenu(page: Page) {
 async function documentOf(page: Page): Promise<Project> {
   return page.evaluate(async () => {
     const db = await new Promise<IDBDatabase>((resolve, reject) => {
-      const r = indexedDB.open('clipcraft-v1', 1);
+      const r = indexedDB.open('clipcraft-v1');
       r.onsuccess = () => resolve(r.result);
       r.onerror = () => reject(r.error);
     });

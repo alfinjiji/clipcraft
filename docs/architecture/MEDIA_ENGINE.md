@@ -1,6 +1,6 @@
 # Media engine implementation
 
-M3 runtime uses pinned Mediabunny 1.61.3 and browser WebCodecs behind public `@clipcraft/media-engine` exports. Neither media-engine nor rendering imports React/Zustand. The app composition root owns import/preview workers; qualification code never enters editor imports.
+M3.1 runtime uses pinned Mediabunny 1.61.3 and browser WebCodecs behind public `@clipcraft/media-engine` exports. Neither media-engine nor rendering imports React/Zustand. The app composition root owns import/preview workers; qualification code never enters editor imports.
 
 ## Assets and decoding
 
@@ -18,4 +18,14 @@ Rendering closes every received bitmap on success/error/stale generation. The co
 
 ## Support and observability
 
-Qualified local environment: Chrome 154.0.8037.97/Linux. Actual fixtures and unsupported cases are recorded in [M3 media evidence](../implementation/MILESTONE_3_MEDIA.md). Runtime diagnostics expose pending/worker counts, decoded-sample open/close balance, pooled Inputs, video/PCM cache bytes, bitmap ownership, actual frame/drop counts, Web Audio state/source count, clipping and clock offsets. Cache byte counts estimate decoded application storage; they exclude browser/GPU/native allocations. Two concurrent video layers and four audio sources are explicit limits; unsupported content is an error. Exports, images/text, larger streaming hashes, destructive asset GC and broader compatibility remain unimplemented.
+Qualified local environment: Chrome 154.0.8037.97/Linux. Actual fixtures and unsupported cases are recorded in [current M3.1 media evidence](../implementation/MILESTONE_3_1_MEDIA.md), with [historical M3 evidence](../implementation/MILESTONE_3_MEDIA.md) preserved. Runtime diagnostics expose pending/worker counts, decoded-sample open/close balance, pooled Inputs, video/PCM cache bytes, bitmap ownership, actual frame/drop counts, Web Audio state/source count, clipping and clock offsets. Cache byte counts estimate decoded application storage; they exclude browser/GPU/native allocations. Two concurrent video layers and four audio sources are explicit limits; unsupported content is an error. Exports, images/text, destructive original-asset GC and broader compatibility remain unimplemented. M3.1 adds bounded streaming hashes and stage cleanup; current qualification supersedes the historical M3 import envelope.
+
+## M3.1 import and preview contract
+
+[ADR 0009](../decisions/0009-resource-aware-media-import.md) records the change. MP4/WebM/WAV/MP3 recognition is separate from native VP8/H.264 and Opus/PCM/AAC/MP3 audio checks. Decode actual first/last video and first audio samples. Typed errors distinguish container, video/audio capability, corrupted input and resource limits. A supported video with unsupported optional audio yields a deliberate video-only retry. Persist only selected streams; preserve original bytes and common clock on preview and relink. No native codec/clock/byte resource enters the manifest.
+
+Import workers hash original/stored bytes incrementally in one-MiB chunks. Preview/inspection CustomSource reads are also one-MiB chunks with eight-MiB caches and bounded file-system prefetch; oversized 32-MiB header/packet windows fail before allocation. OPFS writes one-MiB Blob slices, aborts on cancellation, closes and independently verifies hash/length, then commits binding and removes the journal in one IndexedDB transaction. The journal exists before file creation. Startup removes only uncommitted stages after checking binding paths and obtaining/rechecking per-job Web Locks; active tabs retain their lock. Without locks skip automatic abandoned-stage cleanup. Failed cleanup remains journaled with restart guidance. Already committed originals are retained for existing/prior snapshots and history.
+
+Quota reserve is two original sizes plus 64 MiB; estimates cannot guarantee actual disk capacity. Native quota errors still roll back. OPFS supports the verified 2 GiB I/O boundary, whereas the no-OPFS Blob fallback stays at 10 MiB. Database version 2 adds the journal non-destructively; project schema remains version 1. The 24-hour schema ceiling replaces ten minutes, with a 601-second actual fixture. Source dimensions allow 3840×2160 pixels in either orientation. Decoder output is reduced to 960 pixels per axis before caching; original metadata stays full resolution. Native source decoding still allocates full frames and is not a proxy file/transcode system. The cache/queue budgets and audio master clock remain unchanged.
+
+[Compatibility and measurement limits](../implementation/MILESTONE_3_1_MEDIA.md), [production 2 GiB I/O evidence](../implementation/MILESTONE_3_1_LARGE_IMPORT_PRODUCTION.json).

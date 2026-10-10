@@ -230,18 +230,18 @@ test('oversized container dimensions reject before any native video decoder open
   page,
 }) => {
   const bytes = await readFile(resolve('tests/fixtures/av-vp8-opus.webm'));
-  // Preserve EBML field length but change PixelWidth from 320 to 2048.
+  // Preserve EBML field length but change PixelWidth from 320 to 8192.
   // This is a deliberate malformed-metadata case, not a supported media fixture.
   const widthField = bytes.indexOf(Buffer.from([0xb0, 0x82, 0x01, 0x40]));
   expect(widthField).toBeGreaterThan(0);
-  bytes[widthField + 2] = 0x08;
+  bytes[widthField + 2] = 0x20;
   bytes[widthField + 3] = 0x00;
   await page.goto('/qualification.html');
   const result = await page.evaluate(
     (bytes) => window.clipcraftMediaLab.verifyImportBudget(bytes),
     Array.from(bytes),
   );
-  expect(result.error).toContain('limited to 1080p');
+  expect(result.error).toContain('4K pixel budget');
   expect(result.decodersOpened).toBe(0);
 });
 

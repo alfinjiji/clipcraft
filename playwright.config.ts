@@ -1,7 +1,7 @@
 import { defineConfig, devices } from '@playwright/test';
 
 const production = process.env.CLIPCRAFT_E2E_PRODUCTION === '1';
-const port = production ? 4174 : 4173;
+const port = Number(process.env.CLIPCRAFT_E2E_PORT ?? (production ? 4174 : 4173));
 
 export default defineConfig({
   testDir: './tests/e2e',

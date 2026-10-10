@@ -14,3 +14,4 @@ For a significant new choice, add the next numbered ADR with status/date, contex
 
 - [0007 Executable timeline and durable revisions](0007-timeline-and-persistence.md) — owner-authorized M2 implementation and bounded media scope adjustment.
 - [0008 Synchronized preview](0008-synchronized-preview.md) — M3 worker ownership, shared composition/audio, bounded pre-roll and master-clock decisions.
+- [0009 Resource-aware media import](0009-resource-aware-media-import.md) — M3.1 native AAC/MP3, chunked identity/storage, explicit stream selection and scaled preview.
