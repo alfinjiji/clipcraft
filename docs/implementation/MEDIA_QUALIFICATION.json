@@ -1,0 +1,37 @@
+{
+  "browser": "154.0.8037.97",
+  "mode": "headless",
+  "platform": "linux",
+  "node": "24.13.1",
+  "fixture": "tests/fixtures/blue-vp8.webm",
+  "vp8": {
+    "mime": "video/webm; codecs=\"vp8\"",
+    "codec": "vp8",
+    "width": 160,
+    "height": 90,
+    "durationSeconds": 1,
+    "frameTimestampSeconds": 0,
+    "decoderSupported": true,
+    "frameClosed": true,
+    "inputDisposed": true,
+    "bitmapClosed": true,
+    "workerTerminated": true,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+  },
+  "avc": {
+    "mime": "video/mp4; codecs=\"avc1.640c0b\"",
+    "codec": "avc1.640c0b",
+    "width": 160,
+    "height": 90,
+    "durationSeconds": 1,
+    "frameTimestampSeconds": 0,
+    "decoderSupported": true,
+    "frameClosed": true,
+    "inputDisposed": true,
+    "bitmapClosed": true,
+    "workerTerminated": true,
+    "userAgent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/154.0.0.0 Safari/537.36"
+  },
+  "encoderProbes": "Tiny-profile encoder probes: H.264=true, AAC=false, Opus=true. Audio encoding is not exercised here.",
+  "scope": "Tiny video-only fixture qualification. No full audio export, editor playback, large projects, or acceleration benchmark."
+}

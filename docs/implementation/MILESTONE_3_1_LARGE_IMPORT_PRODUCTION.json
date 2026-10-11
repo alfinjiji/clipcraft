@@ -1,0 +1,175 @@
+{
+  "browser": "154.0.8037.97",
+  "platform": "linux",
+  "cpu": "Intel(R) Core(TM) i5-9300H CPU @ 2.40GHz",
+  "ramGiB": 7.593944549560547,
+  "files": [
+    {
+      "name": "clipcraft-large-real.mp4",
+      "bytes": 20917682,
+      "expectedHash": "bcad2786328b5282c941b42997199f8d0d76d84ed9419595639ce6cb01812ce6",
+      "importMs": 2152.0096869999998,
+      "storage": {
+        "quota": 10758345974,
+        "usage": 20927734,
+        "usageDetails": {
+          "fileSystem": 20918078,
+          "indexedDB": 9656
+        }
+      },
+      "mainRendererHeapBytesAfterGc": 4252992,
+      "audit": {
+        "maxReadBytes": 1048576,
+        "totalReadBytes": 49514774,
+        "created": 3,
+        "terminated": 2
+      },
+      "seeksMs": [
+        230,
+        602.1000000089407,
+        495.5,
+        181.29999999701977,
+        797.6000000089407,
+        413.70000000298023
+      ],
+      "diagnostics": {
+        "renderedFrames": 8,
+        "droppedFrames": 0,
+        "lastSeekMs": 413.70000000298023,
+        "lastRenderMs": 413.5,
+        "maxAvOffsetMs": 0,
+        "clippedSamples": 0,
+        "lastClippedSamples": 0,
+        "underruns": 0,
+        "bitmapsHeld": 0,
+        "bitmapsOpened": 6,
+        "bitmapsClosed": 6,
+        "peakBitmapsHeld": 1,
+        "compositionsHeld": 0,
+        "compositionsOpened": 8,
+        "compositionsClosed": 8,
+        "peakCompositionsHeld": 1,
+        "maxFrameHoldPastIntervalMs": 0,
+        "status": "paused",
+        "projectId": "6245a517-160e-4f45-b638-8f0fa704baf3",
+        "revision": 2,
+        "sources": 0,
+        "audioState": "not-created",
+        "audioSampleRate": null,
+        "masterTime": 2.966666666666667,
+        "media": {
+          "workers": 1,
+          "pending": 0,
+          "generation": 9,
+          "decoder": {
+            "inputs": 1,
+            "openedInputs": 1,
+            "disposedInputs": 0,
+            "openedSamples": 6,
+            "closedSamples": 6,
+            "activeOperations": 0,
+            "peakPcmBytes": 0,
+            "cachedPcmBytes": 0,
+            "peakCachedPcmBytes": 0,
+            "cachedVideoBytes": 12441600,
+            "peakCachedVideoBytes": 12441600,
+            "cacheBitmapsOpened": 6,
+            "cacheBitmapsClosed": 0
+          }
+        }
+      },
+      "ioPaddingFixture": false,
+      "cleanupAfterProjectSwitch": {
+        "maxReadBytes": 131072,
+        "totalReadBytes": 20905984,
+        "created": 6,
+        "terminated": 6
+      }
+    },
+    {
+      "name": "clipcraft-io-2gib.mp4",
+      "bytes": 2147483648,
+      "expectedHash": "3968737f804a0fd4e1fc6193441022d098c28d39f7dd5c05d7a60a877e369d76",
+      "importMs": 169532.236389,
+      "storage": {
+        "quota": 12905846851,
+        "usage": 2168428611,
+        "usageDetails": {
+          "fileSystem": 2168401944,
+          "indexedDB": 26667
+        }
+      },
+      "mainRendererHeapBytesAfterGc": 4992004,
+      "audit": {
+        "maxReadBytes": 1048576,
+        "totalReadBytes": 4316135424,
+        "created": 9,
+        "terminated": 8
+      },
+      "seeksMs": [
+        112.20000000298023,
+        67.29999999701977,
+        58.80000001192093,
+        63.29999999701977,
+        72,
+        67.19999998807907
+      ],
+      "diagnostics": {
+        "renderedFrames": 8,
+        "droppedFrames": 0,
+        "lastSeekMs": 67.19999998807907,
+        "lastRenderMs": 66.69999998807907,
+        "maxAvOffsetMs": 0,
+        "clippedSamples": 0,
+        "lastClippedSamples": 0,
+        "underruns": 0,
+        "bitmapsHeld": 0,
+        "bitmapsOpened": 6,
+        "bitmapsClosed": 6,
+        "peakBitmapsHeld": 1,
+        "compositionsHeld": 0,
+        "compositionsOpened": 8,
+        "compositionsClosed": 8,
+        "peakCompositionsHeld": 1,
+        "maxFrameHoldPastIntervalMs": 0,
+        "status": "paused",
+        "projectId": "b724fe1b-a3e0-4d4a-a762-ad9b862749d9",
+        "revision": 2,
+        "sources": 0,
+        "audioState": "not-created",
+        "audioSampleRate": null,
+        "masterTime": 2.966666666666667,
+        "media": {
+          "workers": 1,
+          "pending": 0,
+          "generation": 9,
+          "decoder": {
+            "inputs": 1,
+            "openedInputs": 1,
+            "disposedInputs": 0,
+            "openedSamples": 1,
+            "closedSamples": 1,
+            "activeOperations": 0,
+            "peakPcmBytes": 0,
+            "cachedPcmBytes": 0,
+            "peakCachedPcmBytes": 0,
+            "cachedVideoBytes": 230400,
+            "peakCachedVideoBytes": 230400,
+            "cacheBitmapsOpened": 1,
+            "cacheBitmapsClosed": 0
+          }
+        }
+      },
+      "ioPaddingFixture": true,
+      "cleanupAfterProjectSwitch": {
+        "maxReadBytes": 131072,
+        "totalReadBytes": 786432,
+        "created": 6,
+        "terminated": 6
+      }
+    }
+  ],
+  "peakChromeAggregateRssBytes": 1628213248,
+  "baselineChromeAggregateRssBytes": 1118289920,
+  "measurementLimits": "2 GiB fixture is original three-second H.264 plus a legal free box: validates streamed hash/write/verification/reopen/seek I/O, not 2 GiB of compressed camera footage. RSS samples sum Chrome processes every 250 ms, including shared-page double counting and browser overhead; not private memory or a continuous maximum. Main heap excludes workers/native/GPU. No universal camera/4K/long-project FPS guarantee."
+}

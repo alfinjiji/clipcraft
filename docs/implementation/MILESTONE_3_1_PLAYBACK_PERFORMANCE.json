@@ -1,0 +1,286 @@
+{
+  "date": "2026-10-11",
+  "browser": "154.0.8037.97",
+  "platform": "Linux x64",
+  "mode": "headed",
+  "cpu": "Intel i5-9300H @ 2.40 GHz; 8 logical CPUs",
+  "ramGiB": 7.593944549560547,
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "scope": "One source at 30 sequence FPS, full natural end or 65 seconds; no concurrent test workloads. Supplied originals read only; no conversion/proxy. Private names, paths, hashes and project IDs omitted.",
+  "cases": [
+    {
+      "case": "sample-360p",
+      "importMs": 1298.5960379999997,
+      "status": "ended",
+      "timelineSeconds": 30.033333333333335,
+      "completedRequestedPlayback": true,
+      "presentedFrames": 902,
+      "sampledSequenceFps": 30.033296337402884,
+      "droppedSequenceFrames": 0,
+      "audioUnderruns": 0,
+      "maxFrameHoldPastIntervalMs": 30.666666666665066,
+      "maxPresentedIdentityClockOffsetMs": 30.666666666665066,
+      "peakCompositionsHeld": 5,
+      "sourceBitmapsOpenedClosed": [
+        902,
+        902
+      ],
+      "compositionsOpenedClosed": [
+        906,
+        906
+      ],
+      "workersAfter": 0,
+      "decoderLastActive": {
+        "inputs": 1,
+        "openedInputs": 1,
+        "disposedInputs": 0,
+        "openedSamples": 2642,
+        "closedSamples": 2642,
+        "activeOperations": 0,
+        "peakPcmBytes": 204800,
+        "cachedPcmBytes": 4521984,
+        "peakCachedPcmBytes": 4710400,
+        "cachedVideoBytes": 11059200,
+        "peakCachedVideoBytes": 11059200,
+        "cacheBitmapsOpened": 901,
+        "cacheBitmapsClosed": 889,
+        "videoCursorStarts": 1,
+        "videoCursorCloses": 0,
+        "videoCursors": 1,
+        "videoCacheHits": 0
+      },
+      "ownerMediaCase": "owner-media-3",
+      "bytes": 3114374,
+      "sourceWidth": 640,
+      "sourceHeight": 360,
+      "approximateSourceFps": 30,
+      "revisionUnchanged": true
+    },
+    {
+      "case": "sample-720p",
+      "importMs": 1876.6409400000048,
+      "status": "ended",
+      "timelineSeconds": 30.033333333333335,
+      "completedRequestedPlayback": true,
+      "presentedFrames": 902,
+      "sampledSequenceFps": 30.033296337402884,
+      "droppedSequenceFrames": 0,
+      "audioUnderruns": 0,
+      "maxFrameHoldPastIntervalMs": 21.333333333334537,
+      "maxPresentedIdentityClockOffsetMs": 21.333333333334537,
+      "peakCompositionsHeld": 5,
+      "sourceBitmapsOpenedClosed": [
+        902,
+        902
+      ],
+      "compositionsOpenedClosed": [
+        906,
+        906
+      ],
+      "workersAfter": 0,
+      "decoderLastActive": {
+        "inputs": 1,
+        "openedInputs": 1,
+        "disposedInputs": 0,
+        "openedSamples": 2642,
+        "closedSamples": 2642,
+        "activeOperations": 0,
+        "peakPcmBytes": 204800,
+        "cachedPcmBytes": 4521984,
+        "peakCachedPcmBytes": 4710400,
+        "cachedVideoBytes": 24883200,
+        "peakCachedVideoBytes": 24883200,
+        "cacheBitmapsOpened": 901,
+        "cacheBitmapsClosed": 889,
+        "videoCursorStarts": 1,
+        "videoCursorCloses": 0,
+        "videoCursors": 1,
+        "videoCacheHits": 0
+      },
+      "ownerMediaCase": "owner-media-2",
+      "bytes": 9840497,
+      "sourceWidth": 1280,
+      "sourceHeight": 720,
+      "approximateSourceFps": 30,
+      "revisionUnchanged": true
+    },
+    {
+      "case": "portrait-1080p60",
+      "importMs": 9472.124055000008,
+      "status": "ended",
+      "timelineSeconds": 60.36666666666667,
+      "completedRequestedPlayback": true,
+      "presentedFrames": 1792,
+      "sampledSequenceFps": 29.685256764218664,
+      "droppedSequenceFrames": 20,
+      "audioUnderruns": 0,
+      "maxFrameHoldPastIntervalMs": 137.3333333333342,
+      "maxPresentedIdentityClockOffsetMs": 30.66666666666662,
+      "peakCompositionsHeld": 5,
+      "sourceBitmapsOpenedClosed": [
+        1796,
+        1796
+      ],
+      "compositionsOpenedClosed": [
+        1800,
+        1800
+      ],
+      "workersAfter": 0,
+      "decoderLastActive": {
+        "inputs": 1,
+        "openedInputs": 1,
+        "disposedInputs": 0,
+        "openedSamples": 6801,
+        "closedSamples": 6801,
+        "activeOperations": 0,
+        "peakPcmBytes": 196608,
+        "cachedPcmBytes": 4120576,
+        "peakCachedPcmBytes": 4341760,
+        "cachedVideoBytes": 24883200,
+        "peakCachedVideoBytes": 24883200,
+        "cacheBitmapsOpened": 1795,
+        "cacheBitmapsClosed": 1783,
+        "videoCursorStarts": 1,
+        "videoCursorCloses": 0,
+        "videoCursors": 1,
+        "videoCacheHits": 0
+      },
+      "ownerMediaCase": "owner-media-1",
+      "bytes": 123858983,
+      "sourceWidth": 1080,
+      "sourceHeight": 1920,
+      "approximateSourceFps": 60,
+      "revisionUnchanged": true
+    }
+  ],
+  "baselineBeforePlaybackCorrection": [
+    {
+      "case": "sample-360p",
+      "importMs": 1418.6015869999997,
+      "status": "playing",
+      "timelineSeconds": 10.009333333333334,
+      "completedRequestedPlayback": false,
+      "presentedFrames": 301,
+      "sampledSequenceFps": 30.071932862661512,
+      "droppedSequenceFrames": 0,
+      "audioUnderruns": 0,
+      "maxFrameHoldPastIntervalMs": 14.666666666666828,
+      "maxPresentedIdentityClockOffsetMs": 14.666666666666828,
+      "peakCompositionsHeld": 5,
+      "sourceBitmapsOpenedClosed": [
+        305,
+        305
+      ],
+      "compositionsOpenedClosed": [
+        308,
+        305
+      ],
+      "workersAfter": 1,
+      "decoderLastActive": {
+        "inputs": 1,
+        "openedInputs": 1,
+        "disposedInputs": 0,
+        "openedSamples": 982,
+        "closedSamples": 982,
+        "activeOperations": 0,
+        "peakPcmBytes": 204800,
+        "cachedPcmBytes": 4702208,
+        "peakCachedPcmBytes": 4702208,
+        "cachedVideoBytes": 11059200,
+        "peakCachedVideoBytes": 11059200,
+        "cacheBitmapsOpened": 306,
+        "cacheBitmapsClosed": 294
+      }
+    },
+    {
+      "case": "sample-720p",
+      "importMs": 2024.358914999999,
+      "status": "paused",
+      "timelineSeconds": null,
+      "completedRequestedPlayback": false,
+      "presentedFrames": 40,
+      "sampledSequenceFps": null,
+      "droppedSequenceFrames": 8,
+      "audioUnderruns": 1,
+      "maxFrameHoldPastIntervalMs": 1881.333333333333,
+      "maxPresentedIdentityClockOffsetMs": 29.33333333333321,
+      "peakCompositionsHeld": 5,
+      "sourceBitmapsOpenedClosed": [
+        48,
+        48
+      ],
+      "compositionsOpenedClosed": [
+        51,
+        51
+      ],
+      "workersAfter": 0,
+      "decoderLastActive": null
+    },
+    {
+      "case": "portrait-1080p60",
+      "importMs": 9540.189058,
+      "status": "paused",
+      "timelineSeconds": null,
+      "completedRequestedPlayback": false,
+      "presentedFrames": 8,
+      "sampledSequenceFps": null,
+      "droppedSequenceFrames": 0,
+      "audioUnderruns": 1,
+      "maxFrameHoldPastIntervalMs": 3715.9999999999995,
+      "maxPresentedIdentityClockOffsetMs": 20.000000000000046,
+      "peakCompositionsHeld": 4,
+      "sourceBitmapsOpenedClosed": [
+        20,
+        20
+      ],
+      "compositionsOpenedClosed": [
+        23,
+        23
+      ],
+      "workersAfter": 0,
+      "decoderLastActive": null
+    }
+  ],
+  "baselineNotes": "Baseline was a ten-second target, not a full-duration run. Paused baseline diagnostics double-counted elapsed time; paused FPS/timeline seconds are deliberately omitted rather than treated as correct measurements. The final transport fixes that diagnostic error. Drops before the correction did not count trailing unpresented frames; actual held-frame excess and underruns retain the reported failure.",
+  "limits": "Presentation counts include initial/exclusive-end draws and are not source-FPS counts. Presented identity/audio-clock offset is software timing, not calibrated speaker/display sync; held-frame excess independently captures missed presentation. Application cache bytes exclude queued native/GPU/OS memory. Last-active decoder snapshots precede worker termination, so their retained cache/cursor counts are not post-disposal counts. Direct native cleanup is verified separately by real fixtures. Portrait still has occasional dropped/held frames; no universal smooth camera/4K/browser or 2 GiB compressed-footage guarantee. Historical intermediate runs included failed portrait playback; this report qualifies the final keyframe-aware code.",
+  "headlessSlowerDecodeCheck": {
+    "case": "portrait-1080p60",
+    "targetSeconds": 10,
+    "actualTimelineSeconds": 10.009333333333334,
+    "status": "playing",
+    "completedRequestedPlayback": true,
+    "presentedFrames": 141,
+    "sampledSequenceFps": 14.086852271213534,
+    "droppedSequenceFrames": 159,
+    "audioUnderruns": 0,
+    "maxFrameHoldPastIntervalMs": 341.33333333333303,
+    "maxPresentedIdentityClockOffsetMs": 30.666666666666842,
+    "decoderLastActive": {
+      "inputs": 1,
+      "openedInputs": 1,
+      "disposedInputs": 0,
+      "openedSamples": 1229,
+      "closedSamples": 1229,
+      "activeOperations": 0,
+      "peakPcmBytes": 196608,
+      "cachedPcmBytes": 4325376,
+      "peakCachedPcmBytes": 4325376,
+      "cachedVideoBytes": 24883200,
+      "peakCachedVideoBytes": 24883200,
+      "cacheBitmapsOpened": 144,
+      "cacheBitmapsClosed": 132,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 0,
+      "videoCursors": 1,
+      "videoCacheHits": 0
+    },
+    "note": "Headless Chrome uses a different graphics path. This confirms continued picture presentation rather than the previously frozen image, not real-time 30 FPS or the headed full-duration envelope."
+  },
+  "sourceSha256": {
+    "packages/media-engine/src/decoder.ts": "bbbb4fc0ccb235f5b5f883282a95c75754a12e18986e019bb23fb27909c4ee72",
+    "packages/rendering/src/playback.ts": "47e0e3ff145093ed6b63e09cda08206803f51c615a83171289ffd30a51a3d61b"
+  }
+}
