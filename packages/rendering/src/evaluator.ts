@@ -27,6 +27,9 @@ export function sourceTimeAt(clip: Clip, time: Rational, sequence: Sequence): Ra
   return add(clip.sourceIn, mul(sub(time, frameTime(clip.startFrame, sequence.fps)), clip.rate));
 }
 export function visualPlan(project: Project, frame: number) {
+  return visualPlanAt(project, frameTime(frame, sequenceOf(project).fps));
+}
+export function visualPlanAt(project: Project, time: Rational) {
   const seq = sequenceOf(project);
   const layers: { clip: Clip; asset: Asset; stream: Stream; time: Rational }[] = [];
   for (const id of seq.trackOrder) {
@@ -36,8 +39,8 @@ export function visualPlan(project: Project, frame: number) {
       (c) =>
         c.trackId === id &&
         c.enabled &&
-        frame >= c.startFrame &&
-        frame < c.startFrame + c.durationFrames,
+        compare(time, frameTime(c.startFrame, seq.fps)) >= 0 &&
+        compare(time, frameTime(c.startFrame + c.durationFrames, seq.fps)) < 0,
     )) {
       if (clip.kind !== 'video')
         throw new Error(
@@ -45,7 +48,7 @@ export function visualPlan(project: Project, frame: number) {
         );
       const asset = project.assets.find((a) => a.id === clip.assetId)!;
       const stream = asset.streams.find((s) => s.id === clip.streamId)!;
-      layers.push({ clip, asset, stream, time: sourceAt(clip, frame, seq.fps) });
+      layers.push({ clip, asset, stream, time: sourceTimeAt(clip, time, seq) });
     }
   }
   if (layers.length > 2)

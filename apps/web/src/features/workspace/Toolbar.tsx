@@ -1,13 +1,14 @@
 import { useState } from 'react';
-import { foundationTransport } from '@clipcraft/rendering';
+import { extent, sequenceOf } from '@clipcraft/project-schema';
+import { ExportPanel } from '../export/ExportPanel';
 import { Icon } from '../../components/Icon';
-import { UnavailableButton } from '../../components/UnavailableButton';
 import { useWorkspace, useWorkspaceDocument } from '../../state/workspace-context';
 export function Toolbar() {
   const project = useWorkspace((s) => s.project);
   const rename = useWorkspace((s) => s.renameProject);
   const toggleProperties = useWorkspace((s) => s.toggleProperties);
   const propertiesOpen = useWorkspace((s) => s.layout.propertiesOpen);
+  const [exportOpen, setExportOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const state = useWorkspaceDocument();
   const [openId, setOpenId] = useState('');
@@ -174,14 +175,21 @@ export function Toolbar() {
         >
           <Icon name="panel" />
         </button>
-        <UnavailableButton
-          label="Export video"
-          reason={foundationTransport.export.available ? '' : foundationTransport.export.reason}
+        <button
+          aria-label="Export video"
           className="export-button"
+          disabled={!state.ready || extent(sequenceOf(project)) === 0}
+          aria-describedby={extent(sequenceOf(project)) === 0 ? 'export-empty-reason' : undefined}
+          onClick={() => setExportOpen(true)}
         >
-          Export
-          <Icon name="chevron" size={15} />
-        </UnavailableButton>
+          Export <Icon name="chevron" size={15} />
+        </button>
+        {extent(sequenceOf(project)) === 0 && (
+          <span className="sr-only" id="export-empty-reason">
+            Add media to the timeline before exporting.
+          </span>
+        )}
+        {exportOpen && <ExportPanel project={project} close={() => setExportOpen(false)} />}
       </div>
     </header>
   );

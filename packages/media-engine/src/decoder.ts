@@ -58,6 +58,7 @@ interface Entry {
 }
 /** Called serially by the worker. Samples belong to this adapter; returned bitmaps/PCM to its caller. */
 export class MediaDecoder {
+  constructor(private readonly resolution: 'preview' | 'original' = 'preview') {}
   private entries = new Map<string, Entry>();
   private pcm = new Map<string, { blocks: PcmBlock[]; bytes: number }>();
   private images = new Map<string, { image: DecodedImage; bytes: number }>();
@@ -242,7 +243,10 @@ export class MediaDecoder {
                 throw new Error('Decoded PTS skipped the requested presentation packet.');
               continue;
             }
-            const scale = Math.min(1, 960 / Math.max(sample.displayWidth, sample.displayHeight));
+            const scale =
+              this.resolution === 'original'
+                ? 1
+                : Math.min(1, 960 / Math.max(sample.displayWidth, sample.displayHeight));
             const width = Math.max(1, Math.round(sample.displayWidth * scale)),
               height = Math.max(1, Math.round(sample.displayHeight * scale));
             // Reuse one worker canvas/context instead of allocating a GPU surface for

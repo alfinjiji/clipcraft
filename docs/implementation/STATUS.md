@@ -1,6 +1,8 @@
 # ClipCraft implementation status
 
-Current gate: M0–M3.1 are merged at ae932b9. Owner-authorized M3.2 playback timing stabilization is locally qualified on its isolated feature branch, awaiting owner review/merge. M4 remains blocked at baseline; no export implementation or publication/merge in this task. [Current timing evidence](MILESTONE_3_2_STATUS.md).
+Current gate: M3.2 is merged at e5b60ba. Owner-authorized M4 video/audio export is implemented on `feature/milestone-4-export` from a passing fresh-main baseline, in an isolated worktree. All recorded M4 video/audio quality gates pass; owner review remains required. Full image/static-title/font MVP acceptance is not complete. No push/merge or M5 work is authorized. [M4 evidence](MILESTONE_4_STATUS.md).
+
+Historical M3.2 gate: M0–M3.1 are merged at ae932b9. Owner-authorized M3.2 playback timing stabilization is locally qualified on its isolated feature branch, awaiting owner review/merge. M4 remains blocked at baseline; no export implementation or publication/merge in this task. [Current timing evidence](MILESTONE_3_2_STATUS.md).
 
 The following M3.1 records are historical.
 
@@ -80,3 +82,7 @@ Latest final playback gates: all 56 unit/component/integration tests across 11 f
 Owner-authorized M3.2 is locally qualified on feature/milestone-3.2-playback-timing from merged main ae932b9. M4 baseline failed one production playback assertion; export remains unstarted. [Current M3.2 report](MILESTONE_3_2_STATUS.md) records root cause and exact results. No publication/merge authorization is inferred.
 
 M3.2 final gates: 56 unit/component/integration tests, type checking, ESLint/boundaries/formatting and production build pass; full dev 61 tests/4.8 minutes and production 61 tests/2.2 minutes pass. Focused original/new regressions pass 20 repetitions per build; sixteen traced runs have maximum offsets 28/21.33 ms, P95 ≤21.33 ms and zero underruns. Fixed supplied-media runs complete naturally; loaded portrait offsets reach 37.33 ms, with retained stutter/drop limitations. A matched baseline comparison pauses with one underrun and is not omitted. See the full report for exact before/after and resource results. Local commit only; no push/merge/export work.
+
+## M4 video/audio export continuation
+
+M3.2 is merged at e5b60ba. The fresh main baseline passed before any export implementation. The isolated `feature/milestone-4-export` implements real immutable offline video/audio exports with shared evaluation, runtime-qualified profiles, streaming OPFS, truthful progress/download/playback and cooperative cancellation/recovery. VP9/Opus qualifies; AAC absence restricts MP4 to video-only here, and VP8 is blocked after an independent color-parity failure. Full image/static-title/font MVP acceptance remains incomplete. [Exact gates, real-media/parity/performance evidence and risks](MILESTONE_4_STATUS.md), [compatibility](MILESTONE_4_MEDIA.md), [local PR draft](MILESTONE_4_PR.md), [ADR 0012](../decisions/0012-offline-video-audio-export.md). No automatic push, merge or M5.

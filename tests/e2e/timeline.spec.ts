@@ -94,7 +94,7 @@ test('real import, tracks, edits, history and save/reopen preserve a valid timel
   expect(await documentOf(page)).toEqual(before);
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Play', exact: true })).toBeEnabled();
-  await expect(page.getByRole('button', { name: 'Export video' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Export video' })).toBeEnabled();
 });
 test('pointer move commits once, Escape cancels, snapping is visible and trim persists', async ({
   page,

@@ -1,6 +1,8 @@
 # Product specification
 
-Status: approved design baseline; owner-authorized M3 video/audio preview is implemented and qualified in the recorded local environment, awaiting owner review. Timeline edits/snapshots, bounded imports, Canvas composition and synchronized Web Audio playback work. Image/text import, analysis UI, effects and export remain unimplemented. The M3 task's explicit video/audio acceptance scope is narrower than the original roadmap; remaining full-MVP features still require delivery and parity before release. See implementation STATUS for exact evidence.
+Status: M3.2 is merged at e5b60ba. Owner-authorized M4 video/audio export is implemented on an isolated feature branch; qualification and remaining full-MVP limits are recorded in [M4 evidence](implementation/MILESTONE_4_STATUS.md). Image/static-text/font functionality remains unavailable.
+
+Historical M3 status: approved design baseline; owner-authorized M3 video/audio preview is implemented and qualified in the recorded local environment, awaiting owner review. Timeline edits/snapshots, bounded imports, Canvas composition and synchronized Web Audio playback work. Image/text import, analysis UI, effects and export remain unimplemented. The M3 task's explicit video/audio acceptance scope is narrower than the original roadmap; remaining full-MVP features still require delivery and parity before release. See implementation STATUS for exact evidence.
 
 ## Users and vision
 
@@ -61,3 +63,9 @@ The owner-requested stutter correction retains browser-only, non-destructive vid
 ## M3.2 timing follow-up
 
 The owner authorized M3.2 to stabilize strict playback timing after the merged-main production baseline failed. This focused scope preserves existing browser-only edits and audio clock behavior; it does not authorize export implementation in this branch. [M3.2 evidence](implementation/MILESTONE_3_2_STATUS.md).
+
+## M4 video/audio foundation
+
+Owner-authorized M4 adds the real video/audio import/edit/preview/export/download/play workflow at qualified 720p/1080p, landscape/portrait/square, 30 FPS. Existing transforms/crop/rotation/opacity/fit, trim/split/gaps/order/visibility and gain/mute/fades share evaluation with preview. VP9/Opus is the qualified audible profile here; MP4 requires every needed encoder and is currently video-only because AAC encoding is absent. VP8 is excluded after independent mixed-color failure. OPFS/Web Locks, immutable snapshots, real progress, cooperative cancellation, failure recovery, final output checks and download are implemented. Safety ceilings are ten minutes/500 clips/one-GiB output; measured scope is shorter and explicit.
+
+This video/audio foundation does **not** satisfy the broader image/static-title/font MVP scenario above. Those earlier deferred features remain unavailable, and unsupported content blocks export. Do not describe full MVP/release readiness as complete. [M4 qualification](implementation/MILESTONE_4_STATUS.md).

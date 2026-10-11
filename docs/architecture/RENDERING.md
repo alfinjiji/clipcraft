@@ -1,6 +1,8 @@
 # Preview and export rendering
 
-Status: owner-authorized M3 implements real video/audio preview and shared evaluation; final qualification is recorded in [M3 evidence](../implementation/MILESTONE_3_MEDIA.md). M4 export and full-MVP image/text parity remain unimplemented. [M1 historical findings](../implementation/MEDIA_QUALIFICATION.md).
+Status: M4 implements offline video/audio export through the shared evaluator. See [M4 evidence](../implementation/MILESTONE_4_STATUS.md) for measured fidelity, codec exclusions and remaining image/text MVP dependencies.
+
+Historical M3 status: owner-authorized M3 implements real video/audio preview and shared evaluation; final qualification is recorded in [M3 evidence](../implementation/MILESTONE_3_MEDIA.md). M4 export and full-MVP image/text parity remain unimplemented. [M1 historical findings](../implementation/MEDIA_QUALIFICATION.md).
 
 ## Technology evaluation and selection
 
@@ -94,3 +96,11 @@ Playback retains at most five scheduled mixed-audio buffer nodes (distinct from 
 ## M3.2 timing follow-up
 
 M3.2 revalidates each playing composition against the AudioContext timeline immediately before drawing. Rational frame boundaries and Canvas acquisition precede the final native clock read; expired compositions close without presentation. Cursor publication follows drawing, and the opaque full-surface composition replaces redundant clearing. The original post-draw frame-start offset remains; the audit dataset uses the same sample. Software offset, held-frame excess, drops and expiry counts are distinct from physical speaker/display latency. [ADR 0011](../decisions/0011-playback-presentation-freshness.md).
+
+## M4 executable video/audio export
+
+`visualPlanAt` shares exact rational time/source mapping with the existing integer-frame preview wrapper. `renderExport` freezes/validates a clone, visits independently derived 30 FPS timestamps, composes through the same Canvas function and mixes bounded 48 kHz chunks through the same audio evaluator. It never uses PlaybackController or AudioContext time. Original-resolution decoder mode is explicit; preview defaults remain unchanged. Ceil exact duration to complete output frames and zero only the audio tail after content ends.
+
+The app-owned worker constructs media-engine's encoding/mux/destination adapters. Sequential awaited additions provide native backpressure; recorded pending video maximum is nine. OPFS supports seekable one-MiB target writes without collecting the whole output. Enforce one-GiB output and ten-minute/500-clip safety bounds, retaining two layers/four active audio inputs. Finalize, verify identities/count/duration/tracks, and actually decode output endpoints before returning a file. Independent FFmpeg compares frames and PCM; it is development tooling.
+
+Here VP9/Opus passes mixed-color parity, while VP8's independent default interpretation fails and is blocked. AAC encoding is absent, so MP4 is restricted to video-only content. Cancellation is cooperative because immediate termination initially left a writer lock outstanding; native crash/timeouts report errors and journaled stage recovery, never success. Worker/lock/file ownership is separate from manifests and originals. Images/static text/fonts remain unimplemented broader MVP prerequisites. [ADR 0012](../decisions/0012-offline-video-audio-export.md), [evidence](../implementation/MILESTONE_4_STATUS.md).
