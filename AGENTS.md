@@ -8,9 +8,13 @@ Milestones 0–2 were approved. The owner explicitly authorized Milestone 3 medi
 
 Run `npm run typecheck`, `npm run lint`, `npm run test`, `npm run build` and relevant dev/production Playwright suites. Lint checks public package imports and formatting. Use pinned toolchains and `npm ci`; never bypass engine checks. Keep `apps/web/qualification` separate from editor imports. Production inspection/decoding belongs to media-engine and app-owned workers. No decoding occurs in React or pure core; saved manifests contain no native resources.
 
-## Current M3.2 gate
+## Historical M3.2 gate
 
 M0–M3.1 are merged at ae932b9. The owner authorized M3.2 playback timing stabilization after the mandatory M4 production baseline failed. Work on `feature/milestone-3.2-playback-timing` in an isolated worktree; preserve historical branches and the original M3 checkout. Retain the strict <40 ms software presentation/audio-clock requirement, record repeated real-media evidence and commit locally. No push/merge or M4 export implementation in this task. After owner approval and merge, rerun M4's complete baseline before proceeding. See [M3.2 status](docs/implementation/MILESTONE_3_2_STATUS.md).
+
+## Current M4 gate
+
+The owner renewed M4 authorization after M3.2 merged at e5b60ba. A fresh complete baseline passed before implementation. Work locally on `feature/milestone-4-export` in an isolated worktree; preserve main/historical branches. M4's video/audio foundation reuses shared composition/mixing, qualifies real output independently, and keeps format/audio limitations explicit. No push, merge, M5, or full-MVP release claim is authorized. Image/static-text/font delivery remains a separate full-MVP dependency. See [M4 evidence](docs/implementation/MILESTONE_4_STATUS.md).
 
 ## Architecture and boundaries
 

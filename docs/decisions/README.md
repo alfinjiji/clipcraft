@@ -19,3 +19,5 @@ For a significant new choice, add the next numbered ADR with status/date, contex
 - [0010 Bounded sequential preview decoding](0010-sequential-preview-decoding.md) — M3.1 playback correction, native iterator ownership and Canvas reuse.
 
 - [0011 Playback freshness at the Canvas write](0011-playback-presentation-freshness.md) — M3.2 strict timing stabilization.
+
+- [0012 Offline browser video/audio export](0012-offline-video-audio-export.md) — immutable offline traversal, shared full-resolution composition/mixing, qualified VP9/Opus, OPFS staging and cooperative cancellation.

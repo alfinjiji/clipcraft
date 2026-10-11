@@ -1,0 +1,53 @@
+{
+  "baseMain": "e5b60baf217827dd64a2c41ceb2061e5f64de5ea",
+  "freshBaseline": {
+    "typecheck": "passed",
+    "lintAndFormatting": "passed",
+    "unitIntegration": 56,
+    "developmentBrowser": 61,
+    "productionBrowser": 61,
+    "build": "passed",
+    "retries": 0,
+    "skips": 0
+  },
+  "initialBrowserLaunch": "Sandbox blocked loopback listen with EPERM; rerun with permitted loopback/Chrome access succeeded.",
+  "initialCodecRun": "Interrupted by Vite reload during qualification-worker typing correction; not counted as qualification. Stable subsequent run generated and independently decoded thirty outputs.",
+  "initialExportHarness": "Four real input roundtrips passed. Portrait test interrupted because its new harness used the wrong existing aspect-control label; all final suites must run the corrected test.",
+  "cancelDefect": {
+    "stage": "rendering",
+    "observedFrames": 23,
+    "error": "NoModificationAllowedError removing OPFS entry immediately after worker termination",
+    "fix": "Cooperative cancellation closes writer before acknowledgment; timeout/crash recovery remains visible."
+  },
+  "vp8Parity": {
+    "frame": 15,
+    "meanAbsoluteChannelError": 17.502708333333334,
+    "requiredMaximum": 8,
+    "referenceCenterRgb": [
+      237,
+      34,
+      33
+    ],
+    "independentDefaultCenterRgb": [
+      230,
+      0,
+      22
+    ],
+    "forcedTaggedInterpretationRgb": [
+      236,
+      33,
+      32
+    ],
+    "containerTags": "full-range BT.709/sRGB transfer",
+    "independentDefaultInterpretation": "limited-range BT.601",
+    "resolution": "VP8 excluded; identical VP9 comparison passes without decoder overrides or changed tolerance."
+  },
+  "restoredFixtureHarness": "Wait for the actual first stored restored snapshot; a transient missing row was incorrectly read before asynchronous save completed.",
+  "mp4Harness": "The source is tinted red. Replace the fabricated pure-red opacity expectation with actual uncompressed preview RGB, retaining the same per-channel tolerance of eight.",
+  "regressionHarnessCorrection": {
+    "run": "first complete M4 development suite",
+    "passed": 72,
+    "failed": 1,
+    "cause": "Historical timeline test expected populated-project Export to remain disabled; M4 intentionally enables it. Updated only that availability assertion; export correctness thresholds unchanged."
+  }
+}

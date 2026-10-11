@@ -70,3 +70,9 @@ Repeated keyframe-prefix decoding caused owner-media picture freezes and delayed
 ## M3.2 presentation freshness
 
 Merged-main qualification exposed an intermittent selection-to-draw race: synchronous publication/Canvas work crossed an AudioContext frame boundary. M3.2 rechecks converted half-open frame intervals at the draw boundary and retains the original strict post-draw software offset assertion. [Evidence](../implementation/MILESTONE_3_2_STATUS.md). This mitigates stale submission; arbitrary browser/OS/GPU pauses can still hold existing pixels and reduce cadence. Dropped frames, excess hold and software clock offset remain separate metrics. Physical display/speaker latency and other browsers/hardware remain uncalibrated. Do not interpret a passing short injected-stall test as universal smooth or long-project playback.
+
+## M4 qualified limits
+
+Native availability does not establish cross-decoder fidelity: VP8 mixed-color output failed default independent FFmpeg interpretation despite container color tags. Block VP8 pending a qualified fix; VP9 passes the retained tolerance. AAC encoding is unavailable here; audible MP4 is blocked without substitution. Native resources can still fail after probing, and unqualified browsers/long/high-resolution sources have no performance guarantee.
+
+Sampled Chrome process-tree RSS reaches approximately 1.80 GB for the owned sixty-second 1080p case and includes shared-page/browser overhead. Application cache/queue bounds do not bound all native/GPU allocations. Cooperative cancellation closes the writer before acknowledgment; unresponsive/crashed workers can need explicit next-open stage recovery after browser handle release. Browser eviction remains a risk to originals and downloaded manifests; output staging is temporary. Image/text/font work still blocks broader full-MVP readiness. [Exact evidence](../implementation/MILESTONE_4_STATUS.md).

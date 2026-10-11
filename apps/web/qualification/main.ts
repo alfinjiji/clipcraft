@@ -182,3 +182,4 @@ void Promise.all([
   .catch(() => {
     /* codec errors do not prevent manual decode qualification */
   });
+import './export-reference';

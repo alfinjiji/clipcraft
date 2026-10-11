@@ -2,7 +2,7 @@
 
 ClipCraft is an independently built, local-first browser video editor for creators. The long-term goal is reliable multi-track editing, synchronized preview, durable local projects, and faithful downloadable video without mandatory paid services.
 
-**Current milestone: Milestone 3.2 playback timing stabilization.** Real imported video/audio renders from the timeline through Canvas 2D and Web Audio. Image/text import, effects and video export remain unavailable. [Recorded qualification, gates and limits](docs/implementation/STATUS.md).
+**Current milestone: Milestone 4 video/audio export foundation.** Real imported video/audio renders from the timeline through Canvas 2D and Web Audio. Image/text import and effects remain unavailable. M4 adds qualified offline video/audio export; full-MVP release remains incomplete. [Recorded qualification, gates and limits](docs/implementation/STATUS.md).
 
 ## Implemented functionality
 
@@ -19,6 +19,16 @@ ClipCraft is an independently built, local-first browser video editor for creato
 - Four simultaneous audio sources, embedded audio through linked audio clips exactly once, mono/stereo to 48 kHz stereo, volume, clip/track mute and linear fades. AudioContext is the master clock; Play unlocks audio. Hidden tabs, suspended audio and underruns pause visibly. Diagnostics report real decoding, clipping and scheduling counters.
 
 Start with **Import media**, then **Add [file] at playhead**, or add empty tracks. Select a clip to edit its numeric boundaries in Properties. In the timeline: arrows move one frame (Shift: ten); S splits at the seek frame; Delete removes; Ctrl/⌘ D duplicates; Ctrl/⌘ Z undoes (Shift Z/Y redoes); Ctrl/⌘ S saves. Input fields retain normal typing behavior. **Projects** contains create/save/open/recover/backup/restore actions. Download your unsaved manifest before confirmed discard/reopen after a tab conflict.
+
+## Video/audio export foundation
+
+After adding media to the timeline, **Export** opens a snapshot-based job. Select a qualified 720p/1080p landscape, portrait or square configuration at 30 FPS. Runtime probes encode and decode the actual selected configuration. In the recorded Chrome environment, VP9/Opus WebM preserves audio; H.264 MP4 is available only for video-only projects because AAC encoding is unavailable. VP8 is excluded after a mixed-color parity failure. No silent format/audio substitution.
+
+Jobs use original-resolution decoding and the same transforms/crop/rotation/fit/opacity/layer order and volume/mute/fades as preview. Progress distinguishes rendered and encoded frames; finalizing/checking precede actual completion. Download and play the validated file, or cancel and wait for cleanup. Output goes to local OPFS, with Web Locks protecting active stages. Close Export to release its temporary output; save the download first. Interrupted/crashed stages are recovered when opening Export again. No original media or project edits are overwritten.
+
+Safety bounds: ten minutes, 500 clips, two concurrent video layers/four audio sources, one-GiB output. Only a sixty-second owned-source workload is performance-qualified; the safety ceiling is not a long/4K/browser guarantee. OPFS and Web Locks are required. Exact endpoints round up to a complete output frame; the remaining audio tail is silence. Images/text are blocked rather than omitted. [Evidence, limits and verification](docs/implementation/MILESTONE_4_STATUS.md), [media compatibility](docs/implementation/MILESTONE_4_MEDIA.md).
+
+Independent export tests require development-only FFmpeg/ffprobe on PATH (or `CLIPCRAFT_FFMPEG`/`CLIPCRAFT_FFPROBE`). No FFmpeg binary enters the browser runtime. The isolated M4 editor is served from its feature worktree; an older server may still serve an earlier branch.
 
 ## Prerequisites and local setup
 
@@ -56,6 +66,8 @@ npm run test:e2e:production          # built-artifact suite, after npm run build
 npm run test:e2e:headed              # visible browser checks
 npm run check                       # typecheck, lint, tests, build, development E2E
 npm run licenses                    # regenerate lockfile dependency/license inventory
+node scripts/qualify-export-codecs.mjs # dev-server encoder/mux/decode matrix
+node scripts/qualify-export.mjs        # isolated headed export benchmark
 ```
 
 On Linux, Playwright may also require `npx playwright install --with-deps chromium`; this installs system browser prerequisites. If Chrome is already installed, use `PLAYWRIGHT_CHANNEL=chrome npm run test:e2e` in a POSIX shell instead of downloading Chromium. In PowerShell set `$env:PLAYWRIGHT_CHANNEL='chrome'` before the command. CI installs Playwright Chromium explicitly. Browser suites start their own loopback servers on 4173 (dev) or 4174 (production), reusing an existing server locally. Set `CLIPCRAFT_E2E_PORT` to isolate a concurrent checkout (4373/4374 were used for M3.1).
@@ -64,7 +76,7 @@ On Linux, Playwright may also require `npx playwright install --with-deps chromi
 
 Open `/qualification.html` on the dev/preview server. The lab remains isolated from editor projects. [M1 findings](docs/implementation/MEDIA_QUALIFICATION.md), [M3 qualification and limits](docs/implementation/MILESTONE_3_MEDIA.md), [fixture provenance/regeneration](tests/fixtures/README.md). Reproduce M3 fixture qualification with `PLAYWRIGHT_CHANNEL=chrome node scripts/qualify-preview.mjs` against dev port 4173; run `PLAYWRIGHT_CHANNEL=chrome node scripts/benchmark-preview.mjs` for the short-project benchmark. Set `CLIPCRAFT_BASE_URL` for another server or `CLIPCRAFT_HEADED=1` for visible Chrome.
 
-Actual Linux Chrome 154 samples cover VP8/Opus video+audio, H.264 video, VFR MP4, mono 44.1 kHz and stereo 48 kHz PCM WAV, 10/24/30 FPS and 160×90/320×180. Ambiguous terminal WebM durations are rejected. M3.1 adds actual native AAC-LC and MP3 decoding, a 19.95 MiB encoded H.264 file, 2 GiB padded MP4 I/O, 3840×2160 H.264 and a 601-second source. [Current compatibility and limits](docs/implementation/MILESTONE_3_1_MEDIA.md). VP9, HDR/wide gamut, unusual camera timing and other browsers remain unqualified; AAC encoding is unavailable here. These results do not qualify video export or universal performance.
+Actual Linux Chrome 154 samples cover VP8/Opus video+audio, H.264 video, VFR MP4, mono 44.1 kHz and stereo 48 kHz PCM WAV, 10/24/30 FPS and 160×90/320×180. Ambiguous terminal WebM durations are rejected. M3.1 adds actual native AAC-LC and MP3 decoding, a 19.95 MiB encoded H.264 file, 2 GiB padded MP4 I/O, 3840×2160 H.264 and a 601-second source. [Current compatibility and limits](docs/implementation/MILESTONE_3_1_MEDIA.md). VP9 input, HDR/wide gamut, unusual camera timing and other browsers remain unqualified; AAC encoding is unavailable here. These historical import/preview results do not qualify video export or universal performance. M4 separately qualifies VP9 output and the stated export workload in [M4 evidence](docs/implementation/MILESTONE_4_STATUS.md).
 
 ## Architecture and repository
 

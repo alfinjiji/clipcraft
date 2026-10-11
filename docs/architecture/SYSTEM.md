@@ -1,6 +1,8 @@
 # System architecture
 
-Status: approved design advanced through owner-authorized M3. Decoder, renderer and synchronized preview have recorded local qualification; export and full-MVP image/text remain future work. See [ADRs](../decisions/README.md) and [executed evidence](../implementation/STATUS.md).
+Status: owner-authorized M4 integrates isolated offline video/audio export jobs; original project/schema ownership is unchanged. Image/static-text/font MVP dependencies remain unavailable. [Current evidence](../implementation/MILESTONE_4_STATUS.md).
+
+Historical M3 status: approved design advanced through owner-authorized M3. Decoder, renderer and synchronized preview have recorded local qualification; export and full-MVP image/text remain future work. See [ADRs](../decisions/README.md) and [executed evidence](../implementation/STATUS.md).
 
 ## Structure and module responsibilities
 
@@ -106,3 +108,7 @@ Inspection and preview share one color-profile guard in media-engine. BT.601 PAL
 ## Forward preview decoding correction
 
 Media-engine retains at most two native video sample iterators for forward requests, retaining the same keyframe group across transient gaps and seeking only when a nearer keyframe makes a large jump cheaper, with exact presentation-packet lookup, scaled bitmap LRU ownership and explicit iterator cancellation. Only requested source frames become preview images; a 60 FPS original on a 30 FPS sequence does not require 60 scaled images per second. Worker and composition drawing surfaces resize only when dimensions change. Preparation uses measured latency to aim ahead in monotonic source order, capped at 500 ms plus the five-image queue, rather than chasing expired frames. Only the current master-clock frame can be presented. Native queues remain subject to the pinned adapter's backpressure and are outside application cache byte counts. Audio pre-roll/refill uses bounded two-second headroom in half-second chunks, with refill below 1.5 seconds enqueued before video preparation. Exhausted buffers still pause visibly. Paused/ended diagnostics use the retained anchor without double-counting elapsed time. Worker serialization, audio master-clock presentation, rational mapping, generation invalidation and saved project contracts are unchanged. [ADR 0010](../decisions/0010-sequential-preview-decoding.md).
+
+## M4 offline job integration
+
+React presents export configuration/status/download; `ExportJob` owns its app worker, deadlines, Web Lock and stage lifetime. Rendering owns immutable offline traversal and shared evaluation; media-engine owns original-resolution decode, encoder/mux capabilities, OPFS target and final file inspection. Jobs carry version/UUID and validated cloned project/profile DTOs. Files/native resources remain outside saved projects. Output work never runs from the playback clock, and original bytes remain conservatively retained. [ADR 0012](../decisions/0012-offline-video-audio-export.md).

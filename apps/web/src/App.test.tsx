@@ -20,7 +20,7 @@ describe('foundation workspace', () => {
     expect(screen.getByRole('complementary', { name: 'Properties' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Export video' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Export video' })).toHaveAccessibleDescription(
-      'Video export is not implemented yet.',
+      'Add media to the timeline before exporting.',
     );
     expect(screen.getByRole('button', { name: 'Play' })).toBeDisabled();
     expect(screen.getByRole('status', { name: 'Save status' })).toHaveTextContent('Not saved');

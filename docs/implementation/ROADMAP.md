@@ -1,6 +1,8 @@
 # Dependency-aware implementation roadmap
 
-M0–M2 were approved; the owner explicitly authorized M3 media playback/preview from c0d12106592922b88f4df5b1b028aa8d7f799fec. M3's authorized video/audio scope is complete. The owner authorized the isolated M3.1 import-compatibility follow-up from its completed commit; current M3.1 evidence is in STATUS. M0–M3.1 are now merged. M4 was authorized but stopped at its mandatory failing playback baseline; M3.2 timing stabilization is the active scope. M4 implementation remains unstarted and requires M3.2 review/merge plus a clean baseline. Every later milestone requires owner approval. Completion requires recorded evidence for its authorized exit conditions. Dates and effort estimates remain unset for unqualified future capacity.
+Current gate: M3.2 is merged at e5b60ba, and the fresh M4 baseline passed before implementation. The isolated M4 video/audio export foundation passes its recorded qualification gates and awaits owner review. Full image/static-title/font MVP acceptance is not complete; no M5 work or automatic push/merge is authorized. [M4 evidence](MILESTONE_4_STATUS.md).
+
+Historical gates: M0–M2 were approved; the owner explicitly authorized M3 media playback/preview from c0d12106592922b88f4df5b1b028aa8d7f799fec. M3's authorized video/audio scope is complete. The owner authorized the isolated M3.1 import-compatibility follow-up from its completed commit; current M3.1 evidence is in STATUS. M0–M3.1 are now merged. M4 was authorized but stopped at its mandatory failing playback baseline; M3.2 timing stabilization is the active scope. M4 implementation remains unstarted and requires M3.2 review/merge plus a clean baseline. Every later milestone requires owner approval. Completion requires recorded evidence for its authorized exit conditions. Dates and effort estimates remain unset for unqualified future capacity.
 
 Critical path: M0 review → M1 foundation/qualification plan → M2 domain and persistence → M3 import/preview → M4 faithful export → M5 advanced parity → M6 optional inference → M7 production readiness. AI experiments may eventually be isolated, but must not delay or destabilize local editing.
 
@@ -159,3 +161,7 @@ The owner subsequently requested playback-stutter correction and, after verifica
 ## M3.2 timing follow-up
 
 M0–M3.1 are merged at ae932b9. M4 was authorized but stopped at its required failing production baseline (41.33 ms against <40 ms). Owner-authorized M3.2 addresses that playback timing race only. Next gate: M3.2 qualification, owner review/merge, then a complete M4 baseline rerun before codec qualification or export implementation. [M3.2 evidence](MILESTONE_3_2_STATUS.md).
+
+## Current M4 continuation
+
+M3.2 merged at e5b60ba; the renewed owner-authorized M4 baseline passes all static/unit/dev/production checks before implementation. The video/audio export foundation now implements immutable offline jobs, original-resolution shared composition/mixing, qualified VP9/Opus, runtime-gated video-only MP4, streaming OPFS, real progress, cooperative cancellation/recovery and independent output validation. All recorded video/audio regression gates pass; owner review is the current gate. Image/static-text/font MVP dependencies remain unavailable; their broader release scenario is not marked complete. No M5 work or automatic publication/merge. [M4 evidence](MILESTONE_4_STATUS.md).
