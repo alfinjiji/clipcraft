@@ -282,6 +282,98 @@ async function verifyImportBudget(bytes: number[]) {
     globalThis.VideoDecoder = NativeVideo;
   }
 }
+/** Owned moving markers independently verify every frame while exercising decoder reuse. */
+async function verifyForwardVideo(bytes: number[], name: string) {
+  const file = new File([new Uint8Array(bytes)], name);
+  const asset = await inspectMedia(file, 'forward-fixture');
+  const video = asset.streams.find((s) => s.kind === 'video')!;
+  const { rational, add } = await import('@clipcraft/project-schema');
+  const NativeVideo = globalThis.VideoDecoder;
+  let videoOpened = 0,
+    videoClosed = 0;
+  globalThis.VideoDecoder = class extends NativeVideo {
+    constructor(init: VideoDecoderInit) {
+      super(init);
+      videoOpened++;
+    }
+    close() {
+      if (this.state !== 'closed') videoClosed++;
+      super.close();
+    }
+  };
+  const decoder = new MediaDecoder();
+  const canvas = new OffscreenCanvas(320, 180),
+    context = canvas.getContext('2d')!;
+  const frames: { frame: number; field: number[]; marker: number[] }[] = [];
+  const read = async (frame: number, active = decoder, target = frames) => {
+    const image = await active.video(asset, video, file, add(video.start, rational(frame, 30)));
+    try {
+      context.drawImage(image.bitmap, 0, 0);
+      target.push({
+        frame,
+        field: Array.from(context.getImageData(20, 20, 1, 1).data),
+        marker: Array.from(context.getImageData(6 + (frame % 12) * 10, 168, 1, 1).data),
+      });
+    } finally {
+      image.bitmap.close();
+    }
+  };
+  try {
+    for (let frame = 0; frame < 90; frame++) await read(frame);
+    const forwardNativeStarts = videoOpened,
+      forwardStats = { ...decoder.stats };
+    // Backwards and distant requests must still return exact source identities.
+    for (const frame of [0, 45, 1, 89]) await read(frame);
+    decoder.dispose();
+    // Interleave two different positions in the same source, as overlapping clips can do.
+    const twin = new MediaDecoder();
+    const twinFrames: typeof frames = [];
+    let twinStarts: number;
+    const beforeTwin = videoOpened;
+    try {
+      for (let frame = 0; frame < 30; frame++) {
+        for (const position of [frame, frame + 60]) {
+          await read(position, twin, twinFrames);
+        }
+      }
+      twinStarts = videoOpened - beforeTwin;
+    } finally {
+      twin.dispose();
+    }
+    // A >500-ms forward skip within one GOP must not restart its keyframe prefix.
+    const jump = new MediaDecoder();
+    const jumpFrames: typeof frames = [];
+    const beforeJump = videoOpened;
+    let withinGopStarts: number, nearerKeyStarts: number;
+    try {
+      for (const frame of [0, 20]) await read(frame, jump, jumpFrames);
+      withinGopStarts = videoOpened - beforeJump;
+      await read(60, jump, jumpFrames);
+      nearerKeyStarts = videoOpened - beforeJump;
+    } finally {
+      jump.dispose();
+    }
+    const cleanupStart = performance.now();
+    while (videoOpened !== videoClosed && performance.now() - cleanupStart < 2000)
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    return {
+      frames,
+      twinFrames,
+      jumpFrames,
+      withinGopStarts,
+      nearerKeyStarts,
+      forwardNativeStarts,
+      forwardStats,
+      twinStarts,
+      videoOpened,
+      videoClosed,
+      stats: { ...decoder.stats },
+    };
+  } finally {
+    decoder.dispose();
+    globalThis.VideoDecoder = NativeVideo;
+  }
+}
 declare global {
   interface Window {
     clipcraftMediaLab: {
@@ -289,7 +381,14 @@ declare global {
       verifyResources: typeof verifyResources;
       verifyImportBudget: typeof verifyImportBudget;
       diagnoseImport: typeof diagnoseImport;
+      verifyForwardVideo: typeof verifyForwardVideo;
     };
   }
 }
-window.clipcraftMediaLab = { verifyPcm, verifyResources, verifyImportBudget, diagnoseImport };
+window.clipcraftMediaLab = {
+  verifyPcm,
+  verifyResources,
+  verifyImportBudget,
+  diagnoseImport,
+  verifyForwardVideo,
+};

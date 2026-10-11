@@ -51,7 +51,7 @@ export class PlaybackController {
   private generation = 0;
   private disposed = false;
   private context: AudioContext | null = null;
-  private sources = new Set<AudioBufferSourceNode>();
+  private sources = new Map<AudioBufferSourceNode, number>();
   private raf = 0;
   private anchor = rational(0);
   private clockOrigin = 0;
@@ -60,6 +60,7 @@ export class PlaybackController {
   private mixing = false;
   private rendering = false;
   private lastPresented = -1;
+  private lastPrepared = -1;
   private prepared = new Map<number, ImageBitmap>();
   private surface: OffscreenCanvas | HTMLCanvasElement;
   readonly metrics: PlaybackMetrics = {
@@ -107,7 +108,7 @@ export class PlaybackController {
     }
   }
   private stopSources() {
-    for (const source of this.sources) {
+    for (const source of this.sources.keys()) {
       source.onended = null;
       try {
         source.stop();
@@ -127,6 +128,7 @@ export class PlaybackController {
     this.rendering = false;
     this.mixing = false;
     this.clearPrepared();
+    this.lastPrepared = -1;
   }
   private releaseComposition(image: ImageBitmap) {
     image.close();
@@ -153,8 +155,10 @@ export class PlaybackController {
   }
   private async build(frame: number, generation: number): Promise<ImageBitmap | undefined> {
     const start = performance.now();
-    this.surface.width = this.canvas.width;
-    this.surface.height = this.canvas.height;
+    // Assigning an unchanged canvas size still resets its GPU backing store/context.
+    // Composition clears each frame; resize only when the preview dimensions change.
+    if (this.surface.width !== this.canvas.width) this.surface.width = this.canvas.width;
+    if (this.surface.height !== this.canvas.height) this.surface.height = this.canvas.height;
     const context = this.surface.getContext('2d') as
       CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
     if (!context) throw new Error('Canvas 2D is unavailable. Use a supported desktop browser.');
@@ -245,11 +249,17 @@ export class PlaybackController {
           this.prepared.delete(frame);
           this.releaseComposition(image);
         }
-      const target = Array.from(
-        { length: Math.min(5, end - currentFrame) },
-        (_, i) => currentFrame + i,
-      ).find((frame) => frame !== this.lastPresented && !this.prepared.has(frame));
-      if (target === undefined) return;
+      if (this.prepared.size >= 5) return;
+      // A frame requested at the current clock time may already be stale on completion.
+      // Aim ahead using the measured render latency (at most 500 ms), and keep source
+      // requests monotonic. Presentation still accepts only the clock's current frame.
+      const fps = Number(seq.fps.num) / Number(seq.fps.den);
+      const lead = Math.min(
+        Math.ceil(fps * 0.5),
+        Math.max(1, Math.ceil((this.metrics.lastRenderMs * fps) / 1000) + 1),
+      );
+      const target = Math.max(Math.min(end - 1, currentFrame + lead), this.lastPrepared + 1);
+      if (target >= end) return;
       const image = await this.build(target, generation);
       if (!image) return;
       if (!this.valid(generation)) {
@@ -257,6 +267,7 @@ export class PlaybackController {
         return;
       }
       this.prepared.set(target, image);
+      this.lastPrepared = target;
     }
   }
   async seek(frame: number) {
@@ -295,9 +306,11 @@ export class PlaybackController {
     this.canvas.width = width;
     this.canvas.height = height;
     // Resizing invalidates composition without interrupting the master audio clock.
-    if (this.state.status === 'playing') {
+    if (this.state.status === 'playing' || this.state.status === 'loading') {
+      // Resizing during pre-roll must not turn the active Play request into a seek/pause.
       this.clearPrepared();
       this.lastPresented = -1;
+      this.lastPrepared = -1;
     } else void this.seek(this.state.playheadFrame);
   }
   pause(message: string | null = null) {
@@ -329,6 +342,15 @@ export class PlaybackController {
   }
   private schedule(chunk: Awaited<ReturnType<typeof audioChunk>>, startSample: number) {
     const context = this.context!;
+    // Retire completed nodes even if their onended task has not run yet.
+    for (const [source, end] of this.sources) {
+      if (end > context.currentTime) continue;
+      source.onended = null;
+      source.disconnect();
+      this.sources.delete(source);
+    }
+    if (this.sources.size >= 5)
+      throw new Error('Audio scheduling exceeded its five-buffer budget. Stop and retry.');
     const buffer = context.createBuffer(2, chunk.left.length, 48000);
     buffer.copyToChannel(chunk.left, 0);
     buffer.copyToChannel(chunk.right, 1);
@@ -345,7 +367,7 @@ export class PlaybackController {
       throw new Error('Audio scheduling underrun. Playback paused; Play to retry.');
     }
     source.start(when);
-    this.sources.add(source);
+    this.sources.set(source, when + buffer.duration);
     this.scheduledUntil = when + buffer.duration;
     this.nextSample = startSample + chunk.left.length;
     this.metrics.clippedSamples += chunk.clippedSamples;
@@ -380,7 +402,7 @@ export class PlaybackController {
       const chunks: { start: number; chunk: Awaited<ReturnType<typeof audioChunk>> }[] = [];
       for (
         let sample = firstSample;
-        sample < Math.min(firstSample + 48000, totalSamples);
+        sample < Math.min(firstSample + 96000, totalSamples);
         sample += 24000
       ) {
         const chunk = await audioChunk(
@@ -402,6 +424,7 @@ export class PlaybackController {
           return;
         }
         this.prepared.set(next, image);
+        this.lastPrepared = next;
       }
       this.clockOrigin = this.context.currentTime + 0.06;
       this.scheduledUntil = this.clockOrigin;
@@ -432,7 +455,10 @@ export class PlaybackController {
         ) * 1000,
       );
     if (frame >= end) {
+      if (this.lastPresented >= 0)
+        this.metrics.droppedFrames += Math.max(0, end - this.lastPresented - 1);
       this.cancel();
+      this.anchor = frameTime(end, seq.fps);
       this.publish({ status: 'ended', playheadFrame: end, message: null });
       const next = this.generation;
       void this.draw(end, next).catch((e) => this.fail(e, next));
@@ -458,19 +484,12 @@ export class PlaybackController {
         return;
       }
     }
-    if (!this.rendering) {
-      this.rendering = true;
-      void this.fillFrames(generation)
-        .catch((e) => this.fail(e, generation))
-        .finally(() => {
-          if (this.valid(generation)) this.rendering = false;
-        });
-    }
+    // Refill bounded audio headroom before enqueueing more video work in the serial worker.
     const totalSamples = ceilSamples(frameTime(end, seq.fps));
     if (
       !this.mixing &&
       this.nextSample < totalSamples &&
-      this.scheduledUntil - context.currentTime < 0.75
+      this.scheduledUntil - context.currentTime < 1.5
     ) {
       this.mixing = true;
       const startSample = this.nextSample;
@@ -489,6 +508,14 @@ export class PlaybackController {
           if (this.valid(generation)) this.mixing = false;
         });
     }
+    if (!this.rendering) {
+      this.rendering = true;
+      void this.fillFrames(generation)
+        .catch((e) => this.fail(e, generation))
+        .finally(() => {
+          if (this.valid(generation)) this.rendering = false;
+        });
+    }
     this.raf = requestAnimationFrame(() => this.tick(generation));
   }
   diagnostics() {
@@ -500,9 +527,15 @@ export class PlaybackController {
       sources: this.sources.size,
       audioState: this.context?.state ?? 'not-created',
       audioSampleRate: this.context?.sampleRate ?? null,
-      masterTime: this.context
-        ? seconds(this.anchor) + Math.max(0, this.context.currentTime - this.clockOrigin)
-        : seconds(this.anchor),
+      playheadFrame: this.state.playheadFrame,
+      bufferedAudioSeconds:
+        this.state.status === 'playing' && this.context
+          ? Math.max(0, this.scheduledUntil - this.context.currentTime)
+          : 0,
+      masterTime:
+        this.state.status === 'playing' && this.context
+          ? seconds(this.anchor) + Math.max(0, this.context.currentTime - this.clockOrigin)
+          : seconds(this.anchor),
       media: this.media.diagnostics(),
     };
   }

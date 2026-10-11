@@ -52,3 +52,7 @@ MVP release requires every M4 exit criterion and this scenario to pass on the de
 ## M3.1 media import update
 
 Owner-authorized M3.1 expands video/audio importing in Linux Chrome with native AAC-LC/MP3, up to the measured 2 GiB OPFS I/O boundary, scaled 4K-pixel source preview and 601-second import/seek evidence. All byte operations are chunked; validation/progress/cancellation/quota/restart recovery are visible. Optional unsupported audio needs explicit video-only consent. Original metadata/bytes and existing timeline properties persist. The padded 2 GiB qualification is not a universal large-camera or long/4K playback guarantee. Export/images/text remain future work. [Compatibility and tested limits](implementation/MILESTONE_3_1_MEDIA.md).
+
+## M3.1 playback correction scope
+
+The owner-requested stutter correction retains browser-only, non-destructive video/audio preview and existing edits. Sequential decoding, requested-frame-only scaling, Canvas reuse, latency-aware preparation and bounded audio headroom improve playback without generating converted/proxy media. Per-file consent remains required before any future incompatible-file conversion. A time-based ruler, broader formats and export remain separate undelivered work; actual measured limits are in STATUS.

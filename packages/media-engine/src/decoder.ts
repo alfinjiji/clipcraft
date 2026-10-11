@@ -8,7 +8,7 @@ import {
   AudioSampleSink,
   EncodedPacketSink,
 } from 'mediabunny';
-import type { InputVideoTrack, InputAudioTrack } from 'mediabunny';
+import type { InputVideoTrack, InputAudioTrack, VideoSample } from 'mediabunny';
 import { toMicroseconds, compare, sub, add, decimalTime } from '@clipcraft/project-schema';
 import type { Asset, Stream, Rational } from '@clipcraft/project-schema';
 import { boundedSource, checkVideoSize, checkVideoColor, IMPORT_LIMITS } from './import-policy';
@@ -39,6 +39,16 @@ export interface DecoderStats {
   peakCachedVideoBytes: number;
   cacheBitmapsOpened: number;
   cacheBitmapsClosed: number;
+  videoCursorStarts: number;
+  videoCursorCloses: number;
+  videoCursors: number;
+  videoCacheHits: number;
+}
+interface VideoCursor {
+  prefix: string;
+  entry: Entry;
+  iterator: AsyncGenerator<VideoSample, void, unknown>;
+  lastTimestamp: number;
 }
 interface Entry {
   input: Input;
@@ -51,6 +61,8 @@ export class MediaDecoder {
   private entries = new Map<string, Entry>();
   private pcm = new Map<string, { blocks: PcmBlock[]; bytes: number }>();
   private images = new Map<string, { image: DecodedImage; bytes: number }>();
+  private cursors = new Set<VideoCursor>();
+  private videoSurface: OffscreenCanvas | null = null;
   readonly stats: DecoderStats = {
     inputs: 0,
     openedInputs: 0,
@@ -65,7 +77,19 @@ export class MediaDecoder {
     peakCachedVideoBytes: 0,
     cacheBitmapsOpened: 0,
     cacheBitmapsClosed: 0,
+    videoCursorStarts: 0,
+    videoCursorCloses: 0,
+    videoCursors: 0,
+    videoCacheHits: 0,
   };
+  private closeCursor(cursor: VideoCursor) {
+    if (!this.cursors.delete(cursor)) return;
+    // return() synchronously marks the upstream pump ended and closes queued native samples.
+    // Its decoder closes asynchronously; Input disposal / worker termination also cancels I/O.
+    void cursor.iterator.return().catch(() => {});
+    this.stats.videoCursorCloses++;
+    this.stats.videoCursors = this.cursors.size;
+  }
   private async entry(asset: Asset, blob: Blob): Promise<Entry> {
     const key = `${asset.id}:${asset.hash}`;
     let entry = this.entries.get(key);
@@ -81,6 +105,7 @@ export class MediaDecoder {
     if (this.entries.size >= 6) {
       const first = this.entries.entries().next().value;
       if (first) {
+        for (const cursor of this.cursors) if (cursor.entry === first[1]) this.closeCursor(cursor);
         first[1].input.dispose();
         this.entries.delete(first[0]);
         this.stats.disposedInputs++;
@@ -151,6 +176,7 @@ export class MediaDecoder {
       compare(time, add(stream.start, stream.duration)) >= 0
     )
       throw new Error('Video request is outside the selected stream.');
+    let activeCursor: VideoCursor | undefined;
     this.stats.activeOperations++;
     try {
       const entry = await this.entry(asset, blob);
@@ -161,7 +187,8 @@ export class MediaDecoder {
       // Adding/subtracting the offset as floats can select a preceding presentation packet.
       const native = add(time, decimalTime(entry.origin));
       const nativeTime = Number(native.num) / Number(native.den);
-      const packet = await new EncodedPacketSink(entry.video).getPacket(nativeTime, {
+      const packetSink = new EncodedPacketSink(entry.video);
+      const packet = await packetSink.getPacket(nativeTime, {
         metadataOnly: true,
       });
       if (!packet) throw new Error('No presentation packet at the requested video time.');
@@ -169,26 +196,64 @@ export class MediaDecoder {
       const key = prefix + Math.round(packet.timestamp * 1e6);
       let cached = this.images.get(key);
       if (!cached) {
-        // Cache at most six natural presentation frames per bounded lookahead. Close native
-        // samples immediately; the global bitmap LRU owns ≤64 MiB / 12 decoded images.
-        let count = 0;
-        const maxFrames = Math.max(
-          1,
-          Math.min(6, Math.floor((32 * 1024 * 1024) / (stream.width * stream.height * 4))),
-        );
-        for await (const sample of new VideoSampleSink(entry.video).samples(
-          nativeTime,
-          nativeTime + 0.2,
-        )) {
+        // A forward playback request resumes its native decoder instead of repeatedly
+        // decoding the same keyframe prefix. Keep only two cursors for the two-layer budget.
+        // A larger forward gap must not restart the same long keyframe prefix after
+        // a slow frame. Restart only when a nearer keyframe makes the jump cheaper.
+        // Exact packet identity and the scaled-image LRU still select the returned frame.
+        let cursor = [...this.cursors]
+          .filter((c) => c.prefix === prefix && packet.timestamp > c.lastTimestamp)
+          .sort((a, b) => b.lastTimestamp - a.lastTimestamp)[0];
+        if (cursor && packet.timestamp - cursor.lastTimestamp > 0.5) {
+          const keyPacket = await packetSink.getKeyPacket(nativeTime, { metadataOnly: true });
+          if (keyPacket && keyPacket.timestamp > cursor.lastTimestamp) cursor = undefined;
+        }
+        if (!cursor) {
+          if (this.cursors.size >= 2) this.closeCursor(this.cursors.values().next().value!);
+          cursor = {
+            prefix,
+            entry,
+            iterator: new VideoSampleSink(entry.video).samples(nativeTime),
+            lastTimestamp: packet.timestamp,
+          };
+          this.cursors.add(cursor);
+          this.stats.videoCursorStarts++;
+          this.stats.videoCursors = this.cursors.size;
+        } else {
+          this.cursors.delete(cursor);
+          this.cursors.add(cursor);
+        }
+        activeCursor = cursor;
+        // Native iteration predecodes ahead. Convert only the requested presentation
+        // sample: 60 FPS sources on a 30 FPS sequence do not need 60 scaled bitmaps/s.
+        while (!this.images.has(key)) {
+          const next = await cursor.iterator.next();
+          if (next.done) {
+            this.closeCursor(cursor);
+            break;
+          }
+          const sample = next.value;
+          cursor.lastTimestamp = sample.timestamp;
           this.stats.openedSamples++;
           try {
             checkVideoSize(sample.displayWidth, sample.displayHeight);
+            if (Math.round(sample.timestamp * 1e6) !== Math.round(packet.timestamp * 1e6)) {
+              if (sample.timestamp > packet.timestamp)
+                throw new Error('Decoded PTS skipped the requested presentation packet.');
+              continue;
+            }
             const scale = Math.min(1, 960 / Math.max(sample.displayWidth, sample.displayHeight));
             const width = Math.max(1, Math.round(sample.displayWidth * scale)),
               height = Math.max(1, Math.round(sample.displayHeight * scale));
-            const canvas = new OffscreenCanvas(width, height),
-              context = canvas.getContext('2d');
+            // Reuse one worker canvas/context instead of allocating a GPU surface for
+            // every source frame. transferToImageBitmap gives each cache entry ownership.
+            const canvas = (this.videoSurface ??= new OffscreenCanvas(width, height));
+            if (canvas.width !== width) canvas.width = width;
+            if (canvas.height !== height) canvas.height = height;
+            const context = canvas.getContext('2d');
             if (!context) throw new Error('Worker Canvas 2D is unavailable.');
+            context.resetTransform();
+            context.clearRect(0, 0, width, height);
             sample.draw(context, 0, 0, width, height);
             const image = {
               bitmap: canvas.transferToImageBitmap(),
@@ -228,9 +293,10 @@ export class MediaDecoder {
             sample.close();
             this.stats.closedSamples++;
           }
-          if (++count >= maxFrames) break;
         }
         cached = this.images.get(key);
+      } else {
+        this.stats.videoCacheHits++;
       }
       if (!cached)
         throw new Error(
@@ -239,6 +305,9 @@ export class MediaDecoder {
       this.images.delete(key);
       this.images.set(key, cached);
       return { ...cached.image, bitmap: await createImageBitmap(cached.image.bitmap) };
+    } catch (error) {
+      if (activeCursor) this.closeCursor(activeCursor);
+      throw error;
     } finally {
       this.stats.activeOperations--;
     }
@@ -371,6 +440,12 @@ export class MediaDecoder {
     return blocks;
   }
   dispose() {
+    for (const cursor of this.cursors) this.closeCursor(cursor);
+    if (this.videoSurface) {
+      this.videoSurface.width = 1;
+      this.videoSurface.height = 1;
+      this.videoSurface = null;
+    }
     for (const entry of this.entries.values()) {
       entry.input.dispose();
       this.stats.disposedInputs++;

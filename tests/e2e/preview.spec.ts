@@ -7,11 +7,34 @@ import type { PlaybackController } from '@clipcraft/rendering';
 declare global {
   interface Window {
     clipcraftTestAudio: AudioContext | null;
+    clipcraftVideoStalls: number;
   }
 }
 async function importClip(page: Page, name: string) {
   await page.getByLabel('Choose media file').setInputFiles(resolve('tests/fixtures', name));
   await page.getByRole('button', { name: `Add ${name} at playhead` }).click();
+}
+async function delayVideoRequests(page: Page, stallRequest: number | null = null) {
+  // Explicit FIFO latency injection; production worker decoding/pixels/PCM remain real.
+  await page.addInitScript((stallRequest) => {
+    window.clipcraftVideoStalls = 0;
+    const NativeWorker = window.Worker;
+    window.Worker = class extends NativeWorker {
+      private queue = Promise.resolve();
+      private videoRequests = 0;
+      postMessage(message: unknown, options?: Transferable[] | StructuredSerializeOptions) {
+        const video =
+          message && typeof message === 'object' && 'kind' in message && message.kind === 'video';
+        const stall = video && ++this.videoRequests === stallRequest;
+        if (stall) window.clipcraftVideoStalls++;
+        this.queue = this.queue.then(async () => {
+          if (video) await new Promise((resolve) => setTimeout(resolve, stall ? 1200 : 80));
+          if (Array.isArray(options)) super.postMessage(message, options);
+          else super.postMessage(message, options);
+        });
+      }
+    };
+  }, stallRequest);
 }
 async function setup(page: Page, name = 'av-vp8-opus.webm') {
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -226,6 +249,112 @@ test('native video/audio decoders close after repeated real retrievals and expli
   expect(result.stats.cacheBitmapsOpened).toBe(result.stats.cacheBitmapsClosed);
   expect(result.stats.cachedVideoBytes).toBe(0);
 });
+test('forward playback decodes each owned frame accurately with one native decoder and two overlapping source positions', async ({
+  page,
+}) => {
+  test.setTimeout(60000);
+  const bytes = Array.from(await readFile(resolve('tests/fixtures/av-h264-aac.mp4')));
+  await page.goto('/qualification.html');
+  const result = await page.evaluate(
+    (bytes) => window.clipcraftMediaLab.verifyForwardVideo(bytes, 'av-h264-aac.mp4'),
+    bytes,
+  );
+  expect(result.frames).toHaveLength(94);
+  expect(result.twinFrames).toHaveLength(60);
+  expect(result.jumpFrames).toHaveLength(3);
+  for (const { frame, field, marker } of [
+    ...result.frames,
+    ...result.twinFrames,
+    ...result.jumpFrames,
+  ]) {
+    const dominant = Math.floor(frame / 30);
+    expect(field[dominant]).toBeGreaterThan(150);
+    expect(field[(dominant + 1) % 3]).toBeLessThan(100);
+    for (const channel of marker.slice(0, 3)) expect(channel).toBeGreaterThan(190);
+  }
+  expect(result.forwardNativeStarts).toBe(1);
+  expect(result.withinGopStarts).toBe(1);
+  expect(result.nearerKeyStarts).toBe(2);
+  expect(result.twinStarts).toBe(2);
+  expect(result.forwardStats.videoCursors).toBeLessThanOrEqual(2);
+  expect(result.videoOpened).toBe(result.videoClosed);
+  expect(result.stats.videoCursors).toBe(0);
+  expect(result.stats.videoCursorStarts).toBe(result.stats.videoCursorCloses);
+  expect(result.stats.openedSamples).toBe(result.stats.closedSamples);
+  expect(result.stats.cacheBitmapsOpened).toBe(result.stats.cacheBitmapsClosed);
+});
+test('slow real video requests recover presentation instead of chasing expired frames', async ({
+  page,
+}) => {
+  await delayVideoRequests(page);
+  await setup(page, 'av-h264-aac.mp4');
+  const before = await diagnostics(page);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('loading');
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('playing');
+  await page.waitForFunction(() => {
+    const d = JSON.parse(
+      document.querySelector('[data-testid="preview-diagnostics"]')!.textContent!,
+    );
+    return d.masterTime >= 2 || d.status !== 'playing';
+  });
+  const during = await diagnostics(page);
+  expect(during.status).toBe('playing');
+  expect(during.renderedFrames - before.renderedFrames).toBeGreaterThan(10);
+  expect(during.maxFrameHoldPastIntervalMs).toBeLessThan(1000);
+  expect(during.maxAvOffsetMs).toBeLessThan(40);
+  expect(during.underruns).toBe(0);
+  expect(during.peakCompositionsHeld).toBeLessThanOrEqual(6);
+  expect(during.revision).toBe(before.revision);
+  await page.getByRole('button', { name: 'Pause', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('paused');
+  const pausedTime = (await diagnostics(page)).masterTime;
+  expect(pausedTime).toBeGreaterThanOrEqual(2);
+  expect(pausedTime).toBeLessThan(3);
+  await expect.poll(async () => (await diagnostics(page)).bitmapsHeld).toBe(0);
+  expect((await diagnostics(page)).masterTime).toBe(pausedTime);
+  await page.getByRole('button', { name: 'Stop', exact: true }).click();
+  await expect(page.locator('.preview-frame canvas')).toHaveAttribute('data-frame', '0');
+  expect((await pixel(page))[0]).toBeGreaterThan(150);
+  const stopped = await diagnostics(page);
+  expect(stopped.sources).toBe(0);
+  expect(stopped.compositionsHeld).toBe(0);
+  expect(stopped.masterTime).toBe(0);
+  expect(stopped.bufferedAudioSeconds).toBe(0);
+});
+test('bounded audio headroom survives a transient video FIFO stall with real PCM', async ({
+  page,
+}) => {
+  await delayVideoRequests(page, 12);
+  await setup(page, 'av-h264-aac.mp4');
+  // Continue past the stalled three-second source into another real clip. This checks
+  // ongoing audio refill/recovery, rather than only the initially buffered source tail.
+  await seek(page, 90);
+  await page.getByRole('button', { name: 'Add av-h264-aac.mp4 at playhead' }).click();
+  await seek(page, 0);
+  const before = await diagnostics(page);
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('playing');
+  await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('ended', {
+    timeout: 10000,
+  });
+  expect(await page.evaluate(() => window.clipcraftVideoStalls)).toBe(1);
+  const ended = await diagnostics(page);
+  expect(ended.underruns).toBe(0);
+  expect(ended.renderedFrames - before.renderedFrames).toBeGreaterThan(15);
+  expect(ended.masterTime).toBe(6);
+  expect(ended.maxAvOffsetMs).toBeLessThan(40);
+  await expect(page.locator('.preview-frame canvas')).toHaveAttribute('data-frame', '180');
+  expect((await pixel(page)).slice(0, 3)).toEqual([0, 0, 0]);
+  expect(ended.revision).toBe(before.revision);
+  expect(ended.sources).toBe(0);
+  expect(ended.peakCompositionsHeld).toBeLessThanOrEqual(6);
+  expect(ended.media.workers).toBe(0);
+  expect(ended.bufferedAudioSeconds).toBe(0);
+  await seek(page, 179);
+  expect((await pixel(page))[2]).toBeGreaterThan(150);
+});
 test('oversized container dimensions reject before any native video decoder opens', async ({
   page,
 }) => {
@@ -351,7 +480,9 @@ test('audio-only preview honors volume/mute and repeated play/switch never accum
     await expect
       .poll(async () => Number(await page.getByLabel('Seek frame').inputValue()))
       .toBeGreaterThan(5);
-    expect((await diagnostics(page)).sources).toBeLessThanOrEqual(3);
+    // Two seconds of half-second buffers replace the former one-second/three-node budget.
+    expect((await diagnostics(page)).sources).toBeLessThanOrEqual(5);
+    expect((await diagnostics(page)).bufferedAudioSeconds).toBeLessThanOrEqual(2.1);
     expect((await diagnostics(page)).audioState).toBe('running');
     await page.getByRole('button', { name: 'Stop', exact: true }).click();
     await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('paused');
