@@ -1,0 +1,84 @@
+{
+  "baseMain": "f68187ec380155ac0c970cb5c48094a26bdad777",
+  "branch": "feature/milestone-4.1-devex-master-plan",
+  "runtimeSourceMatchesMain": true,
+  "host": {
+    "node": "24.13.1",
+    "npm": "11.8.0",
+    "browser": "154.0.8037.97",
+    "ffmpeg": "6.1.1",
+    "docker": "29.8.2",
+    "compose": "5.6.0",
+    "platform": "Linux x64",
+    "uid": 1000
+  },
+  "container": {
+    "node": "24.13.1",
+    "npm": "11.8.0",
+    "browser": "Chrome for Testing 156.0.8078.4",
+    "playwright": "1.64.0",
+    "ffmpeg": "5.1.9-0+deb12u1",
+    "os": "Debian 12 bookworm",
+    "architecture": "x64",
+    "uid": 1000,
+    "privateShmGiB": 1,
+    "browserMemoryLimitGiB": 4,
+    "browserSandbox": "Playwright test default disabled; owned local fixtures only"
+  },
+  "native": {
+    "install": "passed",
+    "typecheck": "passed",
+    "lintAndFormatting": "passed",
+    "build": "passed",
+    "unitIntegration": 58,
+    "developmentBrowser": 73,
+    "productionBrowser": 73,
+    "toolingTests": 6,
+    "startupHmrSecureContextOpfs": "passed"
+  },
+  "docker": {
+    "imageBuild": "passed",
+    "composeHealthyLoopbackStartup": "passed",
+    "unitIntegration": 58,
+    "buildValidation": "passed",
+    "toolingTests": 6,
+    "developmentBrowser": 73,
+    "developmentMinutes": 7.3,
+    "productionBrowser": 73,
+    "productionMinutes": 3.8,
+    "cacheRefresh": "actual npm ci installed 264 packages; succeeded",
+    "hmrAfterRefresh": "passed",
+    "imageGitCredentialPaths": "absent",
+    "shutdown": {
+      "stopSeconds": 0.569,
+      "exitCode": 143,
+      "oomKilled": false,
+      "running": false
+    },
+    "retainedCacheVolumes": 3,
+    "unrelatedComposeProject": "remained running"
+  },
+  "browserSkips": 0,
+  "browserRetries": 0,
+  "mediaAssertions": "unchanged; strict timing <40 ms; existing pixel/PCM/export thresholds",
+  "capabilityLimits": [
+    "AAC encoding unavailable in tested environments",
+    "VP8 output blocked by existing independent color qualification",
+    "headless container results do not establish hardware/GPU/physical audio or long-project performance",
+    "Docker Desktop/alternate UID/ARM unqualified"
+  ],
+  "rejectedAttempts": [
+    "Process-restricted execution sandbox did not forward group signal; native Linux and Docker unchanged signal assertion passed",
+    "Initial lint timer globals fixed with explicit node:timers import"
+  ],
+  "toolingSourceHashes": {
+    "Dockerfile": "05f9a987925448a85de79d9eb266797062e74ec828835dd9d46b132605133cd7",
+    "compose.yaml": "c4442b3ca7b43e344566df53d4d478f354f0d12ad9a45fc595a8eb99d4d81865",
+    "Makefile": "dae570e46a69b1157087ee507312c353f87be630d42e0d54dfd9f69528ca9cf9",
+    "scripts/docker-deps.mjs": "6657c965420c59daa4135113ffd4af2fd2fc30e6c974cbd96866b4e4cb7b34c7",
+    "scripts/docker-entrypoint.mjs": "ac6344f6c76bd075b5cb5d0b297c276c4b32343371c435888094572d43209d4a",
+    "scripts/clean.mjs": "3ea7ce6d49d0b57fd9b558c28b3fc674499f941dcac6f34f83975ab1fc267672",
+    "scripts/smoke-dev.mjs": "c969ed6bf5e40525be66bd5578254a95d6f026f03b884e4c5a4c4fcaebcaef18",
+    "tests/tooling/devex.test.mjs": "deaea1e3e53cb35c0facb9b77e9aa7bb67cd1a9ba6c05bfd4524b470feca5a93"
+  }
+}

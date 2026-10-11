@@ -1,0 +1,35 @@
+services:
+  dev:
+    build:
+      context: .
+      target: development
+    init: true
+    ports:
+      - '127.0.0.1:${CLIPCRAFT_DOCKER_PORT:-5173}:5173'
+    volumes:
+      - .:/workspace
+      - dependencies:/workspace/node_modules
+      - web-cache:/workspace/apps/web/node_modules
+      - npm-cache:/home/node/.npm
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 20s
+  browser-tests:
+    profiles: [test]
+    build:
+      context: .
+      target: browser-tests
+    init: true
+    shm_size: 1gb
+    mem_limit: 4g
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 20s
+volumes:
+  dependencies:
+  npm-cache:
+  web-cache:

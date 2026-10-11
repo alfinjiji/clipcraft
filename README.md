@@ -2,7 +2,7 @@
 
 ClipCraft is an independently built, local-first browser video editor for creators. The long-term goal is reliable multi-track editing, synchronized preview, durable local projects, and faithful downloadable video without mandatory paid services.
 
-**Current milestone: Milestone 4 video/audio export foundation.** Real imported video/audio renders from the timeline through Canvas 2D and Web Audio. Image/text import and effects remain unavailable. M4 adds qualified offline video/audio export; full-MVP release remains incomplete. [Recorded qualification, gates and limits](docs/implementation/STATUS.md).
+**Current milestone: M4.1 developer tooling and Creator-First planning; M4 video/audio export is merged.** Real imported video/audio renders from the timeline through Canvas 2D and Web Audio. Image/text import and effects remain unavailable. M4 adds qualified offline video/audio export; full-MVP release remains incomplete. [Recorded qualification, gates and limits](docs/implementation/STATUS.md).
 
 ## Implemented functionality
 
@@ -29,6 +29,12 @@ Jobs use original-resolution decoding and the same transforms/crop/rotation/fit/
 Safety bounds: ten minutes, 500 clips, two concurrent video layers/four audio sources, one-GiB output. Only a sixty-second owned-source workload is performance-qualified; the safety ceiling is not a long/4K/browser guarantee. OPFS and Web Locks are required. Exact endpoints round up to a complete output frame; the remaining audio tail is silence. Images/text are blocked rather than omitted. [Evidence, limits and verification](docs/implementation/MILESTONE_4_STATUS.md), [media compatibility](docs/implementation/MILESTONE_4_MEDIA.md).
 
 Independent export tests require development-only FFmpeg/ffprobe on PATH (or `CLIPCRAFT_FFMPEG`/`CLIPCRAFT_FFPROBE`). No FFmpeg binary enters the browser runtime. The isolated M4 editor is served from its feature worktree; an older server may still serve an earlier branch.
+
+## Developer workflows
+
+Native development remains available. [Beginner Linux/Docker setup and Make command reference](docs/development/SETUP.md), [troubleshooting](docs/development/TROUBLESHOOTING.md), [M4.1 audit/results](docs/implementation/MILESTONE_4_1_STATUS.md). Use `make help`; native `make setup` / `make dev`, or optional `make docker-build` / `make docker-up`. Docker publishes only localhost and keeps dependencies in separate volumes; browser projects/media remain in your browser. `make docker-down` retains volumes and `make clean` preserves every file.
+
+[Creator-First master plan](docs/roadmap/CREATOR_FIRST.md) is the approved future order, and [AI handoff](docs/implementation/AI_HANDOFF.md) records the current authorized action. M5 is planned, not implemented or automatically authorized.
 
 ## Prerequisites and local setup
 
