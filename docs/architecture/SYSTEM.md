@@ -112,3 +112,7 @@ Media-engine retains at most two native video sample iterators for forward reque
 ## M4 offline job integration
 
 React presents export configuration/status/download; `ExportJob` owns its app worker, deadlines, Web Lock and stage lifetime. Rendering owns immutable offline traversal and shared evaluation; media-engine owns original-resolution decode, encoder/mux capabilities, OPFS target and final file inspection. Jobs carry version/UUID and validated cloned project/profile DTOs. Files/native resources remain outside saved projects. Output work never runs from the playback clock, and original bytes remain conservatively retained. [ADR 0012](../decisions/0012-offline-video-audio-export.md).
+
+## M4.1 optional developer tooling
+
+Docker serves the same Vite app to a host browser, with a loopback-only published port and separate dependency/download caches. It does not host media/project storage or add a backend/render service. Native development stays unchanged. Build validation and controlled Chromium/FFmpeg test stages are separate; host/GPU/physical audio qualification remains necessary. [ADR 0013](../decisions/0013-developer-containers-and-handoff.md), [setup](../development/SETUP.md).

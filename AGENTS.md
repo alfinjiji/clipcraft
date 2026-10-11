@@ -12,9 +12,13 @@ Run `npm run typecheck`, `npm run lint`, `npm run test`, `npm run build` and rel
 
 M0–M3.1 are merged at ae932b9. The owner authorized M3.2 playback timing stabilization after the mandatory M4 production baseline failed. Work on `feature/milestone-3.2-playback-timing` in an isolated worktree; preserve historical branches and the original M3 checkout. Retain the strict <40 ms software presentation/audio-clock requirement, record repeated real-media evidence and commit locally. No push/merge or M4 export implementation in this task. After owner approval and merge, rerun M4's complete baseline before proceeding. See [M3.2 status](docs/implementation/MILESTONE_3_2_STATUS.md).
 
-## Current M4 gate
+## Historical M4 gate
 
 The owner renewed M4 authorization after M3.2 merged at e5b60ba. A fresh complete baseline passed before implementation. Work locally on `feature/milestone-4-export` in an isolated worktree; preserve main/historical branches. M4's video/audio foundation reuses shared composition/mixing, qualifies real output independently, and keeps format/audio limitations explicit. No push, merge, M5, or full-MVP release claim is authorized. Image/static-text/font delivery remains a separate full-MVP dependency. See [M4 evidence](docs/implementation/MILESTONE_4_STATUS.md).
+
+## Current gate and shared handoff
+
+M4 is merged at f68187e. The owner authorized M4.1 developer tooling and Creator-First planning after a passing fresh baseline. Work on `feature/milestone-4.1-devex-master-plan`; no M5 implementation or publication/merge without explicit authorization. Read and maintain [AI_HANDOFF](docs/implementation/AI_HANDOFF.md) for verified main/active branch/next action, and [CREATOR_FIRST](docs/roadmap/CREATOR_FIRST.md) for the approved future order. Order approval alone does not approve implementation. Keep native media gates; container codecs/GPU/audio are separately qualified. Cleanup must preserve all files, original media and browser storage. Do not duplicate the roadmap here.
 
 ## Architecture and boundaries
 
