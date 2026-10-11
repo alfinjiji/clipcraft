@@ -23,3 +23,5 @@ For a significant new choice, add the next numbered ADR with status/date, contex
 - [0012 Offline browser video/audio export](0012-offline-video-audio-export.md) — immutable offline traversal, shared full-resolution composition/mixing, qualified VP9/Opus, OPFS staging and cooperative cancellation.
 
 - [0013 Optional developer containers and handoff](0013-developer-containers-and-handoff.md) — pinned non-root developer tooling, safe cleanup, separate browser qualification and Creator-First sequencing.
+
+- [0014 Static visuals and caption documents](0014-static-visuals-and-caption-documents.md) — M5 versioned migration, verified bundled fonts, shared static composition and exact caption interchange.

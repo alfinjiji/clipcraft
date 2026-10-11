@@ -12,3 +12,4 @@ export function normalizeProjectName(value: string): string {
 export * from './time';
 export * from './model';
 export * from './validation';
+export * from './captions';

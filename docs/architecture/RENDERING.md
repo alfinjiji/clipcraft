@@ -1,6 +1,6 @@
 # Preview and export rendering
 
-Status: M4 implements offline video/audio export through the shared evaluator. See [M4 evidence](../implementation/MILESTONE_4_STATUS.md) for measured fidelity, codec exclusions and remaining image/text MVP dependencies.
+Current: M5 extends the M4 shared evaluator with bounded PNG/JPEG, static titles and manual/imported captions. [M5 evidence](../implementation/MILESTONE_5_STATUS.md), [ADR 0014](../decisions/0014-static-visuals-and-caption-documents.md). [M4 evidence](../implementation/MILESTONE_4_STATUS.md) retains measured media fidelity and codec exclusions.
 
 Historical M3 status: owner-authorized M3 implements real video/audio preview and shared evaluation; final qualification is recorded in [M3 evidence](../implementation/MILESTONE_3_MEDIA.md). M4 export and full-MVP image/text parity remain unimplemented. [M1 historical findings](../implementation/MEDIA_QUALIFICATION.md).
 
@@ -104,3 +104,11 @@ M3.2 revalidates each playing composition against the AudioContext timeline imme
 The app-owned worker constructs media-engine's encoding/mux/destination adapters. Sequential awaited additions provide native backpressure; recorded pending video maximum is nine. OPFS supports seekable one-MiB target writes without collecting the whole output. Enforce one-GiB output and ten-minute/500-clip safety bounds, retaining two layers/four active audio inputs. Finalize, verify identities/count/duration/tracks, and actually decode output endpoints before returning a file. Independent FFmpeg compares frames and PCM; it is development tooling.
 
 Here VP9/Opus passes mixed-color parity, while VP8's independent default interpretation fails and is blocked. AAC encoding is absent, so MP4 is restricted to video-only content. Cancellation is cooperative because immediate termination initially left a writer lock outstanding; native crash/timeouts report errors and journaled stage recovery, never success. Worker/lock/file ownership is separate from manifests and originals. Images/static text/fonts remain unimplemented broader MVP prerequisites. [ADR 0012](../decisions/0012-offline-video-audio-export.md), [evidence](../implementation/MILESTONE_4_STATUS.md).
+
+## M5 static visual evaluation
+
+Track order and exact half-open intervals select both media and static layers. The independent limits are two videos and four static overlays; audio remains four sources. Images resolve original local bytes and native orientation exactly once. Text/captions resolve verified locally bundled font bytes and actual glyph coverage before Canvas layout; absent resources and overflow block success. Every future enabled cue is preflighted, not only the current frame.
+
+Shared layout computes wrapping/line spacing/box/background/outline/alignment in sequence coordinates. Text rasters match the presentation/output axis; their source crop scales back to sequence geometry before the same fit/position/rotation/opacity composition. Preview prepares resources in a bounded static worker; offline export retains original image resolution and output-sized text rasters. The isolated lab uses shared composition for lossy references and a separate known-glyph reference verifies font/layout geometry without importing production layout. Transparent bitmap antialiasing is compared at the same native boundary.
+
+Static cache originals occupy at most 48 MiB; callers own and close clones. Video/PCM/static caches sum to 120 MiB, excluding transient/native/GPU allocations. Preview cancellation/project changes terminate stale static requests/resources; export cleanup disposes resources in `finally`. Audio master-clock scheduling and the strict <40 ms final presentation/audio offset remain unchanged. See M5 status for actual native/container benchmark evidence and unqualified devices/content.

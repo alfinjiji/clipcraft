@@ -1,6 +1,6 @@
 # Product specification
 
-Status: M4 video/audio export is merged at f68187e. M4.1 developer tooling/planning is authorized; qualification and remaining full-MVP limits are recorded in [M4 evidence](implementation/MILESTONE_4_STATUS.md). Image/static-text/font functionality remains unavailable.
+Status: M0–M4.1 are merged; M5 image/title/manual-caption implementation is owner-approved and locally qualified on its isolated feature branch, awaiting PR/CI and owner review. [Current M5 evidence and limits](implementation/MILESTONE_5_STATUS.md). Later milestone descriptions and M3/M4 records below are historical where superseded; no M6 or automatic merge is authorized.
 
 Historical M3 status: approved design baseline; owner-authorized M3 video/audio preview is implemented and qualified in the recorded local environment, awaiting owner review. Timeline edits/snapshots, bounded imports, Canvas composition and synchronized Web Audio playback work. Image/text import, analysis UI, effects and export remain unimplemented. The M3 task's explicit video/audio acceptance scope is narrower than the original roadmap; remaining full-MVP features still require delivery and parity before release. See implementation STATUS for exact evidence.
 
@@ -73,3 +73,7 @@ This video/audio foundation does **not** satisfy the broader image/static-title/
 ## Creator-First delivery order
 
 The owner-approved [master roadmap](roadmap/CREATOR_FIRST.md) supersedes the historical future milestone grouping: M5 text/images/manual captions, M6 transitions/filters/effects, M7 keyframes/animation, M8 advanced audio, M9 optional AI auto captions, M10 smart-edit suggestions, M13 templates/creator tools, M11 optional generation feasibility, M12 performance/scale, M14 public beta. Every slice retains non-destructive commands, local privacy, shared preview/export parity and explicit qualification. Order approval does not authorize implementation or model/service adoption.
+
+## M5 authorized creator essentials
+
+Feature-branch scope: bounded PNG/JPEG overlays, plain static titles with bundled licensed regular/bold fonts, manual captions and validated plain SRT/VTT import/export. All enabled content shares preview/export composition, commands/history and durable v2 manifests with validated v1 migration. Complex scripts/emoji, custom/system font fallback, animated/profile-tagged images, rich subtitle markup and ASR remain unavailable. This is an authorized implementation with [local qualification complete; PR/CI and owner review pending](implementation/MILESTONE_5_STATUS.md), not a full release or M6 approval.

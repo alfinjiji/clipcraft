@@ -1,3 +1,5 @@
+import { bundledFontUrls } from './font-assets';
+import type { FontSetPort } from '@clipcraft/media-engine';
 import {
   LocalRepository,
   MediaDecoder,
@@ -9,7 +11,7 @@ import {
   validExportId,
 } from '@clipcraft/media-engine';
 import type { ExportProfile, PreviewMedia } from '@clipcraft/media-engine';
-import { planExport, renderExport } from '@clipcraft/rendering';
+import { planExport, renderExport, StaticVisuals } from '@clipcraft/rendering';
 import type { ExportProgress } from '@clipcraft/rendering';
 import type { Project } from '@clipcraft/project-schema';
 
@@ -60,6 +62,13 @@ scope.onmessage = async ({ data }) => {
     base = { version: 1 as const, id: data.id };
   const decoder = new MediaDecoder('original'),
     repository = new LocalRepository();
+  const staticVisuals = new StaticVisuals(
+    bundledFontUrls,
+    (self as unknown as { fonts: FontSetPort }).fonts,
+    (a) => repository.resolveAsset(a),
+    Math.max(data.profile.width, data.profile.height),
+    true,
+  );
   let destination: Awaited<ReturnType<typeof exportTarget>> | null = null;
   let encoder: ReturnType<typeof encodingOutput> | null = null;
   try {
@@ -100,6 +109,7 @@ scope.onmessage = async ({ data }) => {
       if (!blob) throw new Error(`Missing media: ${asset.name}. Relink before exporting.`);
       blobs.set(asset.id, blob);
     }
+    await staticVisuals.prepare(plan.project);
     const quota = await navigator.storage.estimate(),
       reserve =
         Math.ceil((((plan.frames / 30) * (data.profile.bitrate + 128000)) / 8) * 2) +
@@ -116,6 +126,8 @@ scope.onmessage = async ({ data }) => {
     encoder = encodingOutput(data.profile, plan.withAudio, destination.target);
     await encoder.output.start();
     const media: PreviewMedia = {
+      staticVisual: (p, id) => staticVisuals.visual(p, id),
+      prepareStatic: (p) => staticVisuals.prepare(p),
       video: (a, s, t) => decoder.video(a, s, blobs.get(a.id)!, t),
       audio: (a, s, start, end) => decoder.audio(a, s, blobs.get(a.id)!, start, end),
       reset: () => decoder.dispose(),
@@ -194,6 +206,7 @@ scope.onmessage = async ({ data }) => {
       message: error instanceof Error ? error.message : 'Export failed.',
     });
   } finally {
+    staticVisuals.dispose();
     decoder.dispose();
     repository.close();
     busy = false;

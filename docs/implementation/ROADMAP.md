@@ -1,6 +1,6 @@
 # Dependency-aware implementation roadmap
 
-Current: M4 merged at f68187e; M4.1 developer experience/planning is authorized from a passing native baseline. [Creator-First](../roadmap/CREATOR_FIRST.md) is now authoritative for future milestones: M5 → M6 → M7 → M8 → M9 → M10 → M13 → M11 → M12 → M14. The original M5–M7 sections below are historical proposals, superseded by that order; they do not authorize implementation. [Shared handoff](AI_HANDOFF.md).
+Current: M4.1 merged at `316d3ef`; owner-approved M5 text/images/manual captions is implemented with complete native/container local qualification; PR/CI review remains the gate. See [M5 plan](MILESTONE_5_PLAN.md) and [M5 evidence](MILESTONE_5_STATUS.md). No M6 or automatic merge. [Creator-First](../roadmap/CREATOR_FIRST.md) is now authoritative for future milestones: M5 → M6 → M7 → M8 → M9 → M10 → M13 → M11 → M12 → M14. The original M5–M7 sections below are historical proposals, superseded by that order; they do not authorize implementation. [Shared handoff](AI_HANDOFF.md).
 
 Historical pre-M4.1 gate: M3.2 is merged at e5b60ba, and the fresh M4 baseline passed before implementation. The isolated M4 video/audio export foundation passes its recorded qualification gates and awaits owner review. Full image/static-title/font MVP acceptance is not complete; no M5 work or automatic push/merge is authorized. [M4 evidence](MILESTONE_4_STATUS.md).
 

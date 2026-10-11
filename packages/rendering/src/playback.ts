@@ -412,6 +412,11 @@ export class PlaybackController {
       await this.context.resume();
       if (this.context.state !== 'running')
         throw new Error('Audio is blocked by the browser. Press Play to enable it.');
+      await this.media.prepareStatic?.(
+        this.project,
+        Math.max(this.canvas.width, this.canvas.height),
+      );
+      if (!this.valid(generation)) return;
       const firstSample = ceilSamples(this.anchor),
         totalSamples = ceilSamples(frameTime(end, seq.fps));
       await this.draw(frame, generation);

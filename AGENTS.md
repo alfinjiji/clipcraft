@@ -18,7 +18,7 @@ The owner renewed M4 authorization after M3.2 merged at e5b60ba. A fresh complet
 
 ## Current gate and shared handoff
 
-M4 is merged at f68187e. The owner authorized M4.1 developer tooling and Creator-First planning after a passing fresh baseline. Work on `feature/milestone-4.1-devex-master-plan`; no M5 implementation or publication/merge without explicit authorization. Read and maintain [AI_HANDOFF](docs/implementation/AI_HANDOFF.md) for verified main/active branch/next action, and [CREATOR_FIRST](docs/roadmap/CREATOR_FIRST.md) for the approved future order. Order approval alone does not approve implementation. Keep native media gates; container codecs/GPU/audio are separately qualified. Cleanup must preserve all files, original media and browser storage. Do not duplicate the roadmap here.
+M4.1 is merged at 316d3ef. The owner approved [M5 plan](docs/implementation/MILESTONE_5_PLAN.md) and implementation on `feature/milestone-5-text-images-captions`. Preserve original/historical worktrees. After complete mandatory validation, commit/push/create or update the specified PR and verify CI; never merge automatically or begin M6. Read and maintain [AI_HANDOFF](docs/implementation/AI_HANDOFF.md), [M5 status](docs/implementation/MILESTONE_5_STATUS.md), and [CREATOR_FIRST](docs/roadmap/CREATOR_FIRST.md). Keep native/container media gates and original assertion thresholds; cleanup preserves originals, files and browser storage.
 
 ## Architecture and boundaries
 

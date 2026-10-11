@@ -1,3 +1,4 @@
+import { inspectImage } from './images';
 import {
   Input,
   MP4,
@@ -29,6 +30,13 @@ export async function inspectMedia(
   id: string,
   options: InspectOptions = {},
 ): Promise<Asset> {
+  const signature = new Uint8Array(await file.slice(0, 8).arrayBuffer());
+  if (
+    (signature[0] === 137 && signature[1] === 80) ||
+    (signature[0] === 255 && signature[1] === 216) ||
+    /\.(png|jpe?g)$/i.test(file.name)
+  )
+    return inspectImage(file, id, options.progress);
   checkFileSize(file.size);
   options.progress?.({ stage: 'inspecting', completedBytes: 0, totalBytes: file.size });
   const input = new Input({ source: boundedSource(file), formats: [MP4, WEBM, WAVE, MP3] });

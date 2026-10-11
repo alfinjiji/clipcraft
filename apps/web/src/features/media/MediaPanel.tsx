@@ -1,3 +1,4 @@
+import { TextPanel } from '../text/TextPanel';
 import { useRef } from 'react';
 import { Icon } from '../../components/Icon';
 import { useWorkspace, useWorkspaceDocument } from '../../state/workspace-context';
@@ -73,7 +74,7 @@ export function MediaPanel() {
             type="file"
             aria-label="Choose media file"
             disabled={!state.ready || state.importing || !!state.importChoice}
-            accept=".mp4,.webm,.wav,.mp3"
+            accept=".mp4,.webm,.wav,.mp3,.png,.jpg,.jpeg"
             onChange={(e) => {
               const f = e.target.files?.[0];
               e.target.value = '';
@@ -123,13 +124,18 @@ export function MediaPanel() {
           <p>
             VP8/WebM, H.264/AAC MP4, MP3, Opus or PCM WAV. Up to 2 GiB with OPFS, 4K pixels, 24-hour
             project time. Actual codec checks apply. Preview is reduced to 960 pixels per axis. Two
-            video layers / four audio sources; export is not implemented.
+            video layers / four audio sources plus four static overlays. PNG/JPEG up to 32 MiB, 8192
+            pixels per axis and 16 megapixels. Export profiles are probed in Export.
           </p>
           {assets.length === 0 && <p>No imported media. Choose your own file to begin.</p>}
           {assets.map((a) => (
             <article className="asset-card" key={a.id}>
               <strong>{a.name}</strong>
-              <span>{a.streams.map((s) => s.kind + ' / ' + s.codec).join(' · ')}</span>
+              <span>
+                {a.kind === 'image'
+                  ? `Image · ${a.width} × ${a.height}`
+                  : a.streams.map((s) => s.kind + ' / ' + s.codec).join(' · ')}
+              </span>
               {state.missingAssets.includes(a.id) ? (
                 <>
                   <span role="status">Missing media · edits preserved</span>
@@ -154,6 +160,8 @@ export function MediaPanel() {
             </article>
           ))}
         </div>
+      ) : tool === 'Text' || tool === 'Captions' ? (
+        <TextPanel key={tool} captions={tool === 'Captions'} />
       ) : (
         <div className="library-empty">
           <div className="empty-library-icon">

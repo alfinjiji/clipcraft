@@ -1,6 +1,6 @@
 # Testing and qualification strategy
 
-M1 supplies Vitest/RTL, Playwright, strict type checking, ESLint, Prettier, boundary checks and CI. M2 executes schema/core/autosave and real browser persistence suites; M3 executes actual decode, composition, PCM and synchronized-preview suites. Export/image/text and the broader fixture strategy below remain future work. Each milestone's executed evidence belongs in STATUS.
+M1 supplies Vitest/RTL, Playwright, strict type checking, ESLint, Prettier, boundary checks and CI. M2 executes schema/core/autosave and real browser persistence suites; M3 executes actual decode, composition, PCM and synchronized-preview suites. M4 executes real export validation; M5 adds images, titles, caption interchange and burn-in parity. The broader fixture strategy below remains a continuing qualification target. Each milestone's executed evidence belongs in STATUS.
 
 ## Layers and tools
 
@@ -37,7 +37,7 @@ Report CPU/RAM/GPU, OS, browser version, codec profile, source bytes, viewport/p
 
 ## Workflow and CI gates
 
-M1 adds pinned tools, root scripts and a CI workflow for clean install, typecheck, lint, unit/component tests and build. M2 adds core/persistence integration; M3 adds fixture/decode/preview suites; M4 adds real export verification and cancellation; M5 adds effect parity. Run appropriate checks before commits/PRs and include commands/results or precise environment blockers.
+M1 adds pinned tools, root scripts and a CI workflow for clean install, typecheck, lint, unit/component tests and build. M2 adds core/persistence integration; M3 adds fixture/decode/preview suites; M4 adds real export verification and cancellation; M5 adds image/title/caption parity; effects require a later authorized milestone. Run appropriate checks before commits/PRs and include commands/results or precise environment blockers.
 
 Cross-browser qualification tests actual API configurations rather than inferring from user-agent. Skip only with an explicit reason and mark profile unqualified. Maintain tests for unsupported states in browsers without codecs. E2E flakiness is investigated; retries do not turn an unobserved failure into proof of correctness. CI logs and artifacts omit private media/paths.
 
@@ -115,3 +115,11 @@ Before implementation, reproduce real worker encoder configurations using the is
 `CLIPCRAFT_BASE_URL=<running-local-dev-url> node scripts/smoke-dev.mjs` opens a fresh owned browser context, verifies the empty editor, writes/imports/updates its own exclusive UUID-named temporary module, checks actual HMR and secure-context OPFS and removes only that module in finally. It never edits an existing app source file or imports private media.
 
 `make docker-test-e2e` runs both full existing suites in the pinned Playwright Chromium/FFmpeg target, without retries/skips or modified media tolerances. Record exact browser/FFmpeg/OS and capability differences; container results do not qualify host GPU/physical audio. [M4.1 evidence](MILESTONE_4_1_STATUS.md), [native/Docker instructions](../development/SETUP.md).
+
+## M5 static-content qualification
+
+`tests/e2e/static-content.spec.ts` imports original owned PNG/JPEG bytes, verifies alpha and EXIF orientation, history/reopen/relink, title/caption edits and exact cue boundaries, explicit v1 migration saving and missing-font failure. Actual VP9/Opus landscape/portrait/square and qualified video-only H.264 outputs are independently decoded with FFmpeg. Keep mean-channel error ≤8/255. The separate loaded-font reference hardcodes known sequence-space text geometry and draws through a transparent bitmap boundary; direct opaque Canvas text has different native antialiasing. Nonempty glyph coverage must differ by <5%, with bounds within three pixels. No production layout import feeds that reference. Measurements wait for both actual frame and document revision.
+
+Pure/integration tests cover v1 strict migration, text references/fonts/bounds, rational caption parsing/serialization, malformed input/overlap/atomic rollback, seeded reversible title/caption edits, group style history/locks and independent static/video layer limits. Existing CAS/quota/history/audio/codec/stall/cancellation tests remain active.
+
+`CLIPCRAFT_BASE_URL=http://127.0.0.1:<isolated-port> PLAYWRIGHT_CHANNEL=chrome node scripts/qualify-static.mjs` runs the real UI/worker pipeline with owned two-video/four-audio inputs, one image, title and twenty changing captions over sixty seconds. Set `CLIPCRAFT_FFMPEG`/`CLIPCRAFT_FFPROBE` if development tools are outside PATH. It records full preview timing/underruns/drops, warm seeks, actual 720p/1080p exports, independent output decode, sampled process RSS and ten reopen/seek/export/cancel/project-switch cycles with post-GC heap and native ownership diagnostics. Report native/container evidence separately; do not infer arbitrary-camera/4K/physical-display timing from this workload.

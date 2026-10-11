@@ -1,5 +1,7 @@
 # ClipCraft implementation status
 
+Current gate: M4.1 is merged at `316d3ef`; the owner approved M5 text/images/manual captions and conditional publication after complete validation. Implementation is in an isolated feature worktree; mandatory local qualification is complete; PR/CI review remains the gate. [M5 plan](MILESTONE_5_PLAN.md), [current evidence](MILESTONE_5_STATUS.md), [handoff](AI_HANDOFF.md). No automatic merge or M6. Historical records below retain their original gate wording.
+
 Historical M4 gate: M3.2 is merged at e5b60ba. Owner-authorized M4 video/audio export is implemented on `feature/milestone-4-export` from a passing fresh-main baseline, in an isolated worktree. All recorded M4 video/audio quality gates pass; owner review remains required. Full image/static-title/font MVP acceptance is not complete. No push/merge or M5 work is authorized. [M4 evidence](MILESTONE_4_STATUS.md).
 
 Historical M3.2 gate: M0–M3.1 are merged at ae932b9. Owner-authorized M3.2 playback timing stabilization is locally qualified on its isolated feature branch, awaiting owner review/merge. M4 remains blocked at baseline; no export implementation or publication/merge in this task. [Current timing evidence](MILESTONE_3_2_STATUS.md).

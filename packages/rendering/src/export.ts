@@ -10,7 +10,7 @@ import {
 import type { Project } from '@clipcraft/project-schema';
 import { checkExportProfile } from '@clipcraft/media-engine';
 import type { PreviewMedia, ExportProfile } from '@clipcraft/media-engine';
-import { visualPlanAt, compose, audioChunk, ceilSamples, seconds } from './evaluator';
+import { visualPlanAt, visualImage, compose, audioChunk, ceilSamples, seconds } from './evaluator';
 
 export interface ExportProgress {
   stage: 'validating' | 'rendering' | 'finalizing' | 'checking' | 'complete';
@@ -40,8 +40,6 @@ export function planExport(value: unknown, profile: ExportProfile) {
     const track = seq.tracks.find((t) => t.id === clip.trackId)!;
     return clip.enabled && (clip.kind === 'audio' ? !track.muted : track.visible);
   });
-  if (used.some((c) => c.kind !== 'video' && c.kind !== 'audio'))
-    throw new Error('Image/text export is not implemented. Remove or disable unsupported content.');
   const ids = new Set(used.map((c) => c.assetId));
   const assets = project.assets.filter((a) => ids.has(a.id));
   const withAudio = used.some((c) => c.kind === 'audio');
@@ -80,6 +78,7 @@ export async function renderExport(
   const canvas = new OffscreenCanvas(profile.width, profile.height),
     context = canvas.getContext('2d');
   if (!context) throw new Error('Export Canvas 2D is unavailable.');
+  await media.prepareStatic?.(plan.project);
   let samples = 0;
   const check = () => {
     if (!current()) throw new Error('Export cancelled.');
@@ -91,12 +90,7 @@ export async function renderExport(
     try {
       for (const layer of visualPlanAt(plan.project, time)) {
         check();
-        const image = await media.video(
-          layer.asset,
-          layer.stream,
-          layer.time,
-          plan.project.revision,
-        );
+        const image = await visualImage(plan.project, layer, media);
         layers.push({ clip: layer.clip, image });
       }
       check();
