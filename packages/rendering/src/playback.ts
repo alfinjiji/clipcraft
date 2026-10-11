@@ -23,6 +23,7 @@ export interface PlaybackMetrics {
   lastSeekMs: number;
   lastRenderMs: number;
   maxAvOffsetMs: number;
+  expiredCompositions: number;
   clippedSamples: number;
   lastClippedSamples: number;
   underruns: number;
@@ -69,6 +70,7 @@ export class PlaybackController {
     lastSeekMs: 0,
     lastRenderMs: 0,
     maxAvOffsetMs: 0,
+    expiredCompositions: 0,
     clippedSamples: 0,
     lastClippedSamples: 0,
     underruns: 0,
@@ -200,19 +202,37 @@ export class PlaybackController {
   }
   private present(image: ImageBitmap, frame: number, generation: number) {
     try {
+      const seq = sequenceOf(this.project);
+      const frameStart = seconds(frameTime(frame, seq.fps));
+      const frameEnd = seconds(frameTime(frame + 1, seq.fps));
+      const anchor = seconds(this.anchor);
       const output = this.canvas.getContext('2d');
       if (!output) throw new Error('Preview canvas is unavailable.');
-      output.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      // Do all rational conversion and Canvas acquisition before the final clock read.
+      // This native boundary check uses the exact frame interval converted once to seconds.
+      if (this.state.status === 'playing') {
+        const now = anchor + Math.max(0, this.context!.currentTime - this.clockOrigin);
+        if (now < frameStart || now >= frameEnd) {
+          this.metrics.expiredCompositions++;
+          return;
+        }
+      }
+      // Compositions cover the entire surface with an opaque background. Clearing first
+      // is redundant and inserts work between the freshness check and the Canvas write.
       output.drawImage(image, 0, 0, this.canvas.width, this.canvas.height);
+      // Preserve the original post-draw metric; use this same clock sample for the audit
+      // dataset instead of taking another sample from a later audio rendering quantum.
+      const timelineTime =
+        this.state.status === 'playing'
+          ? anchor + Math.max(0, this.context!.currentTime - this.clockOrigin)
+          : frameStart;
       this.metrics.renderedFrames++;
       if (this.state.status === 'playing') {
         if (this.lastPresented >= 0)
           this.metrics.droppedFrames += Math.max(0, frame - this.lastPresented - 1);
-        const timelineTime =
-          seconds(this.anchor) + Math.max(0, this.context!.currentTime - this.clockOrigin);
         this.metrics.maxAvOffsetMs = Math.max(
           this.metrics.maxAvOffsetMs,
-          Math.abs(timelineTime - seconds(frameTime(frame, sequenceOf(this.project).fps))) * 1000,
+          Math.abs(timelineTime - frameStart) * 1000,
         );
       }
       this.lastPresented = frame;
@@ -220,11 +240,7 @@ export class PlaybackController {
       this.canvas.dataset.revision = String(this.project.revision);
       this.canvas.dataset.generation = String(generation);
       this.canvas.dataset.playing = String(this.state.status === 'playing');
-      this.canvas.dataset.timelineSeconds = String(
-        this.state.status === 'playing'
-          ? seconds(this.anchor) + Math.max(0, this.context!.currentTime - this.clockOrigin)
-          : seconds(frameTime(frame, sequenceOf(this.project).fps)),
-      );
+      this.canvas.dataset.timelineSeconds = String(timelineTime);
     } finally {
       this.releaseComposition(image);
     }
@@ -473,7 +489,8 @@ export class PlaybackController {
       this.pause('Audio buffer underrun. Playback paused; press Play to retry.');
       return;
     }
-    if (this.state.playheadFrame !== frame) this.publish({ playheadFrame: frame });
+    // Present before publishing the cursor: subscribers must not sit between clock
+    // selection and the Canvas write. present also rechecks at the draw boundary.
     const image = this.prepared.get(frame);
     if (image) {
       this.prepared.delete(frame);
@@ -484,6 +501,7 @@ export class PlaybackController {
         return;
       }
     }
+    if (this.state.playheadFrame !== frame) this.publish({ playheadFrame: frame });
     // Refill bounded audio headroom before enqueueing more video work in the serial worker.
     const totalSamples = ceilSamples(frameTime(end, seq.fps));
     if (

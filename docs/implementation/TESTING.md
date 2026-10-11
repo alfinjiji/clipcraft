@@ -94,3 +94,8 @@ Vitest runs at most two concurrent jsdom environments on the qualified eight-GiB
 Playback retains at most five scheduled mixed-audio buffer nodes (distinct from the four active input clips). Completed nodes retire by their scheduled end time as well as onended; cancellation stops/disconnects all retained nodes. The repeated-play regression checks the new two-second/five-node contract and zero nodes after Stop/project switch.
 
 The transient-stall regression uses two consecutive copies of the owned three-second AAC/H.264 clip, requiring continued refill and recovery through six seconds and exclusive-end black and last-frame blue pixels. An initial three-second full parallel run reached natural end with zero underruns but presented only 11 frames (below the retained >15 assertion) under headless load; extending the actual sequence adds a post-stall playback/refill phase rather than weakening that assertion or its deadline.
+
+
+## M3.2 timing qualification
+
+Keep the original AAC/PCM transient-stall assertion strictly <40 ms. A new finite synchronous Canvas-acquisition fault verifies expiry at the final draw boundary, rejection/closure, continued audio, natural end and actual last-frame pixels. `scripts/qualify-playback-timing.mjs` captures per-frame rAF/draw/audio timestamps, native post-draw offsets, P95, FIFO stall duration, resource counts and environment load for dev/production cohorts. It records results before returning a failing status for unsupported acceptance. No retry conceals an outlier. Canvas/worker instrumentation is test-only; production retains only a scalar expiry counter. Run actual media/performance separately from suites. [M3.2 results](MILESTONE_3_2_STATUS.md).

@@ -56,3 +56,8 @@ Owner-authorized M3.1 expands video/audio importing in Linux Chrome with native 
 ## M3.1 playback correction scope
 
 The owner-requested stutter correction retains browser-only, non-destructive video/audio preview and existing edits. Sequential decoding, requested-frame-only scaling, Canvas reuse, latency-aware preparation and bounded audio headroom improve playback without generating converted/proxy media. Per-file consent remains required before any future incompatible-file conversion. A time-based ruler, broader formats and export remain separate undelivered work; actual measured limits are in STATUS.
+
+
+## M3.2 timing follow-up
+
+The owner authorized M3.2 to stabilize strict playback timing after the merged-main production baseline failed. This focused scope preserves existing browser-only edits and audio clock behavior; it does not authorize export implementation in this branch. [M3.2 evidence](implementation/MILESTONE_3_2_STATUS.md).

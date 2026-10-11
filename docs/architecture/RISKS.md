@@ -65,3 +65,8 @@ BT.470BG PAL metadata was falsely rejected as HDR in a 118.12-MiB owner-provided
 ## M3.1 playback follow-up risks
 
 Repeated keyframe-prefix decoding caused owner-media picture freezes and delayed audio in the serial worker. Two retained forward native iterators replace those repeated restarts; only requested PTS images are converted and surfaces are reused. Latency-aware monotonic preparation avoids chasing expired clock frames. Two-second audio pre-roll/refill headroom protects short video stalls, while exhausted buffers still pause visibly. A resize during buffered Play no longer cancels it into a seek. Native queue backpressure limits sample counts; cache byte limits do not bound native/GPU memory or guarantee real-time decoding on every device. Backward/distant seeking can still require pre-roll. The current playback evidence reports actual drops, holds and completion; historical 4K/high-bitrate figures have not been requalified by this change. No conversion/proxy fallback is introduced.
+
+
+## M3.2 presentation freshness
+
+Merged-main qualification exposed an intermittent selection-to-draw race: synchronous publication/Canvas work crossed an AudioContext frame boundary. M3.2 rechecks converted half-open frame intervals at the draw boundary and retains the original strict post-draw software offset assertion. [Evidence](../implementation/MILESTONE_3_2_STATUS.md). This mitigates stale submission; arbitrary browser/OS/GPU pauses can still hold existing pixels and reduce cadence. Dropped frames, excess hold and software clock offset remain separate metrics. Physical display/speaker latency and other browsers/hardware remain uncalibrated. Do not interpret a passing short injected-stall test as universal smooth or long-project playback.

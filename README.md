@@ -2,7 +2,7 @@
 
 ClipCraft is an independently built, local-first browser video editor for creators. The long-term goal is reliable multi-track editing, synchronized preview, durable local projects, and faithful downloadable video without mandatory paid services.
 
-**Current milestone: Milestone 3.1 media import fixes.** Real imported video/audio renders from the timeline through Canvas 2D and Web Audio. Image/text import, effects and video export remain unavailable. [Recorded qualification, gates and limits](docs/implementation/STATUS.md).
+**Current milestone: Milestone 3.2 playback timing stabilization.** Real imported video/audio renders from the timeline through Canvas 2D and Web Audio. Image/text import, effects and video export remain unavailable. [Recorded qualification, gates and limits](docs/implementation/STATUS.md).
 
 ## Implemented functionality
 
@@ -97,3 +97,8 @@ OPFS imports allow up to the verified 2 GiB byte boundary with quota reserve; ab
 Milestones 0–2 were approved; M3 was explicitly authorized from c0d12106592922b88f4df5b1b028aa8d7f799fec. The owner authorized M3.1 from completed M3 commit b09e1fb0fffe8220033b30ecff27b4b0fe43161f; work is on `feature/milestone-3.1-media-import-fixes` in an isolated worktree. M4 is not authorized or started. Export requires separate approval, shared-evaluator parity, encoder/mux validation and the remaining full-MVP image/text work. Advanced effects, AI and cloud services remain later work. The owner authorized feature-branch pushes and a reviewable milestone PR stack after verification. Merging still requires separate approval.
 
 The project code license remains an owner decision before public distribution. The tiny synthetic fixture is CC0-1.0. Third-party notices and MPL-covered source remain separately licensed; no Mediabunny source was modified.
+
+
+## M3.2 timing follow-up
+
+The merged-main M4 baseline exposed an intermittent stale-frame timing race. Owner-authorized M3.2 validates freshness at the Canvas write while retaining AudioContext and the strict <40 ms post-draw test. [Current timing report](docs/implementation/MILESTONE_3_2_STATUS.md). M4 remains blocked until this focused fix is approved/merged and its full baseline passes.

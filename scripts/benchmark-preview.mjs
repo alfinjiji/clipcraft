@@ -181,7 +181,8 @@ try {
   report.measurementLimits =
     'Three-second 320×180 fixtures, two video layers/four audio sources. Seek resets the worker, so latencies are cold decoder generations. A/V offset compares presented frame identity with AudioContext time; frame-hold excess and actual one-second color-cut lag are separately recorded. No physical speaker/display latency calibration. Heap samples cover the main renderer after GC, excluding worker/native/GPU memory. No universal 1080p/long-project/browser claim.';
   await writeFile(
-    `docs/implementation/${compatibility ? 'MILESTONE_3_1' : 'MILESTONE_3'}_PERFORMANCE.json`,
+    process.env.CLIPCRAFT_BENCHMARK_REPORT ??
+      `docs/implementation/${compatibility ? 'MILESTONE_3_1' : 'MILESTONE_3'}_PERFORMANCE.json`,
     JSON.stringify(report, null, 2) + '\n',
   );
   console.log(
