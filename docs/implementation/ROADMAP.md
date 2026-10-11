@@ -1,6 +1,6 @@
 # Dependency-aware implementation roadmap
 
-M0–M2 were approved; the owner explicitly authorized M3 media playback/preview from c0d12106592922b88f4df5b1b028aa8d7f799fec. M3's authorized video/audio scope is complete. The owner authorized the isolated M3.1 import-compatibility follow-up from its completed commit; current M3.1 evidence is in STATUS. M4 is not authorized or started. Every later milestone requires owner approval. Completion requires recorded evidence for its authorized exit conditions. Dates and effort estimates remain unset for unqualified future capacity.
+M0–M2 were approved; the owner explicitly authorized M3 media playback/preview from c0d12106592922b88f4df5b1b028aa8d7f799fec. M3's authorized video/audio scope is complete. The owner authorized the isolated M3.1 import-compatibility follow-up from its completed commit; current M3.1 evidence is in STATUS. M0–M3.1 are now merged. M4 was authorized but stopped at its mandatory failing playback baseline; M3.2 timing stabilization is the active scope. M4 implementation remains unstarted and requires M3.2 review/merge plus a clean baseline. Every later milestone requires owner approval. Completion requires recorded evidence for its authorized exit conditions. Dates and effort estimates remain unset for unqualified future capacity.
 
 Critical path: M0 review → M1 foundation/qualification plan → M2 domain and persistence → M3 import/preview → M4 faithful export → M5 advanced parity → M6 optional inference → M7 production readiness. AI experiments may eventually be isolated, but must not delay or destabilize local editing.
 
@@ -154,3 +154,8 @@ Authorized from completed M3 commit b09e1fb0fffe8220033b30ecff27b4b0fe43161f on 
 The next gate is owner review of M3.1 and the separately prepared Git integration plan. Do not push/merge without approval. M4 still requires explicit approval plus full-resolution evaluator/output parity and independent codec/mux qualification.
 
 The owner subsequently requested playback-stutter correction and, after verification, publication of the complete stacked feature PRs. M3.1 now also qualifies bounded forward native iterator reuse, requested-frame scaling, Canvas reuse, latency-aware composition preparation, audio headroom and buffered-start resize safety. The protected M3 branch remains intact; no export/M4 scope or merge approval is implied.
+
+
+## M3.2 timing follow-up
+
+M0–M3.1 are merged at ae932b9. M4 was authorized but stopped at its required failing production baseline (41.33 ms against <40 ms). Owner-authorized M3.2 addresses that playback timing race only. Next gate: M3.2 qualification, owner review/merge, then a complete M4 baseline rerun before codec qualification or export implementation. [M3.2 evidence](MILESTONE_3_2_STATUS.md).

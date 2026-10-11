@@ -1,0 +1,350 @@
+{
+  "date": "2026-10-11",
+  "browser": "154.0.8037.97",
+  "mode": "headed production",
+  "viewport": {
+    "width": 1440,
+    "height": 900
+  },
+  "playbackSha256": "bb8ff310b92036ababd8c3566960fdbfe821953849d58c3128240504d9ebf597",
+  "scope": "Supplied originals read only; no conversion/proxy. Private paths/names/hashes/content/project IDs omitted. One source through natural end; snapshots keep identical revisions. Main/native/GPU latency is not physical calibrated output. FPS includes initial/endpoint composition as in earlier reports.",
+  "cases": [
+    {
+      "case": "sample-360p",
+      "importMs": 1454.219357,
+      "timelineSeconds": 30.033333333333335,
+      "presentedFrames": 902,
+      "sampledSequenceFps": 30.033296337402884,
+      "metrics": {
+        "renderedFrames": 906,
+        "droppedFrames": 0,
+        "maxAvOffsetMs": 21.333333333334537,
+        "maxFrameHoldPastIntervalMs": 21.333333333334537,
+        "expiredCompositions": 0,
+        "underruns": 0,
+        "bitmapsOpened": 902,
+        "bitmapsClosed": 902,
+        "compositionsOpened": 906,
+        "compositionsClosed": 906,
+        "peakCompositionsHeld": 5,
+        "sources": 0,
+        "masterTime": 30.033333333333335,
+        "status": "ended",
+        "revision": 2
+      },
+      "revisionBefore": 2,
+      "resources": {
+        "created": 4,
+        "terminated": 4,
+        "live": 0,
+        "audioStates": [
+          "suspended"
+        ]
+      },
+      "samplingNote": "360p first case overlapped a final static lint check; not an isolated performance benchmark."
+    },
+    {
+      "case": "sample-720p",
+      "importMs": 1916.7487049999982,
+      "timelineSeconds": 30.033333333333335,
+      "presentedFrames": 902,
+      "sampledSequenceFps": 30.033296337402884,
+      "metrics": {
+        "renderedFrames": 906,
+        "droppedFrames": 0,
+        "maxAvOffsetMs": 22.6666666666695,
+        "maxFrameHoldPastIntervalMs": 22.6666666666695,
+        "expiredCompositions": 0,
+        "underruns": 0,
+        "bitmapsOpened": 902,
+        "bitmapsClosed": 902,
+        "compositionsOpened": 906,
+        "compositionsClosed": 906,
+        "peakCompositionsHeld": 5,
+        "sources": 0,
+        "masterTime": 30.033333333333335,
+        "status": "ended",
+        "revision": 2
+      },
+      "revisionBefore": 2,
+      "resources": {
+        "created": 4,
+        "terminated": 4,
+        "live": 0,
+        "audioStates": [
+          "suspended"
+        ]
+      },
+      "samplingNote": "No simultaneous test suites or benchmarks."
+    },
+    {
+      "case": "portrait-recording",
+      "importMs": 9632.529941,
+      "timelineSeconds": 60.36666666666667,
+      "presentedFrames": 1758,
+      "sampledSequenceFps": 29.122032026504694,
+      "metrics": {
+        "renderedFrames": 1762,
+        "droppedFrames": 54,
+        "maxAvOffsetMs": 32.00000000000358,
+        "maxFrameHoldPastIntervalMs": 685.3333333333325,
+        "expiredCompositions": 1,
+        "underruns": 0,
+        "bitmapsOpened": 1763,
+        "bitmapsClosed": 1763,
+        "compositionsOpened": 1767,
+        "compositionsClosed": 1767,
+        "peakCompositionsHeld": 5,
+        "sources": 0,
+        "masterTime": 60.36666666666667,
+        "status": "ended",
+        "revision": 2
+      },
+      "revisionBefore": 2,
+      "resources": {
+        "created": 4,
+        "terminated": 4,
+        "live": 0,
+        "audioStates": [
+          "suspended"
+        ]
+      },
+      "samplingNote": "No simultaneous test suites or benchmarks."
+    }
+  ],
+  "initialPortraitPair": [
+    {
+      "stage": "baseline",
+      "build": "development",
+      "sampledSequenceFps": 29.17172832689122,
+      "metrics": {
+        "renderedFrames": 1765,
+        "droppedFrames": 51,
+        "maxAvOffsetMs": 36.000000000001364,
+        "maxFrameHoldPastIntervalMs": 306.66666666666663,
+        "expiredCompositions": null,
+        "underruns": 0,
+        "bitmapsOpened": 1778,
+        "bitmapsClosed": 1778,
+        "compositionsOpened": 1782,
+        "compositionsClosed": 1782,
+        "peakCompositionsHeld": 5,
+        "sources": 0,
+        "masterTime": 60.36666666666667,
+        "status": "ended",
+        "revision": 2
+      },
+      "resources": {
+        "created": 4,
+        "terminated": 4,
+        "live": 0,
+        "audioStates": [
+          "suspended"
+        ]
+      },
+      "revisionBefore": 2
+    },
+    {
+      "stage": "fixed",
+      "build": "development",
+      "sampledSequenceFps": 28.575372722252897,
+      "metrics": {
+        "renderedFrames": 1729,
+        "droppedFrames": 87,
+        "maxAvOffsetMs": 32.00000000000358,
+        "maxFrameHoldPastIntervalMs": 533.3333333333385,
+        "expiredCompositions": 0,
+        "underruns": 0,
+        "bitmapsOpened": 1744,
+        "bitmapsClosed": 1744,
+        "compositionsOpened": 1748,
+        "compositionsClosed": 1748,
+        "peakCompositionsHeld": 5,
+        "sources": 0,
+        "masterTime": 60.36666666666667,
+        "status": "ended",
+        "revision": 2
+      },
+      "resources": {
+        "created": 4,
+        "terminated": 4,
+        "live": 0,
+        "audioStates": [
+          "suspended"
+        ]
+      },
+      "revisionBefore": 2
+    }
+  ],
+  "balancedPortraitComparison": [
+    {
+      "order": 0,
+      "stage": "fixed",
+      "build": "development",
+      "loadBefore": [
+        1.88,
+        3.64,
+        4.01
+      ],
+      "loadAfter": [
+        3.73,
+        3.82,
+        4.05
+      ],
+      "sampledSequenceFps": 28.707896189950304,
+      "metrics": {
+        "renderedFrames": 1737,
+        "droppedFrames": 79,
+        "maxAvOffsetMs": 32.00000000000003,
+        "maxFrameHoldPastIntervalMs": 613.3333333333337,
+        "expiredCompositions": 4,
+        "underruns": 0,
+        "bitmapsOpened": 1755,
+        "bitmapsClosed": 1755,
+        "compositionsOpened": 1759,
+        "compositionsClosed": 1759,
+        "peakCompositionsHeld": 5,
+        "sources": 0,
+        "masterTime": 60.36666666666667,
+        "status": "ended",
+        "revision": 2
+      },
+      "resources": {
+        "created": 4,
+        "terminated": 4,
+        "live": 0,
+        "audioStates": [
+          "suspended"
+        ]
+      },
+      "revisionBefore": 2
+    },
+    {
+      "order": 1,
+      "stage": "baseline",
+      "build": "development",
+      "loadBefore": [
+        3.73,
+        3.82,
+        4.05
+      ],
+      "loadAfter": [
+        6.12,
+        4.66,
+        4.33
+      ],
+      "sampledSequenceFps": 27.448923246824958,
+      "metrics": {
+        "renderedFrames": 1661,
+        "droppedFrames": 155,
+        "maxAvOffsetMs": 39.999999999995595,
+        "maxFrameHoldPastIntervalMs": 706.666666666667,
+        "expiredCompositions": null,
+        "underruns": 0,
+        "bitmapsOpened": 1694,
+        "bitmapsClosed": 1694,
+        "compositionsOpened": 1698,
+        "compositionsClosed": 1698,
+        "peakCompositionsHeld": 5,
+        "sources": 0,
+        "masterTime": 60.36666666666667,
+        "status": "ended",
+        "revision": 2
+      },
+      "resources": {
+        "created": 4,
+        "terminated": 4,
+        "live": 0,
+        "audioStates": [
+          "suspended"
+        ]
+      },
+      "revisionBefore": 2
+    },
+    {
+      "order": 2,
+      "stage": "baseline",
+      "build": "development",
+      "loadBefore": [
+        6.12,
+        4.66,
+        4.33
+      ],
+      "loadAfter": [
+        6.21,
+        4.89,
+        4.43
+      ],
+      "sampledSequenceFps": 24.70544691875887,
+      "metrics": {
+        "renderedFrames": 538,
+        "droppedFrames": 17,
+        "maxAvOffsetMs": 30.666666666666842,
+        "maxFrameHoldPastIntervalMs": 3247.9999999999977,
+        "expiredCompositions": null,
+        "underruns": 1,
+        "bitmapsOpened": 551,
+        "bitmapsClosed": 551,
+        "compositionsOpened": 554,
+        "compositionsClosed": 554,
+        "peakCompositionsHeld": 5,
+        "sources": 0,
+        "masterTime": 21.614666666666665,
+        "status": "paused",
+        "revision": 2
+      },
+      "resources": {
+        "created": 4,
+        "terminated": 4,
+        "live": 0,
+        "audioStates": [
+          "suspended"
+        ]
+      },
+      "revisionBefore": 2
+    },
+    {
+      "order": 3,
+      "stage": "fixed",
+      "build": "development",
+      "loadBefore": [
+        6.21,
+        4.89,
+        4.43
+      ],
+      "loadAfter": [
+        7.32,
+        5.45,
+        4.65
+      ],
+      "sampledSequenceFps": 27.36609607951408,
+      "metrics": {
+        "renderedFrames": 1656,
+        "droppedFrames": 160,
+        "maxAvOffsetMs": 37.33333333333633,
+        "maxFrameHoldPastIntervalMs": 938.6666666666663,
+        "expiredCompositions": 2,
+        "underruns": 0,
+        "bitmapsOpened": 1697,
+        "bitmapsClosed": 1697,
+        "compositionsOpened": 1701,
+        "compositionsClosed": 1701,
+        "peakCompositionsHeld": 5,
+        "sources": 0,
+        "masterTime": 60.36666666666667,
+        "status": "ended",
+        "revision": 2
+      },
+      "resources": {
+        "created": 4,
+        "terminated": 4,
+        "live": 0,
+        "audioStates": [
+          "suspended"
+        ]
+      },
+      "revisionBefore": 2
+    }
+  ],
+  "comparisonMethod": "Balanced fixed/baseline/baseline/fixed, one headed browser, sequential isolated contexts, no concurrent suites. Baseline served read-only from c4292e9 (tree identical to merged ae932b9), playback SHA256 47e0e3ff145093ed6b63e09cda08206803f51c615a83171289ffd30a51a3d61b. All runs retained including a baseline underrun/pause at 21.6147s. OS 1-minute load rose 1.88 to 7.32 across the four cases. This demonstrates substantial shared load variability; it does not prove equal performance across arbitrary systems."
+}

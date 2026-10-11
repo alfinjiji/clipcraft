@@ -355,6 +355,53 @@ test('bounded audio headroom survives a transient video FIFO stall with real PCM
   await seek(page, 179);
   expect((await pixel(page))[2]).toBeGreaterThan(150);
 });
+test('a frame expiring during Canvas acquisition is dropped before presentation', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext;
+    let injected = false;
+    Object.defineProperty(HTMLCanvasElement.prototype, 'getContext', {
+      value: function (this: HTMLCanvasElement, ...args: Parameters<typeof getContext>) {
+        const context = getContext.apply(this, args);
+        if (
+          !injected &&
+          this.matches('.preview-frame canvas') &&
+          this.dataset.playing === 'true' &&
+          Number(this.dataset.frame) >= 5
+        ) {
+          injected = true;
+          this.dataset.timingStall = 'injected';
+          // A finite synchronous Canvas/subscriber cost, not a playback sleep or retry.
+          // The real audio rendering thread keeps advancing during this main-thread work.
+          const until = performance.now() + 50;
+          while (performance.now() < until) {
+            /* explicit scheduling fault injection */
+          }
+        }
+        return context;
+      },
+    });
+  });
+  await setup(page, 'av-h264-aac.mp4');
+  await page.getByRole('button', { name: 'Play', exact: true }).click();
+  await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('ended', {
+    timeout: 10000,
+  });
+  const ended = await diagnostics(page);
+  await expect(page.locator('.preview-frame canvas')).toHaveAttribute(
+    'data-timing-stall',
+    'injected',
+  );
+  expect(ended.maxAvOffsetMs).toBeLessThan(40);
+  expect(ended.underruns).toBe(0);
+  expect(ended.renderedFrames).toBeGreaterThan(15);
+  expect(ended.media.workers).toBe(0);
+  expect(ended.compositionsOpened).toBe(ended.compositionsClosed);
+  expect(ended.expiredCompositions).toBeGreaterThan(0);
+  await seek(page, 89);
+  expect((await pixel(page))[2]).toBeGreaterThan(150);
+});
 test('oversized container dimensions reject before any native video decoder opens', async ({
   page,
 }) => {

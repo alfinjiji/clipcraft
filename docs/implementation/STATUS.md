@@ -1,5 +1,9 @@
 # ClipCraft implementation status
 
+Current gate: M0–M3.1 are merged at ae932b9. Owner-authorized M3.2 playback timing stabilization is locally qualified on its isolated feature branch, awaiting owner review/merge. M4 remains blocked at baseline; no export implementation or publication/merge in this task. [Current timing evidence](MILESTONE_3_2_STATUS.md).
+
+The following M3.1 records are historical.
+
 Milestone 3.1 import compatibility and the sustained-playback follow-up are implemented on `feature/milestone-3.1-media-import-fixes`, based on protected M3 `b09e1fb0fffe8220033b30ecff27b4b0fe43161f`, in an isolated worktree. The owner authorized publication of a verified M0 → M1 → M2 → M3 → M3.1 PR stack toward main. Original M3 development and main remain untouched; merges require separate approval. No rebase, reset, force-push, automatic stash, export or M4 work is authorized. Earlier gate results below are historical; the latest playback results and gates appear at the end.
 
 Historical evidence: M0 architecture commit `4bfc48e`; [M1](MILESTONE_1_STATUS.md), [M2](MILESTONE_2_STATUS.md), [M3](MILESTONE_3_STATUS.md). Current deliverables: [root causes, compatibility matrix and measured limits](MILESTONE_3_1_MEDIA.md), [local PR draft and full file inventory](MILESTONE_3_1_PR.md), [ADR 0009](../decisions/0009-resource-aware-media-import.md).
@@ -69,3 +73,10 @@ The transient-stall regression uses two consecutive copies of the owned three-se
 
 
 Latest final playback gates: all 56 unit/component/integration tests across 11 files pass; type checking, ESLint/public-package/qualification boundaries/Prettier and production build pass. Full Chrome development suite: **60 passed in 4.7 minutes**; full production suite: **60 passed in 2.3 minutes**. Both use two workers, zero skips and zero retries. The earlier three-second parallel stall run was 59 passed/one frame-count failure; the six-second post-stall/refill test retains the >15 presentation assertion and adds exact end/last-frame pixel checks. Final complete suites pass. Source hashes, anonymized evidence, owned fixture sizes/hashes, all local Markdown links and Git whitespace were checked. The owner authorized publication of the five existing feature branches as a PR stack; no merge, force-push, protected M3 working-tree change or M4/export work.
+
+
+## M3.2 timing follow-up
+
+Owner-authorized M3.2 is locally qualified on feature/milestone-3.2-playback-timing from merged main ae932b9. M4 baseline failed one production playback assertion; export remains unstarted. [Current M3.2 report](MILESTONE_3_2_STATUS.md) records root cause and exact results. No publication/merge authorization is inferred.
+
+M3.2 final gates: 56 unit/component/integration tests, type checking, ESLint/boundaries/formatting and production build pass; full dev 61 tests/4.8 minutes and production 61 tests/2.2 minutes pass. Focused original/new regressions pass 20 repetitions per build; sixteen traced runs have maximum offsets 28/21.33 ms, P95 ≤21.33 ms and zero underruns. Fixed supplied-media runs complete naturally; loaded portrait offsets reach 37.33 ms, with retained stutter/drop limitations. A matched baseline comparison pauses with one underrun and is not omitted. See the full report for exact before/after and resource results. Local commit only; no push/merge/export work.
