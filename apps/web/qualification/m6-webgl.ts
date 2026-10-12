@@ -1,0 +1,196 @@
+import type { ExportProfile } from '@clipcraft/media-engine';
+import type { GpuMode } from './m6-webgl.worker';
+type Reply = {
+  id: number;
+  error?: string;
+  probe?: unknown;
+  prepared?: {
+    capabilities: unknown;
+    ledger: { scratchBytes: number; uploadedInputBytes: number };
+    inputBytes: number;
+  };
+  bitmap?: ImageBitmap;
+  timing?: { submitMs: number; completedMs: number };
+  encoded?: {
+    file: Blob;
+    referenceFrames: { frame: number; pixels: Uint8Array }[];
+    validation: unknown;
+    encoding: unknown;
+    profile: ExportProfile;
+  };
+  released?: {
+    sourceClonesOpened: number;
+    sourceClonesClosed: number;
+    gpu: Record<string, number | boolean>;
+    decoder: unknown;
+    static: unknown;
+  };
+  lossRejected?: boolean;
+};
+export async function measureM6WebGL(files: File[], width: number, height: number, samples = 20) {
+  if (files.length !== 3 || !Number.isSafeInteger(samples) || samples < 10 || samples > 120)
+    throw new Error('Invalid GPU qualification workload.');
+  const worker = new Worker(new URL('./m6-webgl.worker.ts', import.meta.url), { type: 'module' });
+  let serial = 0,
+    outputsOpened = 0,
+    outputsClosed = 0;
+  const pending = new Map<
+    number,
+    {
+      resolve: (reply: Reply) => void;
+      reject: (error: Error) => void;
+      timer: ReturnType<typeof setTimeout>;
+    }
+  >();
+  worker.onmessage = ({ data }: MessageEvent<Reply>) => {
+    const task = pending.get(data.id);
+    if (!task) {
+      data.bitmap?.close();
+      return;
+    }
+    clearTimeout(task.timer);
+    pending.delete(data.id);
+    if (data.error) task.reject(new Error(data.error));
+    else task.resolve(data);
+  };
+  worker.onerror = ({ message }) => {
+    for (const task of pending.values()) {
+      clearTimeout(task.timer);
+      task.reject(new Error(message));
+    }
+    pending.clear();
+  };
+  const request = (payload: object) =>
+    new Promise<Reply>((resolve, reject) => {
+      const id = ++serial;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error('GPU qualification request timed out.'));
+      }, 60000);
+      pending.set(id, { resolve, reject, timer });
+      worker.postMessage({ ...payload, id });
+    });
+  const display = document.createElement('canvas'),
+    scale = Math.min(1, 960 / Math.max(width, height));
+  display.width = Math.round(width * scale);
+  display.height = Math.round(height * scale);
+  document.body.append(display);
+  const context = display.getContext('2d')!;
+  const pings: number[] = [],
+    heartbeat: number[] = [];
+  let pingPending = false,
+    last = performance.now();
+  const interval = setInterval(() => {
+    const now = performance.now();
+    heartbeat.push(Math.max(0, now - last - 16));
+    last = now;
+    if (pingPending) return;
+    pingPending = true;
+    const start = performance.now();
+    void request({ kind: 'ping' })
+      .then(
+        () => pings.push(performance.now() - start),
+        () => {},
+      )
+      .finally(() => {
+        pingPending = false;
+      });
+  }, 16);
+  try {
+    const probe = await request({ kind: 'probe' });
+    const started = performance.now(),
+      prepared = await request({ kind: 'prepare', files, width, height });
+    const prepareMs = performance.now() - started;
+    const results = [];
+    for (const mode of [
+      'neutral',
+      'color',
+      'blur',
+      'crossfade',
+      'dissolve',
+      'blurred-pair',
+      'layered',
+    ] as GpuMode[]) {
+      const times = [];
+      for (let i = -5; i < samples; i++) {
+        const start = performance.now();
+        const reply = await request({ kind: 'frame', mode, progress: ((i + 5) % 5) / 4 });
+        if (!reply.bitmap || !reply.timing) throw new Error('Incomplete GPU scene.');
+        outputsOpened++;
+        try {
+          context.drawImage(reply.bitmap, 0, 0);
+          if (i >= 0) times.push({ ...reply.timing, totalMs: performance.now() - start });
+        } finally {
+          reply.bitmap.close();
+          outputsClosed++;
+        }
+      }
+      results.push({ mode, times });
+      console.log(`M6 GPU ${width}x${height} ${mode} measured`);
+    }
+    const deterministic = [];
+    for (let i = 0; i < 2; i++) {
+      const reply = await request({ kind: 'frame', mode: 'blurred-pair', progress: 0.5 });
+      outputsOpened++;
+      try {
+        context.drawImage(reply.bitmap!, 0, 0);
+        const digest = await crypto.subtle.digest(
+          'SHA-256',
+          context.getImageData(0, 0, display.width, display.height).data,
+        );
+        deterministic.push(
+          Array.from(new Uint8Array(digest))
+            .map((n) => n.toString(16).padStart(2, '0'))
+            .join(''),
+        );
+      } finally {
+        reply.bitmap!.close();
+        outputsClosed++;
+      }
+    }
+    if (deterministic[0] !== deterministic[1])
+      throw new Error('Non-deterministic GPU completed scene.');
+    // Both direct encoder canvas and preview bitmap were generated by the same renderer instance.
+    const encoded = await request({ kind: 'encode', mode: 'blurred-pair' });
+    const loss = await request({ kind: 'loss' });
+    if (
+      !loss.lossRejected ||
+      loss.released?.sourceClonesOpened !== loss.released?.sourceClonesClosed ||
+      outputsOpened !== outputsClosed
+    )
+      throw new Error('Context loss or source/presentation ownership failed.');
+    const stats = loss.released!.gpu;
+    for (const key of ['textures', 'framebuffers', 'programs', 'shaders', 'syncs'])
+      if (stats[`${key}Opened`] !== stats[`${key}Closed`]) throw new Error(`GPU ${key} leak.`);
+    return {
+      width,
+      height,
+      samples,
+      probe: probe.probe,
+      prepared: prepared.prepared,
+      prepareMs,
+      results,
+      pings,
+      heartbeat,
+      deterministic,
+      encoded: encoded.encoded,
+      lossRejected: loss.lossRejected,
+      released: loss.released,
+      outputsOpened,
+      outputsClosed,
+    };
+  } finally {
+    clearInterval(interval);
+    worker.terminate();
+    for (const task of pending.values()) {
+      clearTimeout(task.timer);
+      task.reject(new Error('Qualification released.'));
+    }
+    pending.clear();
+    display.remove();
+    display.width = 1;
+    display.height = 1;
+  }
+}
+(globalThis as unknown as { measureM6WebGL: typeof measureM6WebGL }).measureM6WebGL =
+  measureM6WebGL;
