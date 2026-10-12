@@ -14,3 +14,5 @@ export const foundationTransport: TransportPort = {
 export * from './evaluator';
 export * from './playback';
 export * from './export';
+export * from './text';
+export * from './static-visuals';

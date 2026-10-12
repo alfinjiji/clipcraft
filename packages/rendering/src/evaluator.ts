@@ -13,6 +13,7 @@ import type {
   Project,
   Sequence,
   Clip,
+  MediaClip,
   Asset,
   Stream,
   Rational,
@@ -23,15 +24,29 @@ import type { PreviewMedia, PcmBlock, DecodedImage } from '@clipcraft/media-engi
 export const seconds = (time: Rational) => Number(time.num) / Number(time.den);
 const min = (a: Rational, b: Rational) => (compare(a, b) < 0 ? a : b);
 const max = (a: Rational, b: Rational) => (compare(a, b) > 0 ? a : b);
-export function sourceTimeAt(clip: Clip, time: Rational, sequence: Sequence): Rational {
+export function sourceTimeAt(clip: MediaClip, time: Rational, sequence: Sequence): Rational {
   return add(clip.sourceIn, mul(sub(time, frameTime(clip.startFrame, sequence.fps)), clip.rate));
+}
+export type VisualLayer =
+  | { kind: 'video'; clip: MediaClip; asset: Asset; stream: Stream; time: Rational }
+  | { kind: 'static'; clip: Clip };
+export async function visualImage(
+  project: Project,
+  layer: VisualLayer,
+  media: PreviewMedia,
+  maxAxis?: number,
+) {
+  if (layer.kind === 'video')
+    return media.video(layer.asset, layer.stream, layer.time, project.revision);
+  if (!media.staticVisual) throw new Error('Static rendering is unavailable.');
+  return media.staticVisual(project, layer.clip.id, maxAxis);
 }
 export function visualPlan(project: Project, frame: number) {
   return visualPlanAt(project, frameTime(frame, sequenceOf(project).fps));
 }
 export function visualPlanAt(project: Project, time: Rational) {
   const seq = sequenceOf(project);
-  const layers: { clip: Clip; asset: Asset; stream: Stream; time: Rational }[] = [];
+  const layers: VisualLayer[] = [];
   for (const id of seq.trackOrder) {
     const track = seq.tracks.find((t) => t.id === id)!;
     if (track.kind !== 'visual' || !track.visible) continue;
@@ -42,18 +57,23 @@ export function visualPlanAt(project: Project, time: Rational) {
         compare(time, frameTime(c.startFrame, seq.fps)) >= 0 &&
         compare(time, frameTime(c.startFrame + c.durationFrames, seq.fps)) < 0,
     )) {
-      if (clip.kind !== 'video')
-        throw new Error(
-          'Still-image preview is not qualified yet. Remove or disable the image clip.',
-        );
+      if (clip.kind === 'audio') throw new Error('Audio on a visual track.');
+      if (clip.kind !== 'video') {
+        layers.push({ kind: 'static', clip });
+        continue;
+      }
       const asset = project.assets.find((a) => a.id === clip.assetId)!;
       const stream = asset.streams.find((s) => s.id === clip.streamId)!;
-      layers.push({ clip, asset, stream, time: sourceTimeAt(clip, time, seq) });
+      layers.push({ kind: 'video', clip, asset, stream, time: sourceTimeAt(clip, time, seq) });
     }
   }
-  if (layers.length > 2)
+  if (layers.filter((l) => l.kind === 'video').length > 2)
     throw new Error(
       'Preview supports two simultaneous video layers. Hide or disable additional layers.',
+    );
+  if (layers.filter((l) => l.kind === 'static').length > 4)
+    throw new Error(
+      'Preview supports four simultaneous static overlays. Hide or disable additional layers.',
     );
   return layers;
 }
@@ -104,13 +124,31 @@ export function compose(
     context.fillStyle = sequence.background;
     context.fillRect(0, 0, sequence.width, sequence.height);
     for (const { clip, image } of layers) {
-      const g = geometry(image.width, image.height, sequence, clip.transform);
+      const text = clip.kind === 'text' || clip.kind === 'caption';
+      const g = geometry(
+        text ? sequence.width : image.width,
+        text ? sequence.height : image.height,
+        sequence,
+        clip.transform,
+      );
+      const sx = text ? image.width / sequence.width : 1,
+        sy = text ? image.height / sequence.height : 1;
       context.save();
       try {
         context.translate(g.x, g.y);
         context.rotate(g.rotation);
         context.globalAlpha = g.opacity;
-        context.drawImage(image.bitmap, g.sx, g.sy, g.sw, g.sh, -g.dw / 2, -g.dh / 2, g.dw, g.dh);
+        context.drawImage(
+          image.bitmap,
+          g.sx * sx,
+          g.sy * sy,
+          g.sw * sx,
+          g.sh * sy,
+          -g.dw / 2,
+          -g.dh / 2,
+          g.dw,
+          g.dh,
+        );
       } finally {
         context.restore();
       }
@@ -130,14 +168,27 @@ export async function renderFrame(
   ownership: (delta: 1 | -1) => void = () => {},
 ) {
   const decoded: { clip: Clip; image: DecodedImage }[] = [];
+  // Static preparation uses a separate bounded worker. Start it alongside video
+  // retrieval so cold font/image startup does not serialize both worker bootstraps.
+  // Capture rejection immediately: cancellation or video failure may return early.
+  const staticReady = media.prepareStatic?.(project, Math.max(width, height)).then(
+    () => ({ ok: true as const }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
   try {
     // Serial requests bound native decoder queues and transferred frames to two layers.
     for (const layer of visualPlan(project, frame)) {
       if (!current()) return false;
-      const image = await media.video(layer.asset, layer.stream, layer.time, project.revision);
+      if (layer.kind === 'static') {
+        const prepared = await staticReady;
+        if (prepared && !prepared.ok) throw prepared.error;
+      }
+      const image = await visualImage(project, layer, media, Math.max(width, height));
       decoded.push({ clip: layer.clip, image });
       ownership(1);
     }
+    const prepared = await staticReady;
+    if (prepared && !prepared.ok) throw prepared.error;
     if (!current()) return false;
     compose(context, width, height, sequenceOf(project), decoded);
     return true;
@@ -149,7 +200,7 @@ export async function renderFrame(
   }
 }
 export interface AudioSpan {
-  clip: Clip;
+  clip: MediaClip;
   asset: Asset;
   stream: Stream;
   start: Rational;

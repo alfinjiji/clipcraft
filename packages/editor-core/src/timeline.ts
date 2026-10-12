@@ -7,6 +7,7 @@ import {
   add,
   sub,
   normalizeProjectName,
+  isMediaClip,
 } from '@clipcraft/project-schema';
 import type {
   Project,
@@ -16,8 +17,12 @@ import type {
   Asset,
   Transform,
   AudioProperties,
+  TextStyle,
+  CaptionStyle,
 } from '@clipcraft/project-schema';
 export type Command =
+  | { type: 'setText'; clipId: string; text: string; style?: TextStyle }
+  | { type: 'captionStyle'; style: CaptionStyle }
   | { type: 'rename'; name: string }
   | { type: 'registerAsset'; asset: Asset }
   | { type: 'addTrack'; track: Track }
@@ -233,6 +238,15 @@ export function applyCommand(
         assert(Number.isSafeInteger(command.frame), 'Trim must use an integer frame.');
         replace(
           cs.map((c) => {
+            if (!isMediaClip(c))
+              return {
+                ...c,
+                startFrame: command.type === 'trimStart' ? command.frame : c.startFrame,
+                durationFrames:
+                  command.type === 'trimStart'
+                    ? c.startFrame + c.durationFrames - command.frame
+                    : command.frame - c.startFrame,
+              };
             if (command.type === 'trimStart') {
               const delta = command.frame - c.startFrame;
               const sourceIn =
@@ -269,9 +283,19 @@ export function applyCommand(
           'Split must be inside the clip.',
         );
         assert(cs.length === 1 || command.groupIds.length === 2, 'Split link groups missing.');
-        const pieces = cs.flatMap((c, i) => {
+        const pieces = cs.flatMap<Clip>((c, i) => {
           const leftDuration = command.frame - c.startFrame,
             rightDuration = c.durationFrames - leftDuration;
+          if (!isMediaClip(c))
+            return [
+              { ...c, durationFrames: leftDuration },
+              {
+                ...c,
+                id: command.newIds[i]!,
+                startFrame: command.frame,
+                durationFrames: rightDuration,
+              },
+            ];
           const rightIn = c.kind === 'image' ? c.sourceIn : sourceAt(c, command.frame, s.fps);
           return [
             {
@@ -303,12 +327,11 @@ export function applyCommand(
         const delta = command.startFrame - cs[0]!.startFrame;
         s = rebuilt(s, [
           ...s.clips,
-          ...cs.map((c, i) => ({
-            ...c,
-            id: command.newIds[i]!,
-            startFrame: c.startFrame + delta,
-            linkGroupId: cs.length === 2 ? command.groupId : null,
-          })),
+          ...cs.map((c, i): Clip => {
+            const common = { id: command.newIds[i]!, startFrame: c.startFrame + delta };
+            if (!isMediaClip(c)) return { ...c, ...common };
+            return { ...c, ...common, linkGroupId: cs.length === 2 ? command.groupId : null };
+          }),
         ]);
         break;
       }
@@ -328,6 +351,34 @@ export function applyCommand(
         replace(cs.map((c) => ({ ...c, linkGroupId: null })));
         break;
       }
+      case 'setText': {
+        const clip = s.clips.find((c) => c.id === command.clipId);
+        assert(clip && !isMediaClip(clip), 'Select a title or caption.');
+        editable(s, [clip]);
+        assert(clip.kind === 'text' || !command.style, 'Caption styles use their shared group.');
+        replace([
+          {
+            ...clip,
+            text: command.text,
+            ...(clip.kind === 'text' && command.style ? { style: command.style } : {}),
+          },
+        ]);
+        break;
+      }
+      case 'captionStyle': {
+        editable(
+          s,
+          s.clips.filter((c) => c.kind === 'caption' && c.captionGroupId === command.style.id),
+        );
+        s = {
+          ...s,
+          captionStyles: [
+            ...s.captionStyles.filter((x) => x.id !== command.style.id),
+            command.style,
+          ],
+        };
+        break;
+      }
       case 'setEnabled': {
         const cs = linkedClips(s, command.clipId);
         editable(s, cs);
@@ -342,6 +393,13 @@ export function applyCommand(
         break;
       }
     }
+    if (command.type === 'delete' || command.type === 'removeTrack')
+      s = {
+        ...s,
+        captionStyles: s.captionStyles.filter((style) =>
+          s.clips.some((c) => c.kind === 'caption' && c.captionGroupId === style.id),
+        ),
+      };
     const next: Project = {
       ...project,
       name,

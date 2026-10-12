@@ -2,7 +2,7 @@
 
 ClipCraft is an independently built, local-first browser video editor for creators. The long-term goal is reliable multi-track editing, synchronized preview, durable local projects, and faithful downloadable video without mandatory paid services.
 
-**Current milestone: M4.1 developer tooling and Creator-First planning; M4 video/audio export is merged.** Real imported video/audio renders from the timeline through Canvas 2D and Web Audio. Image/text import and effects remain unavailable. M4 adds qualified offline video/audio export; full-MVP release remains incomplete. [Recorded qualification, gates and limits](docs/implementation/STATUS.md).
+**Current milestone: M5 text/image/manual-caption locally qualified implementation awaiting PR/CI review; M4.1 is merged.** Real imported video/audio renders from the timeline through Canvas 2D and Web Audio. The M5 feature branch adds images/text/manual captions; its complete local qualification and remaining risks are tracked separately. Effects remain unavailable. M4 adds qualified offline video/audio export; full-MVP release remains incomplete. [Recorded qualification, gates and limits](docs/implementation/STATUS.md).
 
 ## Implemented functionality
 
@@ -13,7 +13,7 @@ ClipCraft is an independently built, local-first browser video editor for creato
 - Snapping to valid clip boundaries/playhead/origin (Alt disables), cancellable gesture previews, seek by frame, and view-only zoom anchored at the playhead. A gesture commits once on release.
 - Undo/redo of committed content changes, grouped linked edits and asset placement; stable IDs; 100-transaction/8 MiB history. Selection, zoom and seeking are not content history.
 - Transactional current/prior IndexedDB snapshots, 500 ms autosave, visible unsaved/saving/saved/error status, compare-and-swap tab conflicts, explicit prior recovery, project switching, manifest backup/restore and hash/metadata relink. Restore creates a new project copy; manifests exclude media.
-- Original responsive workspace, accessible navigation/resizers, exact clip properties, validated version-1 manifests and BigInt-backed rational source mapping. A separately built M1 media lab remains available.
+- Original responsive workspace, accessible navigation/resizers, exact clip properties, strict version-2 manifests with validated version-1 migration and BigInt-backed rational source mapping. A separately built M1 media lab remains available.
 - Real seek/play/pause/stop, previous/next frame, elapsed timecode and exclusive timeline end. Actual presentation timestamps select frames; gaps show the sequence background. Seeks/edits/switches cancel stale decode generations and audio sources.
 - Two simultaneous video layers in track order; position, independent scale, rotation, crop, fit and opacity. Project landscape/portrait/square output shape is undoable and saved; preview size remains a view setting with letterboxing.
 - Four simultaneous audio sources, embedded audio through linked audio clips exactly once, mono/stereo to 48 kHz stereo, volume, clip/track mute and linear fades. AudioContext is the master clock; Play unlocks audio. Hidden tabs, suspended audio and underruns pause visibly. Diagnostics report real decoding, clipping and scheduling counters.
@@ -34,7 +34,7 @@ Independent export tests require development-only FFmpeg/ffprobe on PATH (or `CL
 
 Native development remains available. [Beginner Linux/Docker setup and Make command reference](docs/development/SETUP.md), [troubleshooting](docs/development/TROUBLESHOOTING.md), [M4.1 audit/results](docs/implementation/MILESTONE_4_1_STATUS.md). Use `make help`; native `make setup` / `make dev`, or optional `make docker-build` / `make docker-up`. Docker publishes only localhost and keeps dependencies in separate volumes; browser projects/media remain in your browser. `make docker-down` retains volumes and `make clean` preserves every file.
 
-[Creator-First master plan](docs/roadmap/CREATOR_FIRST.md) is the approved future order, and [AI handoff](docs/implementation/AI_HANDOFF.md) records the current authorized action. M5 is planned, not implemented or automatically authorized.
+[Creator-First master plan](docs/roadmap/CREATOR_FIRST.md) is the approved future order, and [AI handoff](docs/implementation/AI_HANDOFF.md) records the current authorized action. M5 is owner-authorized; [plan](docs/implementation/MILESTONE_5_PLAN.md) and [qualification status](docs/implementation/MILESTONE_5_STATUS.md) distinguish feature-branch work from merged/release-qualified behavior.
 
 ## Prerequisites and local setup
 
@@ -112,11 +112,17 @@ OPFS imports allow up to the verified 2 GiB byte boundary with quota reserve; ab
 - [ROADMAP](docs/implementation/ROADMAP.md), [TESTING](docs/implementation/TESTING.md), [STATUS](docs/implementation/STATUS.md), [M2 report](docs/implementation/MILESTONE_2_PR.md), [RISKS](docs/architecture/RISKS.md).
 - [ADRs](docs/decisions/README.md), [public research](docs/research/REFERENCE_AND_TECHNOLOGY.md), [dependency/license inventory](docs/implementation/DEPENDENCIES.md).
 
-Milestones 0–2 were approved; M3 was explicitly authorized from c0d12106592922b88f4df5b1b028aa8d7f799fec. The owner authorized M3.1 from completed M3 commit b09e1fb0fffe8220033b30ecff27b4b0fe43161f; work is on `feature/milestone-3.1-media-import-fixes` in an isolated worktree. M4 is not authorized or started. Export requires separate approval, shared-evaluator parity, encoder/mux validation and the remaining full-MVP image/text work. Advanced effects, AI and cloud services remain later work. The owner authorized feature-branch pushes and a reviewable milestone PR stack after verification. Merging still requires separate approval.
+Historical M3.1 gate (superseded by the current M5 gate above): Milestones 0–2 were approved; M3 was explicitly authorized from c0d12106592922b88f4df5b1b028aa8d7f799fec. The owner authorized M3.1 from completed M3 commit b09e1fb0fffe8220033b30ecff27b4b0fe43161f; work is on `feature/milestone-3.1-media-import-fixes` in an isolated worktree. M4 is not authorized or started. Export requires separate approval, shared-evaluator parity, encoder/mux validation and the remaining full-MVP image/text work. Advanced effects, AI and cloud services remain later work. The owner authorized feature-branch pushes and a reviewable milestone PR stack after verification. Merging still requires separate approval.
 
 The project code license remains an owner decision before public distribution. The tiny synthetic fixture is CC0-1.0. Third-party notices and MPL-covered source remain separately licensed; no Mediabunny source was modified.
 
 
-## M3.2 timing follow-up
+## Historical M3.2 timing follow-up
 
 The merged-main M4 baseline exposed an intermittent stale-frame timing race. Owner-authorized M3.2 validates freshness at the Canvas write while retaining AudioContext and the strict <40 ms post-draw test. [Current timing report](docs/implementation/MILESTONE_3_2_STATUS.md). M4 remains blocked until this focused fix is approved/merged and its full baseline passes.
+
+## M5 creator essentials (feature branch)
+
+Import static PNG/JPEG in Media and add it at the playhead (default five seconds). Text creates an explicit user-authored three-second title. Captions creates manual cues or imports plain UTF-8 SRT/WebVTT after showing frame quantization; Download SRT/WebVTT exports visible enabled cues separately from burned-in video. Select the timeline clip to edit timing/text, regular/bold bundled font, size, box/alignment/colors/outline/background and composition. Caption styles apply to their group. Keyboard/timeline/history/save/relink actions stay non-destructive.
+
+Opening version-1 projects migrates only in memory; explicit Save or a content edit writes version 2 with prior snapshots retained. Older app versions cannot open v2; back up manifests and originals. Images are bounded to 32 MiB/8192-axis/16 megapixels and qualified eight-bit static formats. Font support is initially Latin/Latin-1/common punctuation; unsupported glyphs, profiles and layout overflow produce actionable errors rather than fallback or truncation. [Full limits/evidence](docs/implementation/MILESTONE_5_STATUS.md), [font license](apps/web/src/assets/fonts/OFL.txt). M6 effects/AI/custom fonts/animated images remain unavailable.

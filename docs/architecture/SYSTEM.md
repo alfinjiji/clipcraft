@@ -116,3 +116,7 @@ React presents export configuration/status/download; `ExportJob` owns its app wo
 ## M4.1 optional developer tooling
 
 Docker serves the same Vite app to a host browser, with a loopback-only published port and separate dependency/download caches. It does not host media/project storage or add a backend/render service. Native development stays unchanged. Build validation and controlled Chromium/FFmpeg test stages are separate; host/GPU/physical audio qualification remains necessary. [ADR 0013](../decisions/0013-developer-containers-and-handoff.md), [setup](../development/SETUP.md).
+
+## M5 static visuals and captions
+
+Schema v2 discriminates timed media/image/text/caption clips and sequence caption-group styles. Strict v1 migration retains identities/time mappings and current/prior snapshots; no database upgrade or automatic migrated save. media-engine owns raster byte validation/native decoding and verified bundled font resources; rendering owns shared plain-text layout and bounded static bitmap cache. The app owns the preview static worker and existing offline export worker. Preflight, visibility, rational boundary selection and Canvas transforms are shared; React does not draw authoritative titles. Static bitmap clones transfer ownership to compositors and are closed in finally. [ADR 0014](../decisions/0014-static-visuals-and-caption-documents.md), [M5 qualification](../implementation/MILESTONE_5_STATUS.md).

@@ -1,4 +1,5 @@
-import { sequenceOf } from '@clipcraft/project-schema';
+import { TextProperties } from './TextProperties';
+import { sequenceOf, isMediaClip } from '@clipcraft/project-schema';
 import { useWorkspaceDocument } from '../../state/workspace-context';
 export function PropertiesPanel() {
   const state = useWorkspaceDocument();
@@ -16,7 +17,13 @@ export function PropertiesPanel() {
       </div>
       {c ? (
         <div className="clip-properties" key={c.id}>
-          <h3>{state.project.assets.find((a) => a.id === c.assetId)?.name}</h3>
+          <h3>
+            {c.kind === 'text'
+              ? 'Title'
+              : c.kind === 'caption'
+                ? 'Caption'
+                : state.project.assets.find((a) => a.id === c.assetId)?.name}
+          </h3>
           <p>
             {c.kind} · {c.linkGroupId ? 'Linked A/V' : 'Unlinked'}
           </p>
@@ -88,10 +95,16 @@ export function PropertiesPanel() {
                 ))}
             </select>
           </label>
-          <p>
-            {c.durationFrames} frames · source [{c.sourceIn.num}/{c.sourceIn.den}, {c.sourceOut.num}
-            /{c.sourceOut.den}) s
-          </p>
+          {isMediaClip(c) ? (
+            <p>
+              {c.durationFrames} frames · source [{c.sourceIn.num}/{c.sourceIn.den},{' '}
+              {c.sourceOut.num}/{c.sourceOut.den}) s
+            </p>
+          ) : (
+            <p>
+              {c.durationFrames} frames · static {c.kind}
+            </p>
+          )}
           <label>
             <input
               type="checkbox"
@@ -107,7 +120,8 @@ export function PropertiesPanel() {
               Unlink A/V
             </button>
           )}
-          {c.kind === 'video' && (
+          {(c.kind === 'text' || c.kind === 'caption') && <TextProperties clip={c} />}
+          {c.kind !== 'audio' && (
             <fieldset disabled={seq.tracks.find((t) => t.id === c.trackId)?.locked}>
               <legend>Composition</legend>
               {(['x', 'y', 'scaleX', 'scaleY', 'rotation', 'opacity'] as const).map((property) => (

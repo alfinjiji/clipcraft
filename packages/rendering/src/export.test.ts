@@ -62,7 +62,10 @@ it('freezes a validated snapshot and rounds a 24 FPS endpoint to 30 FPS without 
   expect(plan.frames).toBe(2);
   expect(plan.audioSamples).toBe(3200);
   expect(plan.contentAudioSamples).toBe(2000);
-  expect(visualPlanAt(plan.project, rational(1, 30))[0]!.time).toEqual(rational(1, 30));
+  const layer = visualPlanAt(plan.project, rational(1, 30))[0]!;
+  expect(layer.kind).toBe('video');
+  if (layer.kind !== 'video') throw new Error('Video fixture returned a static layer.');
+  expect(layer.time).toEqual(rational(1, 30));
   expect(visualPlanAt(plan.project, rational(1, 24))).toEqual([]);
   sequenceOf(project).clips[0]!.transform.opacity = 0;
   expect(sequenceOf(plan.project).clips[0]!.transform.opacity).toBe(1);

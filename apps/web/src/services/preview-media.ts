@@ -1,3 +1,4 @@
+import { WorkerStaticMedia } from './static-media';
 import { LocalRepository } from '@clipcraft/media-engine';
 import type {
   PreviewMedia,
@@ -5,9 +6,16 @@ import type {
   DecodeReply,
   DecoderStats,
 } from '@clipcraft/media-engine';
-import type { Asset, Stream, Rational } from '@clipcraft/project-schema';
+import type { Asset, Stream, Rational, Project } from '@clipcraft/project-schema';
 /** One bounded RPC worker per transport generation. Cancellation terminates native codec work. */
 export class WorkerPreviewMedia implements PreviewMedia {
+  private staticMedia = new WorkerStaticMedia();
+  prepareStatic(project: Project, maxAxis?: number) {
+    return this.staticMedia.prepare(project, maxAxis);
+  }
+  staticVisual(project: Project, clipId: string, maxAxis?: number) {
+    return this.staticMedia.visual(project, clipId, maxAxis);
+  }
   private worker: Worker | null = null;
   private generation = 0;
   private serial = 0;
@@ -97,6 +105,7 @@ export class WorkerPreviewMedia implements PreviewMedia {
     return reply.blocks;
   }
   reset() {
+    this.staticMedia.reset();
     this.generation++;
     this.worker?.terminate();
     this.worker = null;
@@ -116,10 +125,11 @@ export class WorkerPreviewMedia implements PreviewMedia {
   }
   diagnostics() {
     return {
-      workers: this.worker ? 1 : 0,
-      pending: this.pending.size,
+      workers: (this.worker ? 1 : 0) + this.staticMedia.diagnostics().workers,
+      pending: this.pending.size + this.staticMedia.diagnostics().pending,
       generation: this.generation,
       decoder: this.stats,
+      static: this.staticMedia.diagnostics().stats ?? null,
     };
   }
 }

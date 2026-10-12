@@ -1,10 +1,10 @@
 # Creator-First master roadmap
 
-Status: owner-approved **development order**, not implementation approval for later milestones. Baseline: M4 video/audio export merged at `f68187ec380155ac0c970cb5c48094a26bdad777`; M4.1 developer tooling/planning is the active scope. M0–M4 deliver the existing local-first video/audio editor; image/title/manual-caption essentials remain undelivered. See [M4 evidence](../implementation/MILESTONE_4_STATUS.md), [handoff](../implementation/AI_HANDOFF.md), [historical roadmap](../implementation/ROADMAP.md) and [ADRs](../decisions/README.md).
+Status: owner-approved **development order**, not implementation approval for later milestones. Baseline: M4 video/audio export merged at `f68187ec380155ac0c970cb5c48094a26bdad777`; M4.1 is merged at `316d3ef`. Owner-approved M5 image/title/manual-caption implementation passes complete native/container local qualification; see [M5 plan](../implementation/MILESTONE_5_PLAN.md) and [M5 status](../implementation/MILESTONE_5_STATUS.md). M5 is not yet merged; no M6 implementation or automatic merge is authorized. See [M4 evidence](../implementation/MILESTONE_4_STATUS.md), [handoff](../implementation/AI_HANDOFF.md), [historical roadmap](../implementation/ROADMAP.md) and [ADRs](../decisions/README.md).
 
 Approved sequence: **M5 → M6 → M7 → M8 → M9 → M10 → M13 → M11 → M12 → M14**. M13 intentionally precedes M11/M12; IDs are stable labels, not numeric execution sorting. This sequence supersedes the old M5–M7 grouping in the historical roadmap. Do not renumber historical evidence or erase ADR rationale.
 
-Every milestone begins with owner authorization, a clean latest-main audit/baseline and a bounded vertical-slice plan. Every enabled edit must pass command/history/persistence plus shared preview/export qualification. Unsupported content blocks success; no fake progress/assets, silent codec/audio substitution, or assertion relaxation. Commit on its feature branch; publishing/merging requires explicit approval. No M5 code is authorized by M4.1.
+Every milestone begins with owner authorization, a clean latest-main audit/baseline and a bounded vertical-slice plan. Every enabled edit must pass command/history/persistence plus shared preview/export qualification. Unsupported content blocks success; no fake progress/assets, silent codec/audio substitution, or assertion relaxation. Commit on its feature branch; publishing/merging requires explicit approval. M5 has its own recorded owner approval; M4.1 alone did not authorize it.
 
 Estimates below are provisional **single-engineer person-weeks including QA/docs**, not deadlines or commitments. Re-estimate after each feasibility spike and acceptance-scope review. AI is optional, browser-first and user-initiated. Models/weights require separate license, privacy, download, hardware and quality approval; existing browser-only and per-file conversion-consent preferences remain in force. No backend, paid API or mandatory GPU service is approved.
 
@@ -20,7 +20,7 @@ Estimates below are provisional **single-engineer person-weeks including QA/docs
 
 **Dependencies:** Merged M4.1 tooling, qualified M4 export and an owner-approved vertical-slice/font-license plan.
 
-**Data schema implications:** Image kind exists in v1 but import/render support is absent. Text/caption types do not exist. Design a versioned migration with v1 roundtrip fixtures; never overload fake asset IDs or store DOM/font resources in manifests.
+**Data schema implications:** M5 introduces schema v2 with validated v1 migration, explicit text/caption variants and group styles. Opening v1 alone does not persist v2; an explicit save/content edit does. Native/font resources remain outside manifests.
 
 **Preview/export integration:** Every supported title/image/caption must render identically at sequence and export scale; missing fonts/images block rather than substitute silently.
 

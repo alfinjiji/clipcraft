@@ -8,6 +8,8 @@ declare global {
   interface Window {
     clipcraftTestAudio: AudioContext | null;
     clipcraftVideoStalls: number;
+    clipcraftHoldPreviewResize: boolean;
+    clipcraftReleasePreviewResize: (() => void) | null;
   }
 }
 async function importClip(page: Page, name: string) {
@@ -557,16 +559,57 @@ test('real audio-context suspension pauses playback and a gesture resumes after 
         window.clipcraftTestAudio = this;
       }
     };
+    const NativeResizeObserver = window.ResizeObserver;
+    window.clipcraftHoldPreviewResize = false;
+    window.clipcraftReleasePreviewResize = null;
+    window.ResizeObserver = class extends NativeResizeObserver {
+      constructor(callback: ResizeObserverCallback) {
+        super((entries, observer) => {
+          if (
+            window.clipcraftHoldPreviewResize &&
+            entries.some((entry) => entry.target.matches('.preview-frame canvas'))
+          ) {
+            window.clipcraftReleasePreviewResize = () => {
+              window.clipcraftHoldPreviewResize = false;
+              window.clipcraftReleasePreviewResize = null;
+              callback(entries, observer);
+            };
+          } else callback(entries, observer);
+        });
+      }
+    };
   });
   await setup(page);
   await page.getByRole('button', { name: 'Play', exact: true }).click();
   await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('playing');
+  const originalWidth = await page
+    .locator('.preview-frame canvas')
+    .evaluate((c: HTMLCanvasElement) => c.width);
+  // Deliver the real resize notification after suspension, reproducing the CI
+  // ordering without a sleep, retry, or weakened playback assertion.
+  await page.evaluate(() => {
+    window.clipcraftHoldPreviewResize = true;
+  });
   await page.getByLabel('Preview size').selectOption('50');
+  await expect.poll(() => page.evaluate(() => !!window.clipcraftReleasePreviewResize)).toBe(true);
   await expect(page.getByRole('status', { name: 'Playback status' })).toHaveText('playing');
   await page.evaluate(() => window.clipcraftTestAudio!.suspend());
   await expect(page.getByRole('status', { name: 'Playback status' })).toContainText(
     'Audio context suspended',
   );
+  const suspendedFrame = Number(await page.getByLabel('Seek frame').inputValue());
+  await page.evaluate(() => window.clipcraftReleasePreviewResize!());
+  await expect
+    .poll(() => page.locator('.preview-frame canvas').evaluate((c: HTMLCanvasElement) => c.width))
+    .toBeLessThan(originalWidth);
+  await expect(page.locator('.preview-frame canvas')).toHaveAttribute(
+    'data-frame',
+    String(suspendedFrame),
+  );
+  await expect(page.getByRole('status', { name: 'Playback status' })).toContainText(
+    'Audio context suspended',
+  );
+  await expect(page.getByLabel('Seek frame')).toHaveValue(String(suspendedFrame));
   expect((await diagnostics(page)).sources).toBe(0);
   const paused = Number(await page.getByLabel('Seek frame').inputValue());
   await page.getByRole('button', { name: 'Play', exact: true }).click();

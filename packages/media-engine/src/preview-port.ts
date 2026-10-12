@@ -1,4 +1,4 @@
-import type { Asset, Stream, Rational } from '@clipcraft/project-schema';
+import type { Asset, Stream, Rational, Project } from '@clipcraft/project-schema';
 import type { DecodedImage, PcmBlock, DecoderStats } from './decoder';
 export type DecodeRequest = {
   version: 1;
@@ -15,6 +15,8 @@ export type DecodeReply = { version: 1; id: number; generation: number; revision
   | { ok: false; error: string }
 );
 export interface PreviewMedia {
+  staticVisual?(project: Project, clipId: string, maxAxis?: number): Promise<DecodedImage>;
+  prepareStatic?(project: Project, maxAxis?: number): Promise<void>;
   video(asset: Asset, stream: Stream, time: Rational, revision: number): Promise<DecodedImage>;
   audio(
     asset: Asset,
@@ -30,5 +32,6 @@ export interface PreviewMedia {
     pending: number;
     generation: number;
     decoder: DecoderStats | null;
+    static?: { cachedBytes: number; opened: number; closed: number; fontFaces: number } | null;
   };
 }

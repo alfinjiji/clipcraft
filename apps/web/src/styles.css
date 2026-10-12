@@ -793,10 +793,15 @@ h2 {
     grid-template-columns: 66px var(--media-width) 5px minmax(200px, 1fr) 0 0;
   }
   .properties-panel {
-    display: none;
+    position: fixed;
+    z-index: 4;
+    right: 0;
+    top: 64px;
+    bottom: 260px;
+    width: min(320px, 90vw);
+    border-left: 1px solid var(--border);
   }
-  .resize-propertiesWidth,
-  .inspector-toggle {
+  .resize-propertiesWidth {
     display: none;
   }
   .toolbar {
@@ -823,8 +828,7 @@ h2 {
   .brand {
     font-size: 18px;
   }
-  .toolbar > .toolbar-divider,
-  .save-status {
+  .toolbar > .toolbar-divider {
     display: none;
   }
   .project-name input {
@@ -836,7 +840,7 @@ h2 {
   .workspace,
   .properties-closed .workspace {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto 340px 240px;
+    grid-template-rows: auto auto 340px auto 240px;
     display: grid;
   }
   .tool-rail {
@@ -903,9 +907,18 @@ h2 {
     font-size: 19px;
     margin: 12px 0 8px;
   }
-  .timeline-panel {
+  .properties-panel {
+    position: static;
     grid-column: 1;
     grid-row: 4;
+    width: auto;
+    max-height: 420px;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .timeline-panel {
+    grid-column: 1;
+    grid-row: 5;
   }
   .resize-handle {
     display: none;
@@ -1292,4 +1305,26 @@ h2 {
 .export-actions {
   display: flex;
   gap: 8px;
+}
+.text-tool textarea,
+.clip-properties textarea {
+  width: 100%;
+  min-height: 6rem;
+  resize: vertical;
+  color: inherit;
+  background: var(--surface-raised, #202329);
+  border: 1px solid #555;
+  border-radius: 4px;
+  padding: 8px;
+  font: inherit;
+}
+.text-tool label {
+  display: block;
+}
+.text-tool button {
+  margin-top: 8px;
+}
+.text-tool [role='dialog'] {
+  padding: 10px;
+  border: 1px solid #8da146;
 }

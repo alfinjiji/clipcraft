@@ -1,3 +1,4 @@
+import type { MediaClip } from '@clipcraft/project-schema';
 import { describe, it, expect } from 'vitest';
 import {
   createProject,
@@ -87,7 +88,7 @@ function setup(linked = false, fps = rational(30)): EditorSession {
 }
 const content = (p: Project) => JSON.stringify({ ...p, revision: 0, updatedAt: date });
 const clip = (e: EditorSession, id = 'clip') =>
-  sequenceOf(e.project).clips.find((c) => c.id === id)!;
+  sequenceOf(e.project).clips.find((c) => c.id === id)! as MediaClip;
 function run(e: EditorSession, c: Command) {
   const r = e.execute(c, date);
   expect(r.ok, r.ok ? '' : r.error).toBe(true);

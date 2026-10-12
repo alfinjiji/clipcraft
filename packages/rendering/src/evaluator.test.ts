@@ -6,6 +6,8 @@ import {
   rational,
   defaultTransform,
   sequenceOf,
+  makeTextClip,
+  defaultTextStyle,
 } from '@clipcraft/project-schema';
 import type { Asset, Stream, Clip, Track } from '@clipcraft/project-schema';
 import {
@@ -128,6 +130,31 @@ describe('shared render evaluation', () => {
       renderFrame(p, 60, failure, {} as CanvasRenderingContext2D, 640, 360, () => true),
     ).rejects.toThrow('Decoder failed');
     expect(close).toHaveBeenCalledTimes(3);
+    const seq = sequenceOf(p);
+    seq.trackOrder.push('titles');
+    seq.tracks.push({
+      id: 'titles',
+      name: 'Titles',
+      kind: 'visual',
+      visible: true,
+      muted: false,
+      locked: false,
+      clipIds: ['title'],
+    });
+    seq.clips.push(makeTextClip('title', 'titles', 90, 30, 'Future title', defaultTextStyle()));
+    const unavailable = {
+      ...media,
+      video: vi.fn().mockResolvedValue(image),
+      prepareStatic: async () => {
+        throw new Error('Font unavailable');
+      },
+    };
+    await expect(
+      renderFrame(p, 60, unavailable, {} as CanvasRenderingContext2D, 640, 360, () => true),
+    ).rejects.toThrow('Font unavailable');
+    // Future static content must preflight; both already retrieved video frames
+    // remain caller-owned and are released when that preparation fails.
+    expect(close).toHaveBeenCalledTimes(5);
   });
   it('maps rational frames once and respects half-open layers, gaps, visibility and disabled clips', () => {
     const p = project(),

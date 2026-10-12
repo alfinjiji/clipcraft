@@ -362,7 +362,14 @@ export function TimelinePanel() {
                       .filter((c) => c.trackId === id)
                       .map((c) => {
                         const v = view(c),
-                          asset = state.project.assets.find((a) => a.id === c.assetId)!;
+                          asset = {
+                            name:
+                              c.kind === 'text'
+                                ? 'Title'
+                                : c.kind === 'caption'
+                                  ? 'Caption'
+                                  : state.project.assets.find((a) => a.id === c.assetId)!.name,
+                          };
                         return (
                           <div
                             className={`timeline-clip ${state.selectedTimelineItem === c.id ? 'selected' : ''} ${!c.enabled ? 'clip-disabled' : ''} ${gesture?.clipId === c.id && !gesture.valid ? 'invalid-gesture' : ''}`}
@@ -388,7 +395,9 @@ export function TimelinePanel() {
                               {asset.name}
                               <small>
                                 {c.durationFrames}f{c.linkGroupId ? ' · linked' : ''}
-                                {state.missingAssets.includes(c.assetId) ? ' · missing' : ''}
+                                {c.assetId !== null && state.missingAssets.includes(c.assetId)
+                                  ? ' · missing'
+                                  : ''}
                               </small>
                             </button>
                             <button

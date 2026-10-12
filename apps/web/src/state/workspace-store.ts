@@ -7,6 +7,12 @@ import {
   validateProject,
   parseProject,
   serializeProject,
+  rational,
+  makeTextClip,
+  defaultTransform,
+  defaultTextStyle,
+  parseCaptions,
+  serializeCaptions,
 } from '@clipcraft/project-schema';
 import { EditorSession, linkedClips, seekFrame } from '@clipcraft/editor-core';
 import type { Command } from '@clipcraft/editor-core';
@@ -18,7 +24,7 @@ import {
   MediaImportFailure,
 } from '@clipcraft/media-engine';
 import type { ProjectSummary, ImportProgress } from '@clipcraft/media-engine';
-import type { Project, Track } from '@clipcraft/project-schema';
+import type { Project, Track, CaptionCue } from '@clipcraft/project-schema';
 import { readMedia, verifyMediaHash } from '../services/import-media';
 import type { AspectRatio, ClipId } from '@clipcraft/project-schema';
 import type { PlaybackState } from '@clipcraft/rendering';
@@ -62,6 +68,12 @@ export interface WorkspaceState {
   redo: () => void;
   addTrack: (kind: Track['kind']) => void;
   addAssetClip: (assetId: string) => void;
+  addText: (kind: 'text' | 'caption', text: string) => void;
+  captionImport: { name: string; cues: CaptionCue[]; quantized: number } | null;
+  prepareCaptionImport: (file: File) => Promise<void>;
+  commitCaptionImport: () => void;
+  cancelCaptionImport: () => void;
+  downloadCaptions: (format: 'srt' | 'vtt') => void;
   splitSelected: () => void;
   duplicateSelected: () => void;
   deleteSelected: () => void;
@@ -114,7 +126,8 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
     saver: Autosaver | null = null,
     initializing: Promise<void> | null = null,
     importJob: AbortController | null = null;
-  let pendingVideoOnly: File | null = null;
+  let pendingVideoOnly: File | null = null,
+    migrationPending = false;
   const date = () => new Date().toISOString();
   const uid = () => crypto.randomUUID();
   const store = createStore<WorkspaceState>()((set, get) => {
@@ -154,6 +167,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       );
     };
     const publish = () => {
+      migrationPending = false;
       const p = session.project;
       const s = sequenceOf(p);
       const failed = get().saveStatus === 'error';
@@ -197,7 +211,13 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
           'Save failed. Download your manifest and resolve the storage error before switching.',
         );
     };
-    const accept = async (p: Project, expected: number | null, dirty: boolean) => {
+    const accept = async (
+      p: Project,
+      expected: number | null,
+      dirty: boolean,
+      migrated = false,
+    ) => {
+      migrationPending = migrated && !dirty;
       const validated = validateProject(p);
       const missingAssets = await repository.missing(validated);
       pendingVideoOnly = null;
@@ -210,6 +230,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
         canRedo: false,
         selectedTimelineItem: null,
         importChoice: null,
+        captionImport: null,
         playbackUi: { status: 'paused', playheadFrame: 0, message: null },
         savedRevision: expected,
         saveStatus: dirty ? 'unsaved' : 'saved',
@@ -250,6 +271,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       importing: false,
       importProgress: null,
       importChoice: null,
+      captionImport: null,
       clearError: () => set({ error: null }),
       reportError: (message) => set({ error: message }),
       initialize: () => {
@@ -268,7 +290,8 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
             const selected = projects.find((p) => p.id === remembered) ?? projects[0];
             if (selected) {
               const loaded = await repository.load(selected.id);
-              await accept(loaded.project, loaded.storedRevision, false);
+              await accept(loaded.project, loaded.storedRevision, false, loaded.migrated);
+              if (loaded.warning) set({ error: loaded.warning });
             }
           }).finally(() => set({ ready: true }));
         }
@@ -310,15 +333,15 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
           const video = asset.streams.find((st) => st.kind === 'video'),
             audio = asset.streams.find((st) => st.kind === 'audio');
           const primary = video ?? audio;
-          if (!primary) throw new Error('Image placement is deferred.');
-          const duration = floorFrames(primary.duration, s.fps);
+          if (!primary && asset.kind !== 'image') throw new Error('Missing media stream.');
+          const duration = floorFrames(primary?.duration ?? rational(5), s.fps);
           if (duration < 1) throw new Error('Media is shorter than one timeline frame.');
           const commands: Command[] = [],
             clips = [];
           const group = video && audio ? uid() : null;
-          for (const stream of [video, audio])
-            if (stream) {
-              const kind = stream.kind === 'video' ? 'visual' : 'audio';
+          for (const stream of asset.kind === 'image' ? [null] : [video, audio])
+            if (stream || asset.kind === 'image') {
+              const kind = (stream?.kind ?? 'video') === 'video' ? 'visual' : 'audio';
               let track = s.tracks.find(
                 (t) =>
                   t.kind === kind &&
@@ -346,7 +369,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
               const c = makeClip(
                 uid(),
                 asset,
-                stream,
+                stream ?? null,
                 track.id,
                 get().playbackUi.playheadFrame,
                 duration,
@@ -371,6 +394,136 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
           if (execute(commands)) set({ selectedTimelineItem: clips[0]!.id });
         } catch (error) {
           set({ error: String(error) });
+        }
+      },
+      addText: (kind, text) => {
+        const seq = sequenceOf(session.project),
+          startFrame = get().playbackUi.playheadFrame;
+        const selected = seq.clips.find((c) => c.id === get().selectedTimelineItem);
+        const existing = kind === 'caption' && selected?.kind === 'caption' ? selected : null;
+        const group = existing?.captionGroupId ?? uid(),
+          trackId = existing?.trackId ?? uid(),
+          style = defaultTextStyle(seq.width, seq.height);
+        const commands: Command[] = [];
+        if (!existing)
+          commands.push({
+            type: 'addTrack',
+            track: {
+              id: trackId,
+              name: kind === 'text' ? 'Titles' : 'Captions',
+              kind: 'visual',
+              visible: true,
+              muted: false,
+              locked: false,
+              clipIds: [],
+            },
+          });
+        if (kind === 'caption' && !existing)
+          commands.push({ type: 'captionStyle', style: { id: group, style } });
+        const clip = makeTextClip(
+          uid(),
+          trackId,
+          startFrame,
+          Math.max(1, floorFrames(rational(3), seq.fps)),
+          text,
+          style,
+          kind === 'caption' ? group : undefined,
+        );
+        if (kind === 'caption')
+          clip.transform = { ...clip.transform, y: Math.round(seq.height * 0.3) };
+        commands.push({ type: 'insert', clips: [clip] });
+        if (execute(commands)) set({ selectedTimelineItem: clip.id });
+      },
+      prepareCaptionImport: (file) =>
+        guarded(async () => {
+          if (!get().ready || get().importing) throw new Error('Wait for project/media loading.');
+          if (file.size > 1024 ** 2) throw new Error('Caption file exceeds 1 MiB.');
+          const format = /\.vtt$/i.test(file.name)
+            ? 'vtt'
+            : /\.srt$/i.test(file.name)
+              ? 'srt'
+              : null;
+          if (!format) throw new Error('Choose a plain SRT or WebVTT file.');
+          const projectId = session.project.id;
+          const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
+          if (session.project.id !== projectId)
+            throw new Error('Project changed; choose the caption file again.');
+          const result = parseCaptions(text, format, sequenceOf(session.project).fps);
+          set({ captionImport: { name: file.name, ...result } });
+        }),
+      cancelCaptionImport: () => set({ captionImport: null }),
+      commitCaptionImport: () => {
+        const pending = get().captionImport;
+        if (!pending) return;
+        const seq = sequenceOf(session.project),
+          group = uid(),
+          trackId = uid(),
+          style = defaultTextStyle(seq.width, seq.height);
+        const clips = pending.cues.map((cue) => ({
+          ...makeTextClip(
+            uid(),
+            trackId,
+            cue.startFrame,
+            cue.durationFrames,
+            cue.text,
+            style,
+            group,
+          ),
+          transform: { ...defaultTransform(), y: Math.round(seq.height * 0.3) },
+        }));
+        if (
+          execute([
+            {
+              type: 'addTrack',
+              track: {
+                id: trackId,
+                name: 'Imported captions',
+                kind: 'visual',
+                visible: true,
+                muted: false,
+                locked: false,
+                clipIds: [],
+              },
+            },
+            { type: 'captionStyle', style: { id: group, style } },
+            { type: 'insert', clips },
+          ])
+        )
+          set({ captionImport: null, selectedTimelineItem: clips[0]!.id });
+      },
+      downloadCaptions: (format) => {
+        try {
+          const seq = sequenceOf(session.project),
+            cues = seq.clips.filter(
+              (c) =>
+                c.kind === 'caption' &&
+                c.enabled &&
+                seq.tracks.find((t) => t.id === c.trackId)!.visible,
+            );
+          const text = serializeCaptions(
+            cues.map((c) => ({
+              startFrame: c.startFrame,
+              durationFrames: c.durationFrames,
+              text: c.kind === 'caption' ? c.text : '',
+            })),
+            format,
+            seq.fps,
+          );
+          const url = URL.createObjectURL(
+              new Blob([text], {
+                type:
+                  format === 'srt'
+                    ? 'application/x-subrip;charset=utf-8'
+                    : 'text/vtt;charset=utf-8',
+              }),
+            ),
+            link = document.createElement('a');
+          link.href = url;
+          link.download = `clipcraft-captions.${format}`;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        } catch (error) {
+          set({ error: error instanceof Error ? error.message : String(error) });
         }
       },
       splitSelected: () => {
@@ -419,6 +572,14 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       save: () =>
         guarded(async () => {
           if (!saver) startSaver(null);
+          if (migrationPending) {
+            session = new EditorSession({
+              ...session.project,
+              revision: session.project.revision + 1,
+              updatedAt: date(),
+            });
+            publish();
+          }
           if (get().savedRevision === session.project.revision) return;
           set({ saveStatus: 'saving' });
           saver!.queue(session.project);
@@ -435,14 +596,15 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
         switchProject(async () => {
           await beforeSwitch();
           const loaded = await repository.load(id, recover);
-          await accept(loaded.project, loaded.storedRevision, loaded.recovered);
+          await accept(loaded.project, loaded.storedRevision, loaded.recovered, loaded.migrated);
           if (loaded.warning) set({ error: loaded.warning });
         }),
       reopenStored: () =>
         switchProject(async () => {
           if (get().importing) throw new Error('Cancel import first.');
           const loaded = await repository.load(session.project.id);
-          await accept(loaded.project, loaded.storedRevision, false);
+          await accept(loaded.project, loaded.storedRevision, false, loaded.migrated);
+          if (loaded.warning) set({ error: loaded.warning });
         }),
       restoreManifest: (text) =>
         switchProject(async () => {

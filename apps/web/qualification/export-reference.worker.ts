@@ -1,6 +1,15 @@
+import type { FontSetPort } from '@clipcraft/media-engine';
+import regular from '../src/assets/fonts/NotoSans-Regular.ttf?url';
+import bold from '../src/assets/fonts/NotoSans-Bold.ttf?url';
 import { LocalRepository, MediaDecoder } from '@clipcraft/media-engine';
 import type { PreviewMedia } from '@clipcraft/media-engine';
-import { compose, visualPlanAt, audioChunk } from '@clipcraft/rendering';
+import {
+  compose,
+  visualPlanAt,
+  visualImage,
+  audioChunk,
+  StaticVisuals,
+} from '@clipcraft/rendering';
 import { validateProject, sequenceOf, rational } from '@clipcraft/project-schema';
 const scope = self as unknown as {
   onmessage:
@@ -19,6 +28,13 @@ const scope = self as unknown as {
 scope.onmessage = async ({ data }) => {
   const repository = new LocalRepository(),
     decoder = new MediaDecoder('original');
+  const staticVisuals = new StaticVisuals(
+    { 'noto-sans-regular': regular, 'noto-sans-bold': bold },
+    (self as unknown as { fonts: FontSetPort }).fonts,
+    (a) => repository.resolveAsset(a),
+    Math.max(data.width, data.height),
+    true,
+  );
   try {
     if (data.frames.length > 12 || data.width * data.height > 160 * 160 || data.samples > 48000 * 6)
       throw new Error('Reference fixture exceeds lab bounds.');
@@ -31,6 +47,7 @@ scope.onmessage = async ({ data }) => {
       blobs.set(asset.id, blob);
     }
     const media: PreviewMedia = {
+      staticVisual: (p, id) => staticVisuals.visual(p, id),
       video: (a, s, t) => decoder.video(a, s, blobs.get(a.id)!, t),
       audio: (a, s, start, end) => decoder.audio(a, s, blobs.get(a.id)!, start, end),
       reset: () => decoder.dispose(),
@@ -46,7 +63,7 @@ scope.onmessage = async ({ data }) => {
         for (const layer of visualPlanAt(project, rational(frame, 30)))
           layers.push({
             clip: layer.clip,
-            image: await media.video(layer.asset, layer.stream, layer.time, project.revision),
+            image: await visualImage(project, layer, media),
           });
         compose(ctx, data.width, data.height, seq, layers);
         frames.push({ frame, rgba: ctx.getImageData(0, 0, data.width, data.height).data });
@@ -76,6 +93,7 @@ scope.onmessage = async ({ data }) => {
   } catch (error) {
     scope.postMessage({ ok: false, error: String(error) });
   } finally {
+    staticVisuals.dispose();
     decoder.dispose();
     repository.close();
   }

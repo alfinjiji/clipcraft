@@ -1,0 +1,113 @@
+{
+  "recordedDate": "2026-10-11",
+  "baseCommit": "316d3efda3543012847e1d0bb830b5e187b4d51f",
+  "branch": "feature/milestone-5-text-images-captions",
+  "native": {
+    "node": "24.13.1",
+    "npm": "11.8.0",
+    "chrome": "154.0.8037.97",
+    "ffmpeg": "6.1.1",
+    "tooling": 6,
+    "typecheck": "passed",
+    "lint": "passed",
+    "format": "passed",
+    "unitIntegration": 69,
+    "unitFiles": 16,
+    "productionBuild": "passed",
+    "developmentBrowser": 84,
+    "developmentMinutes": 9.9,
+    "productionBrowser": 84,
+    "productionMinutes": 4.7,
+    "skipped": 0,
+    "retries": 0
+  },
+  "docker": {
+    "status": "passed",
+    "node": "24.13.1",
+    "npm": "11.8.0",
+    "chrome": "156.0.8078.4",
+    "ffmpeg": "5.1.9",
+    "developmentImage": "passed",
+    "unitIntegration": 69,
+    "productionValidationImage": "passed (typecheck, lint/format, tooling 6, units 69, build)",
+    "developmentBrowser": 84,
+    "developmentMinutes": 8.9,
+    "productionBrowser": 84,
+    "productionMinutes": 4.3,
+    "skipped": 0,
+    "retries": 0,
+    "mixedFrameMaeMax255": 1.7513888888888889,
+    "pcmMeanAbsoluteError": 0.0027305497863981247,
+    "glyphReference": {
+      "actual": {
+        "left": 124,
+        "right": 193,
+        "top": 63,
+        "bottom": 72,
+        "count": 72
+      },
+      "expected": {
+        "left": 124,
+        "right": 193,
+        "top": 63,
+        "bottom": 72,
+        "count": 72
+      }
+    },
+    "launchHmr": {
+      "healthy": true,
+      "hmr": true,
+      "secureContext": true,
+      "opfs": true,
+      "clientChrome": "154.0.8037.97"
+    }
+  },
+  "mixedMedia": {
+    "clips": 10,
+    "videoLayers": 2,
+    "audioSources": 4,
+    "staticContents": [
+      "transformed alpha PNG",
+      "title",
+      "two captions"
+    ],
+    "independentFrameMae255": {
+      "0": 1.1765277777777778,
+      "14": 1.3632407407407408,
+      "15": 1.5464814814814816,
+      "29": 1.5434027777777777,
+      "30": 1.427337962962963,
+      "44": 1.6533796296296297,
+      "45": 1.6216666666666666,
+      "89": 1.1656712962962963
+    },
+    "frameMaeLimit255": 8,
+    "pcmMeanAbsoluteError": 0.0027305497778140533,
+    "pcmLimitStrict": 0.01
+  },
+  "independentGlyphReference": {
+    "actual": {
+      "left": 124,
+      "right": 193,
+      "top": 63,
+      "bottom": 70,
+      "count": 63
+    },
+    "expected": {
+      "left": 124,
+      "right": 193,
+      "top": 63,
+      "bottom": 70,
+      "count": 63
+    },
+    "canvasWidth": 318,
+    "canvasHeight": 178,
+    "coverageDifferenceLimitStrict": 0.05,
+    "boundsTolerancePixels": 3
+  },
+  "performanceReport": "MILESTONE_5_PERFORMANCE.json",
+  "screenshot": "screenshots/m5-static-workspace.png",
+  "sourceDigestSha256": "c2bc390c50f23ae8b1b0b6156b9b6b185b078cb91a0924962b16de2bcee46de3",
+  "sourceDigestMethod": "Sorted regular files recursively under apps/web/src, apps/web/qualification, packages, scripts, tests, excluding node_modules and extensions .mp4/.webm/.wav/.mp3; SHA256 concatenation of UTF8 relative path, NUL, file bytes, NUL. Documentation/config CI evidence is verified separately.",
+  "ci": "Not available before branch publication. Never infer remote success from local tests."
+}

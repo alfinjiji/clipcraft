@@ -1,7 +1,9 @@
 import { rational, compare, ZERO, ONE, frameTime, add, mul } from './time';
 import type { Rational } from './time';
 import { sequenceOf } from './model';
-import type { Project, Clip } from './model';
+import type { Project, Clip, TextStyle } from './model';
+import { BUNDLED_FONTS, isMediaClip } from './model';
+import { validateProject as validateLegacy } from './legacy-validation';
 export class ProjectError extends Error {
   constructor(
     public readonly path: string,
@@ -86,8 +88,60 @@ function walk(v: unknown, depth = 0) {
     }
   }
 }
+/** Plain, bounded text. Glyph coverage is checked against the actual bundled font before rendering. */
+export function validateText(value: unknown): asserts value is string {
+  str(value, 'text', 4000);
+  if (
+    Array.from(value).length > 2000 ||
+    value.split('\n').length > 16 ||
+    Array.from(value).some((c) => {
+      const n = c.codePointAt(0)!;
+      return (n < 32 && n !== 10) || n === 127;
+    })
+  )
+    fail('text', 'text exceeds 2000 code points/16 lines or contains unsupported controls');
+}
+export function validateTextStyle(value: unknown): asserts value is TextStyle {
+  const t = obj(value, 'textStyle', [
+    'fontId',
+    'fontHash',
+    'fontSize',
+    'boxWidth',
+    'boxHeight',
+    'align',
+    'fill',
+    'outlineWidth',
+    'outlineColor',
+    'background',
+  ]);
+  if (
+    typeof t.fontId !== 'string' ||
+    !Object.hasOwn(BUNDLED_FONTS, t.fontId) ||
+    t.fontHash !== BUNDLED_FONTS[t.fontId as keyof typeof BUNDLED_FONTS]
+  )
+    fail('font', 'missing or unsupported bundled font');
+  num(t.fontSize, 'fontSize', 8, 256);
+  num(t.boxWidth, 'boxWidth', 32, 8192);
+  num(t.boxHeight, 'boxHeight', 32, 8192);
+  choice(t.align, 'align', ['left', 'center', 'right']);
+  num(t.outlineWidth, 'outlineWidth', 0, 8);
+  for (const key of ['fill', 'outlineColor', 'background'])
+    if (
+      !(key === 'background' && t[key] === null) &&
+      (typeof t[key] !== 'string' || !/^#[a-fA-F0-9]{6}$/.test(t[key] as string))
+    )
+      fail(key, 'hex color required');
+}
 export function validateProject(value: unknown): Project {
   walk(value);
+  if (value && typeof value === 'object' && 'schemaVersion' in value && value.schemaVersion === 1) {
+    const old = validateLegacy(value);
+    return validateProject({
+      ...old,
+      schemaVersion: 2,
+      sequences: old.sequences.map((s) => ({ ...s, captionStyles: [] })),
+    });
+  }
   const p = obj(value, 'project', [
     'format',
     'schemaVersion',
@@ -102,7 +156,7 @@ export function validateProject(value: unknown): Project {
     'timelineSettings',
   ]);
   choice(p.format, 'format', ['clipcraft']);
-  choice(p.schemaVersion, 'schemaVersion', [1]);
+  choice(p.schemaVersion, 'schemaVersion', [2]);
   id(p.id, 'id');
   str(p.name, 'name');
   num(p.revision, 'revision', 0, Number.MAX_SAFE_INTEGER, true);
@@ -213,6 +267,7 @@ export function validateProject(value: unknown): Project {
       'trackOrder',
       'tracks',
       'clips',
+      'captionStyles',
     ]);
     id(s.id, 'sequence.id');
     str(s.name, 'sequence.name');
@@ -242,9 +297,18 @@ export function validateProject(value: unknown): Project {
       if (t.kind === 'visual' && t.muted !== false) fail('track', 'visual track cannot mute');
       if (t.kind === 'audio' && t.visible !== true) fail('track', 'audio track cannot hide');
     }
+    const styles = list(s.captionStyles, 'captionStyles', 16);
+    unique(styles, 'captionStyles');
+    for (const value of styles) {
+      const entry = obj(value, 'captionStyle', ['id', 'style']);
+      id(entry.id, 'captionStyle.id');
+      validateTextStyle(entry.style);
+    }
     const clips = list(s.clips, 'clips', 10000);
     unique(clips, 'clips');
     for (const cv of clips) {
+      const kind = cv && typeof cv === 'object' && 'kind' in cv ? cv.kind : undefined;
+      const textKind = kind === 'text' || kind === 'caption';
       const c = obj(cv, 'clip', [
         'id',
         'assetId',
@@ -260,16 +324,25 @@ export function validateProject(value: unknown): Project {
         'audio',
         'enabled',
         'linkGroupId',
+        ...(textKind ? ['text', kind === 'text' ? 'style' : 'captionGroupId'] : []),
       ]);
-      for (const k of ['id', 'assetId', 'trackId']) id(c[k], `clip.${k}`);
+      for (const k of ['id', 'trackId', ...(textKind ? [] : ['assetId'])]) id(c[k], `clip.${k}`);
       for (const k of ['streamId', 'linkGroupId']) if (c[k] !== null) id(c[k], k);
-      choice(c.kind, 'clip.kind', ['video', 'audio', 'image']);
+      choice(c.kind, 'clip.kind', ['video', 'audio', 'image', 'text', 'caption']);
       num(c.startFrame, 'startFrame', 0, Number.MAX_SAFE_INTEGER, true);
       num(c.durationFrames, 'durationFrames', 1, Number.MAX_SAFE_INTEGER, true);
-      rat(c.sourceIn, 'sourceIn');
-      rat(c.sourceOut, 'sourceOut');
-      rat(c.rate, 'rate', true);
-      if (compare(c.rate as Rational, ONE) !== 0) fail('rate', 'M2 supports normal rate only');
+      if (textKind) {
+        for (const key of ['assetId', 'streamId', 'sourceIn', 'sourceOut', 'rate', 'linkGroupId'])
+          if (c[key] !== null) fail(key, 'static text has no media reference or source time');
+        validateText(c.text);
+        if (kind === 'text') validateTextStyle(c.style);
+        else id(c.captionGroupId, 'captionGroupId');
+      } else {
+        rat(c.sourceIn, 'sourceIn');
+        rat(c.sourceOut, 'sourceOut');
+        rat(c.rate, 'rate', true);
+        if (compare(c.rate as Rational, ONE) !== 0) fail('rate', 'normal rate only');
+      }
       bool(c.enabled, 'enabled');
       const t = obj(c.transform, 'transform', [
         'x',
@@ -311,6 +384,16 @@ export function validateProject(value: unknown): Project {
     const t = s.tracks.find((t) => t.id === c.trackId);
     if (!t || !t.clipIds.includes(c.id)) fail(c.id, 'track reference missing');
     if ((c.kind === 'audio') !== (t.kind === 'audio')) fail(c.id, 'incompatible track');
+    if (!isMediaClip(c)) {
+      if (c.kind === 'caption' && !s.captionStyles.some((style) => style.id === c.captionGroupId))
+        fail(c.id, 'caption style missing');
+      if (
+        !Number.isSafeInteger(c.startFrame + c.durationFrames) ||
+        compare(frameTime(c.startFrame + c.durationFrames, s.fps), rational(86400)) > 0
+      )
+        fail(c.id, 'sequence exceeds 24 hours');
+      continue;
+    }
     const a = project.assets.find((a) => a.id === c.assetId);
     if (!a) fail(c.id, 'asset reference missing');
     const end = c.startFrame + c.durationFrames;
@@ -363,6 +446,7 @@ export function validateProject(value: unknown): Project {
     )
       fail(id, 'link must contain video/audio pair');
     const [a, b] = cs as [Clip, Clip];
+    if (!isMediaClip(a) || !isMediaClip(b)) fail(id, 'static text cannot link');
     if (
       a.assetId !== b.assetId ||
       a.startFrame !== b.startFrame ||

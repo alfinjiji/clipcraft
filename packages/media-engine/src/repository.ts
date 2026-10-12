@@ -44,6 +44,7 @@ export interface LoadedProject {
   project: Project;
   storedRevision: number;
   recovered: boolean;
+  migrated: boolean;
   warning: string | null;
 }
 const bindingKey = (asset: Asset) => `${asset.id}:${asset.hash}`;
@@ -135,7 +136,11 @@ export class LocalRepository {
         })(),
         storedRevision: row.revision,
         recovered: false,
-        warning: null,
+        migrated: JSON.parse(row.current).schemaVersion === 1,
+        warning:
+          JSON.parse(row.current).schemaVersion === 1
+            ? 'Version-1 project upgraded in memory. Save or edit to write version 2; older ClipCraft versions cannot open version 2.'
+            : null,
       };
     } catch (error) {
       if (!allowRecovery)
@@ -158,6 +163,7 @@ export class LocalRepository {
         project: { ...previous, revision: row.revision + 1 },
         storedRevision: row.revision,
         recovered: true,
+        migrated: JSON.parse(row.previous).schemaVersion === 1,
         warning:
           'Recovered prior snapshot. Corrupt bytes are preserved until the recovered revision is successfully saved.',
       };
