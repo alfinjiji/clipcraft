@@ -287,12 +287,15 @@ export class PlaybackController {
     }
   }
   async seek(frame: number) {
+    await this.seekFrame(frame, null);
+  }
+  private async seekFrame(frame: number, message: string | null) {
     if (this.disposed) return;
     this.cancel();
     const generation = this.generation;
     frame = Math.max(0, Math.min(extent(sequenceOf(this.project)), Math.round(frame)));
     this.anchor = frameTime(frame, sequenceOf(this.project).fps);
-    this.publish({ status: 'loading', playheadFrame: frame, message: null });
+    this.publish({ status: 'loading', playheadFrame: frame, message });
     void this.context?.suspend().catch(() => {});
     const start = performance.now();
     try {
@@ -327,7 +330,11 @@ export class PlaybackController {
       this.clearPrepared();
       this.lastPresented = -1;
       this.lastPrepared = -1;
-    } else void this.seek(this.state.playheadFrame);
+    } else {
+      // A delayed resize can follow an audio suspension. Redrawing the same
+      // cursor must retain its pause reason; an explicit seek still clears it.
+      void this.seekFrame(this.state.playheadFrame, this.state.message);
+    }
   }
   pause(message: string | null = null) {
     if (this.disposed) return;

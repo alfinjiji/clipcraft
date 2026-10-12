@@ -8,7 +8,7 @@ An original, free/open-source, local-first browser editor for creators: import â
 
 ## Current state
 
-- Current milestone: **M5 text/images/manual captions**, owner-approved implementation passes complete native/container local gates and real-media qualification; PR/CI and owner review are next. No M6.
+- Current milestone: **M5 text/images/manual captions**, published in [PR #10](https://github.com/alfinjiji/clipcraft/pull/10). Implementation and the preview-resize CI correction pass complete native/container local gates. Verify current required checks and obtain owner review. No M6.
 - Latest verified main: **`316d3efda3543012847e1d0bb830b5e187b4d51f`**, M4.1 PR #9 merge; native and Docker GitHub checks passed. Fresh pre-M5 native baseline passed install/static/build, 58 unit/integration and 73 development + 73 production browser tests, no skips/retries.
 - Active branch: **`feature/milestone-5-text-images-captions`**, isolated checkout. Preserve original main and historical worktrees. Determine current local tip with `git log -1 --format=%H`; do not confuse a local feature commit with verified merged main.
 - M0 architecture, M1 original workspace/qualification, M2 exact timeline/history/local snapshots, M3 native media/Canvas/Web Audio preview, M3.1 compatibility/large local I/O/playback fixes, M3.2 strict presentation freshness, and M4 immutable offline video/audio export are merged.
@@ -24,7 +24,7 @@ No AI model/backend/paid dependency is adopted. Future model weights need separa
 
 ## Approved next action and approval gates
 
-The owner-approved [M5 plan](MILESTONE_5_PLAN.md) and mandatory native/container/real-media validation are complete. [M5 evidence and risks](MILESTONE_5_STATUS.md), [PR description](MILESTONE_5_PR.md). The owner conditionally authorized commit/push and the PR to main titled `feat: M5 text, image overlays and captions`; validation now satisfies that gate. Inspect GitHub for this branch before creating a PR, update an existing PR instead of duplicating it, and inspect/fix/recheck its current CI. Publication/check status is available in the published PR and completion report; do not infer it from the pre-publication local evidence. Owner review and required checks remain necessary before merging. Never merge automatically.
+The owner-approved [M5 plan](MILESTONE_5_PLAN.md) and mandatory native/container/real-media validation are complete. [M5 evidence, CI correction and risks](MILESTONE_5_STATUS.md), [PR description](MILESTONE_5_PR.md). PR #10 is open against main. Its initial native production check failed when a delayed preview resize cleared the audio-suspension explanation. The correction retains that explanation during redraw and adds deterministic real-browser coverage; all 69 unit/integration and 84 development + 84 production browser tests pass natively and in Docker. The owner authorized normal commits/pushes to update this PR and verify CI. Inspect the current head's GitHub checks and present the result for owner review; local evidence is distinct from remote success. Owner review and required checks remain necessary before merging. Never merge automatically.
 
 M6 requires M5 approval/merge plus explicit implementation authorization. Future approved order remains M5, M6, M7, M8, M9, M10, M13, M11, M12, M14; see the master roadmap. Order alone is not implementation permission.
 
