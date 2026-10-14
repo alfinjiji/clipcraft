@@ -4,8 +4,12 @@
 
 Continue full M6 on `feature/milestone-6-effects-transitions`. Latest verified main is
 `81fd34049fda6970ca49cdac505785ab4ff30388`, merged M5 PR10 including its CI correction.
-Published draft [PR11](https://github.com/alfinjiji/clipcraft/pull/11) remains at
-`578ee5cb137e343cc78471e077d003af917f9fd6`. Full local changes are uncommitted.
+Implementation commit `3594d089b498da7da6895565d10351705e34e4b6` is committed and pushed.
+[PR11](https://github.com/alfinjiji/clipcraft/pull/11) now has title
+`feat: M6 transitions, filters and effects` and targets main. It remains draft while
+latest GitHub CI runs; inspect actual PR head/checks rather than assuming their outcome.
+Later documentation commits may update this handoff without changing the qualified
+runtime source hashes.
 GitHub API access now succeeds; do not assume the earlier authentication failure persists.
 
 The owner approved the original M6 plan and subsequent WebGL/adaptive/source-overlap/
@@ -50,11 +54,13 @@ now passes 6 tooling, 143 units in28 files, 99 development +99 production browse
 (6.1/4.0 minutes), type/lint/format/import boundaries/build. Final source hashes and
 measured stage distinctions are in APPLICATION_FINAL_PROVENANCE and LONG_PROVENANCE.
 Local review finds no dependency/Make/Docker/CI changes, credentials or generated media.
-The full feature commit/push/PR11 update and actual GitHub CI verification are the next
-authorized actions. Published head remains578ee5c until those operations complete.
+Commit/push/PR11 update are complete. The next authorized action is verifying current
+GitHub CI and fixing actual failures on this same branch. Initial implementation runs
+are38550732407 (PR) and38550726493 (push); both reached browser gates without an earlier
+failure. Later documentation commits trigger new CI; validate the actual latest head.
 
-All mandatory local gates now pass. Commit/push the feature branch and update
-existing PR11 to `feat: M6 transitions, filters and effects`, targeting main; verify CI
+All mandatory local gates pass. The feature branch is pushed and existing PR11 is
+updated to `feat: M6 transitions, filters and effects`, targeting main; verify CI
 and fix failures on the same branch. Never merge automatically or begin M7. A passing
 isolated capacity study or green historical CI does not establish full M6 completion.
 

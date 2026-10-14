@@ -6,7 +6,8 @@ The owner-approved source-raster refinement passes all four initial native/Docke
 matrices. Full M6 is now implemented locally on `feature/milestone-6-effects-transitions`:
 schema 3/migrations, transitions/fades, adjustments/blur/presets, inspector/timeline,
 history/persistence and shared adaptive preview/original-grid export. Latest main is
-`81fd340`; published draft PR11 remains at `578ee5c` until mandatory final checks pass.
+`81fd340`; implementation `3594d08` is pushed and PR11 is updated for full M6; latest CI/owner review
+remain the publication/merge gate.
 
 [Application evidence](MILESTONE_6_APPLICATION_STATUS.md) records current native
 143-unit qualification, real four-geometry effect exports and a completed native

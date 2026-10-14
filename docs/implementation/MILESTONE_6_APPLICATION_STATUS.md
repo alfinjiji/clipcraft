@@ -1,8 +1,10 @@
 # M6 application qualification — in progress
 
 Branch: `feature/milestone-6-effects-transitions`. Verified main: `81fd340` (M5 merged).
-Published head remains `578ee5c`, draft [PR #11](https://github.com/alfinjiji/clipcraft/pull/11).
-Full feature changes and the newer qualification evidence are local and uncommitted.
+Implementation `3594d089b498da7da6895565d10351705e34e4b6` is committed/pushed and
+[PR #11](https://github.com/alfinjiji/clipcraft/pull/11) is updated to the full feature title.
+Latest GitHub CI is in progress; keep owner review/explicit merge approval separate from
+local qualification. Documentation updates may add commits with unchanged runtime hashes.
 Do not claim completion, new GitHub CI, merge readiness or universal device support.
 
 ## Implemented local scope
@@ -267,3 +269,13 @@ and physical-device/browser/codec qualification limits remain disclosed.
 The authorized next action is commit/push/update existingPR11 targetingmain and verify
 GitHub CI, fixing any actual failure on the same branch. Local success is not remote CI
 success, owner review or permission to merge. Never merge automatically or beginM7.
+
+## Publication evidence
+
+Implementation3594d08 is pushed on the approved branch; PR11 targetsmain with the
+full15-section feature description and current file inventory. GitHub CLI's deprecated
+Projects classic query prevents its edit command, so the same PR is updated successfully
+through the supported GitHub REST PATCH API. No duplicate PR or merge is created.
+Initial push/PR CI runs38550726493/38550732407 are in progress; actual latest-head checks
+must finish before claiming remote success/readiness. The Codex artifact attachment tool
+was called but did not return an acknowledgment; the GitHub PR URL remains available.
