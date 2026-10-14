@@ -419,6 +419,8 @@ export class PlaybackController {
       await this.context.resume();
       if (this.context.state !== 'running')
         throw new Error('Audio is blocked by the browser. Press Play to enable it.');
+      await this.media.preparePlayback?.(this.project, frame);
+      if (!this.valid(generation)) return;
       await this.media.prepareStatic?.(
         this.project,
         Math.max(this.canvas.width, this.canvas.height),

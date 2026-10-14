@@ -56,9 +56,44 @@ interface Entry {
   audio: InputAudioTrack | null;
   origin: number;
 }
+/** Immutable purpose/bound: preview may downsample; original always keeps native pixels. */
+export function videoRasterDimensions(
+  width: number,
+  height: number,
+  purpose: 'preview' | 'original' = 'preview',
+  previewAxis = 960,
+) {
+  if (
+    !Number.isSafeInteger(previewAxis) ||
+    previewAxis < 1 ||
+    previewAxis > 960 ||
+    !Number.isSafeInteger(width) ||
+    !Number.isSafeInteger(height) ||
+    (purpose !== 'preview' && purpose !== 'original')
+  )
+    throw new Error('Invalid video raster dimensions, purpose or preview bound.');
+  checkVideoSize(width, height);
+  const scale = purpose === 'original' ? 1 : Math.min(1, previewAxis / Math.max(width, height));
+  return {
+    width: Math.max(1, Math.round(width * scale)),
+    height: Math.max(1, Math.round(height * scale)),
+  };
+}
 /** Called serially by the worker. Samples belong to this adapter; returned bitmaps/PCM to its caller. */
 export class MediaDecoder {
-  constructor(private readonly resolution: 'preview' | 'original' = 'preview') {}
+  constructor(
+    private readonly resolution: 'preview' | 'original' = 'preview',
+    private readonly previewRasterAxis = 960,
+    private readonly videoCacheBudget = 64 * 1024 ** 2,
+  ) {
+    videoRasterDimensions(1, 1, resolution, previewRasterAxis);
+    if (
+      !Number.isSafeInteger(videoCacheBudget) ||
+      videoCacheBudget < 4 * 1024 ** 2 ||
+      videoCacheBudget > 64 * 1024 ** 2
+    )
+      throw new Error('Invalid video-cache budget.');
+  }
   private entries = new Map<string, Entry>();
   private pcm = new Map<string, { blocks: PcmBlock[]; bytes: number }>();
   private images = new Map<string, { image: DecodedImage; bytes: number }>();
@@ -193,7 +228,9 @@ export class MediaDecoder {
         metadataOnly: true,
       });
       if (!packet) throw new Error('No presentation packet at the requested video time.');
-      const prefix = `${asset.id}:${asset.hash}:${stream.id}:`;
+      const rasterIdentity = this.resolution === 'original' ? 'native' : this.previewRasterAxis;
+      const prefix =
+        JSON.stringify([asset.id, asset.hash, stream.id, this.resolution, rasterIdentity]) + ':';
       const key = prefix + Math.round(packet.timestamp * 1e6);
       let cached = this.images.get(key);
       if (!cached) {
@@ -243,12 +280,14 @@ export class MediaDecoder {
                 throw new Error('Decoded PTS skipped the requested presentation packet.');
               continue;
             }
-            const scale =
-              this.resolution === 'original'
-                ? 1
-                : Math.min(1, 960 / Math.max(sample.displayWidth, sample.displayHeight));
-            const width = Math.max(1, Math.round(sample.displayWidth * scale)),
-              height = Math.max(1, Math.round(sample.displayHeight * scale));
+            const { width, height } = videoRasterDimensions(
+              sample.displayWidth,
+              sample.displayHeight,
+              this.resolution,
+              this.previewRasterAxis,
+            );
+            if (width * height * 4 > this.videoCacheBudget)
+              throw new Error('Decoded video frame exceeds its configured cache budget.');
             // Reuse one worker canvas/context instead of allocating a GPU surface for
             // every source frame. transferToImageBitmap gives each cache entry ownership.
             const canvas = (this.videoSurface ??= new OffscreenCanvas(width, height));
@@ -276,7 +315,7 @@ export class MediaDecoder {
               this.images.delete(imageKey);
             }
             while (
-              this.stats.cachedVideoBytes + bytes > 64 * 1024 * 1024 ||
+              this.stats.cachedVideoBytes + bytes > this.videoCacheBudget ||
               this.images.size >= 12
             ) {
               const oldest = this.images.entries().next().value;

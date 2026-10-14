@@ -1,10 +1,16 @@
+import { transitionWindow, transitionActive } from '@clipcraft/project-schema';
+import { selectedClipId } from '../../state/workspace-store';
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { PointerEvent } from 'react';
 import { sequenceOf, extent } from '@clipcraft/project-schema';
 import type { Clip } from '@clipcraft/project-schema';
 import { snapFrame, linkedClips, applyCommand } from '@clipcraft/editor-core';
 import type { Command } from '@clipcraft/editor-core';
-import { useWorkspace, WorkspaceContext } from '../../state/workspace-context';
+import {
+  useWorkspace,
+  useWorkspaceDocument,
+  WorkspaceContext,
+} from '../../state/workspace-context';
 interface Gesture {
   clipId: string;
   kind: 'move' | 'trimStart' | 'trimEnd';
@@ -13,8 +19,73 @@ interface Gesture {
   snap: number | null;
   valid: boolean;
 }
+/** Only transport markers subscribe to the clock; clip/transition DOM follows document edits. */
+function TimelineRuler({ horizon, ppf, end }: { horizon: number; ppf: number; end: number }) {
+  const frame = useWorkspace((s) => s.playbackUi.playheadFrame),
+    store = useContext(WorkspaceContext)!;
+  return (
+    <div className="ruler-row">
+      <span className="ruler-label">Frames</span>
+      <div
+        className="real-ruler"
+        aria-label="Seek timeline"
+        role="slider"
+        tabIndex={0}
+        aria-valuemin={0}
+        aria-valuemax={end}
+        aria-valuenow={frame}
+        onClick={(e) => {
+          const state = store.getState();
+          state.selectTimelineItem(null);
+          state.setPlayhead(
+            Math.round((e.clientX - e.currentTarget.getBoundingClientRect().left) / ppf),
+          );
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Home' || e.key === 'End') {
+            e.preventDefault();
+            store.getState().setPlayhead(e.key === 'Home' ? 0 : end);
+          }
+        }}
+      >
+        {Array.from({ length: Math.ceil(horizon / 30) + 1 }, (_, i) => (
+          <span key={i} style={{ left: i * 30 * ppf }}>
+            {i * 30}
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+function TimelinePlayhead({ ppf }: { ppf: number }) {
+  const frame = useWorkspace((s) => s.playbackUi.playheadFrame);
+  return (
+    <div
+      className="real-playhead"
+      style={{ left: 170 + frame * ppf }}
+      aria-label={`Playhead at frame ${frame}`}
+    />
+  );
+}
+function TimelineSeek({ end }: { end: number }) {
+  const frame = useWorkspace((s) => s.playbackUi.playheadFrame),
+    store = useContext(WorkspaceContext)!;
+  return (
+    <label>
+      Seek frame{' '}
+      <input
+        aria-label="Seek frame"
+        type="number"
+        min="0"
+        max={end}
+        value={frame}
+        onChange={(e) => store.getState().setPlayhead(Number(e.target.value))}
+      />
+    </label>
+  );
+}
 export function TimelinePanel() {
-  const state = useWorkspace((s) => s),
+  const state = useWorkspaceDocument(),
     store = useContext(WorkspaceContext)!;
   const s = sequenceOf(state.project);
   const [gesture, setGesture] = useState<Gesture | null>(null);
@@ -64,7 +135,7 @@ export function TimelinePanel() {
         e.preventDefault();
         const delta = (e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 10 : 1);
         const seq = sequenceOf(current.project),
-          c = seq.clips.find((c) => c.id === current.selectedTimelineItem);
+          c = seq.clips.find((c) => c.id === selectedClipId(current));
         if (c)
           current.execute({
             type: 'move',
@@ -83,11 +154,11 @@ export function TimelinePanel() {
   }, [store]);
   function zoomTo(zoom: number) {
     const left = scroll.current?.scrollLeft ?? 0;
-    const anchor = state.playbackUi.playheadFrame * ppf - left;
+    const frame = store.getState().playbackUi.playheadFrame,
+      anchor = frame * ppf - left;
     state.setTimelineZoom(zoom);
     requestAnimationFrame(() => {
-      if (scroll.current)
-        scroll.current.scrollLeft = (state.playbackUi.playheadFrame * 3 * zoom) / 100 - anchor;
+      if (scroll.current) scroll.current.scrollLeft = (frame * 3 * zoom) / 100 - anchor;
     });
   }
   function start(e: PointerEvent<HTMLButtonElement>, c: Clip, kind: Gesture['kind']) {
@@ -99,7 +170,8 @@ export function TimelinePanel() {
     el.focus();
     const initialX = e.clientX,
       initialScroll = scroll.current?.scrollLeft ?? 0,
-      revision = state.project.revision;
+      revision = state.project.revision,
+      playhead = store.getState().playbackUi.playheadFrame;
     let preview: Gesture | null = null;
     const members = linkedClips(s, c.id).map((x) => x.id);
     el.setPointerCapture(e.pointerId);
@@ -139,7 +211,7 @@ export function TimelinePanel() {
           s,
           raw,
           members,
-          state.playbackUi.playheadFrame,
+          playhead,
           ppf,
           state.project.timelineSettings.snapPixels,
           test,
@@ -195,14 +267,14 @@ export function TimelinePanel() {
         <div className="timeline-actions">
           <button onClick={() => state.addTrack('visual')}>Add video track</button>
           <button onClick={() => state.addTrack('audio')}>Add audio track</button>
-          <button disabled={!state.selectedTimelineItem} onClick={state.splitSelected}>
+          <button disabled={!selectedClipId(state)} onClick={state.splitSelected}>
             Split
           </button>
-          <button disabled={!state.selectedTimelineItem} onClick={state.duplicateSelected}>
+          <button disabled={!selectedClipId(state)} onClick={state.duplicateSelected}>
             Duplicate
           </button>
-          <button disabled={!state.selectedTimelineItem} onClick={state.deleteSelected}>
-            Delete clip
+          <button disabled={!state.timelineSelection} onClick={state.deleteSelected}>
+            {state.timelineSelection?.kind === 'transition' ? 'Delete transition' : 'Delete clip'}
           </button>
         </div>
         <div className="zoom-controls">
@@ -241,36 +313,7 @@ export function TimelinePanel() {
           data-testid="timeline-guide"
           style={{ width: width + 170 }}
         >
-          <div className="ruler-row">
-            <span className="ruler-label">Frames</span>
-            <div
-              className="real-ruler"
-              aria-label="Seek timeline"
-              role="slider"
-              tabIndex={0}
-              aria-valuemin={0}
-              aria-valuemax={extent(s)}
-              aria-valuenow={state.playbackUi.playheadFrame}
-              onClick={(e) => {
-                state.selectTimelineItem(null);
-                state.setPlayhead(
-                  Math.round((e.clientX - e.currentTarget.getBoundingClientRect().left) / ppf),
-                );
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Home' || e.key === 'End') {
-                  e.preventDefault();
-                  state.setPlayhead(e.key === 'Home' ? 0 : extent(s));
-                }
-              }}
-            >
-              {Array.from({ length: Math.ceil(horizon / 30) + 1 }, (_, i) => (
-                <span key={i} style={{ left: i * 30 * ppf }}>
-                  {i * 30}
-                </span>
-              ))}
-            </div>
-          </div>
+          <TimelineRuler horizon={horizon} ppf={ppf} end={extent(s)} />
           {s.trackOrder
             .slice()
             .reverse()
@@ -358,6 +401,36 @@ export function TimelinePanel() {
                     </div>
                   </div>
                   <div className="real-lane" data-track-id={id}>
+                    {s.transitions
+                      .filter((edge) => edge.trackId === id)
+                      .map((edge) => {
+                        const w = transitionWindow(s, edge),
+                          active = transitionActive(s, edge);
+                        return (
+                          <div
+                            key={edge.id}
+                            className={`timeline-transition ${active ? '' : 'inactive'}`}
+                          >
+                            <span
+                              className="transition-window"
+                              style={{ left: w.start * ppf, width: edge.durationFrames * ppf }}
+                            />
+                            <button
+                              className="transition-marker"
+                              style={{ left: w.cut * ppf - 12 }}
+                              aria-label={`Select ${edge.kind} transition at frame ${w.cut}`}
+                              aria-pressed={
+                                state.timelineSelection?.kind === 'transition' &&
+                                state.timelineSelection.id === edge.id
+                              }
+                              title={`${edge.kind} · ${edge.durationFrames} frames · window [${w.start}, ${w.end})${active ? '' : ' · inactive'}`}
+                              onClick={() => state.selectTransition(edge.id)}
+                            >
+                              ⇄
+                            </button>
+                          </div>
+                        );
+                      })}
                     {s.clips
                       .filter((c) => c.trackId === id)
                       .map((c) => {
@@ -372,7 +445,7 @@ export function TimelinePanel() {
                           };
                         return (
                           <div
-                            className={`timeline-clip ${state.selectedTimelineItem === c.id ? 'selected' : ''} ${!c.enabled ? 'clip-disabled' : ''} ${gesture?.clipId === c.id && !gesture.valid ? 'invalid-gesture' : ''}`}
+                            className={`timeline-clip ${selectedClipId(state) === c.id ? 'selected' : ''} ${!c.enabled ? 'clip-disabled' : ''} ${gesture?.clipId === c.id && !gesture.valid ? 'invalid-gesture' : ''}`}
                             data-testid="timeline-clip"
                             data-clip-id={c.id}
                             data-start={c.startFrame}
@@ -388,13 +461,20 @@ export function TimelinePanel() {
                             <button
                               className="clip-body"
                               aria-label={`Select ${asset.name} ${c.kind} clip`}
-                              aria-pressed={state.selectedTimelineItem === c.id}
+                              aria-pressed={selectedClipId(state) === c.id}
                               onClick={() => state.selectTimelineItem(c.id)}
                               onPointerDown={(e) => start(e, c, 'move')}
                             >
                               {asset.name}
                               <small>
                                 {c.durationFrames}f{c.linkGroupId ? ' · linked' : ''}
+                                {c.visualEffects &&
+                                Object.values(c.visualEffects).some((e) => e?.enabled)
+                                  ? ' · FX'
+                                  : c.visualEffects &&
+                                      Object.values(c.visualEffects).some((e) => e !== null)
+                                    ? ' · FX off'
+                                    : ''}
                                 {c.assetId !== null && state.missingAssets.includes(c.assetId)
                                   ? ' · missing'
                                   : ''}
@@ -444,11 +524,7 @@ export function TimelinePanel() {
                 </div>
               );
             })}
-          <div
-            className="real-playhead"
-            style={{ left: 170 + state.playbackUi.playheadFrame * ppf }}
-            aria-label={`Playhead at frame ${state.playbackUi.playheadFrame}`}
-          />
+          <TimelinePlayhead ppf={ppf} />
           {gesture?.snap !== null && gesture && (
             <div
               className="snap-indicator"
@@ -464,17 +540,7 @@ export function TimelinePanel() {
         {s.tracks.length === 0
           ? 'Add a track or import media to begin.'
           : 'Drag to move; handles trim; Alt disables snapping; Escape cancels.'}
-        <label>
-          Seek frame{' '}
-          <input
-            aria-label="Seek frame"
-            type="number"
-            min="0"
-            max={extent(s)}
-            value={state.playbackUi.playheadFrame}
-            onChange={(e) => state.setPlayhead(Number(e.target.value))}
-          />
-        </label>
+        <TimelineSeek end={extent(s)} />
         <span>S split · Delete · Ctrl/⌘ D duplicate · Ctrl/⌘ Z undo</span>
       </div>
     </section>

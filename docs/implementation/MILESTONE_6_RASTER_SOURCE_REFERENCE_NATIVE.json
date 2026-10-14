@@ -1,0 +1,463 @@
+{
+  "id": 1,
+  "cases": [
+    {
+      "kind": "original-ignores-preview-bound",
+      "width": 1920,
+      "height": 1080,
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      }
+    },
+    {
+      "kind": "existing-default-960",
+      "width": 960,
+      "height": 540,
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      }
+    },
+    {
+      "kind": "rgb-after-conversion-diagnostic",
+      "bound": {
+        "axis": 427,
+        "requestedAxis": 427,
+        "density": 0.2222222222222222,
+        "limited": false,
+        "width": 427,
+        "height": 240,
+        "bytes": 409920
+      },
+      "diff": {
+        "mean": 1.0720872365339578,
+        "maximum": 148
+      }
+    },
+    {
+      "kind": "preview-reference-diagnostic",
+      "bound": {
+        "axis": 427,
+        "requestedAxis": 427,
+        "density": 0.2222222222222222,
+        "limited": false,
+        "width": 427,
+        "height": 240,
+        "bytes": 409920
+      },
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "timestamp": 0.4666666666666667,
+      "originalTimestamp": 0.4666666666666667
+    },
+    {
+      "kind": "independent-original-native-frame-downscale",
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "rotation": 0,
+        "opacity": 1,
+        "crop": {
+          "left": 0,
+          "right": 0,
+          "top": 0,
+          "bottom": 0
+        },
+        "fit": "contain"
+      },
+      "bound": {
+        "axis": 427,
+        "requestedAxis": 427,
+        "density": 0.2222222222222222,
+        "limited": false,
+        "width": 427,
+        "height": 240,
+        "bytes": 409920
+      },
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "repeat": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "cacheHits": 1,
+      "timestamp": 0.4666666666666667
+    },
+    {
+      "kind": "rgb-after-conversion-diagnostic",
+      "bound": {
+        "axis": 427,
+        "requestedAxis": 427,
+        "density": 0.2222222222222222,
+        "limited": false,
+        "width": 427,
+        "height": 240,
+        "bytes": 409920
+      },
+      "diff": {
+        "mean": 1.0720872365339578,
+        "maximum": 148
+      }
+    },
+    {
+      "kind": "preview-reference-diagnostic",
+      "bound": {
+        "axis": 427,
+        "requestedAxis": 427,
+        "density": 0.2222222222222222,
+        "limited": false,
+        "width": 427,
+        "height": 240,
+        "bytes": 409920
+      },
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "timestamp": 0.4666666666666667,
+      "originalTimestamp": 0.4666666666666667
+    },
+    {
+      "kind": "independent-original-native-frame-downscale",
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "rotation": 0.5235987755982988,
+        "opacity": 1,
+        "crop": {
+          "left": 0,
+          "right": 0,
+          "top": 0,
+          "bottom": 0
+        },
+        "fit": "cover"
+      },
+      "bound": {
+        "axis": 427,
+        "requestedAxis": 427,
+        "density": 0.2222222222222222,
+        "limited": false,
+        "width": 427,
+        "height": 240,
+        "bytes": 409920
+      },
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "repeat": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "cacheHits": 1,
+      "timestamp": 0.4666666666666667
+    },
+    {
+      "kind": "rgb-after-conversion-diagnostic",
+      "bound": {
+        "axis": 854,
+        "requestedAxis": 854,
+        "density": 0.4444444444444444,
+        "limited": false,
+        "width": 854,
+        "height": 480,
+        "bytes": 1639680
+      },
+      "diff": {
+        "mean": 0.42323075234192037,
+        "maximum": 99
+      }
+    },
+    {
+      "kind": "preview-reference-diagnostic",
+      "bound": {
+        "axis": 854,
+        "requestedAxis": 854,
+        "density": 0.4444444444444444,
+        "limited": false,
+        "width": 854,
+        "height": 480,
+        "bytes": 1639680
+      },
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "timestamp": 0.4666666666666667,
+      "originalTimestamp": 0.4666666666666667
+    },
+    {
+      "kind": "independent-original-native-frame-downscale",
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "scaleX": 2,
+        "scaleY": 2,
+        "rotation": 0,
+        "opacity": 1,
+        "crop": {
+          "left": 0,
+          "right": 0,
+          "top": 0,
+          "bottom": 0
+        },
+        "fit": "contain"
+      },
+      "bound": {
+        "axis": 854,
+        "requestedAxis": 854,
+        "density": 0.4444444444444444,
+        "limited": false,
+        "width": 854,
+        "height": 480,
+        "bytes": 1639680
+      },
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "repeat": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "cacheHits": 1,
+      "timestamp": 0.4666666666666667
+    },
+    {
+      "kind": "rgb-after-conversion-diagnostic",
+      "bound": {
+        "axis": 854,
+        "requestedAxis": 854,
+        "density": 0.4444444444444444,
+        "limited": false,
+        "width": 854,
+        "height": 480,
+        "bytes": 1639680
+      },
+      "diff": {
+        "mean": 0.42323075234192037,
+        "maximum": 99
+      }
+    },
+    {
+      "kind": "preview-reference-diagnostic",
+      "bound": {
+        "axis": 854,
+        "requestedAxis": 854,
+        "density": 0.4444444444444444,
+        "limited": false,
+        "width": 854,
+        "height": 480,
+        "bytes": 1639680
+      },
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "timestamp": 0.4666666666666667,
+      "originalTimestamp": 0.4666666666666667
+    },
+    {
+      "kind": "independent-original-native-frame-downscale",
+      "transform": {
+        "x": 0,
+        "y": 0,
+        "scaleX": 1,
+        "scaleY": 1,
+        "rotation": 0,
+        "opacity": 1,
+        "crop": {
+          "left": 0.25,
+          "right": 0.25,
+          "top": 0,
+          "bottom": 0
+        },
+        "fit": "cover"
+      },
+      "bound": {
+        "axis": 854,
+        "requestedAxis": 854,
+        "density": 0.4444444444444444,
+        "limited": false,
+        "width": 854,
+        "height": 480,
+        "bytes": 1639680
+      },
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "repeat": {
+        "mean": 0,
+        "maximum": 0
+      },
+      "cacheHits": 1,
+      "timestamp": 0.4666666666666667
+    }
+  ],
+  "imagesOpened": 12,
+  "imagesClosed": 12,
+  "decoders": [
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 8294400,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 0
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 8294400,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 0
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 2073600,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 0
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 2073600,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 0
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 409920,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 1
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 409920,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 1
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 1639680,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 1
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 1639680,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 1
+    }
+  ]
+}

@@ -75,7 +75,14 @@ function setup(linked = false, fps = rational(30)): EditorSession {
   tracks[0]!.clipIds = ['clip'];
   const clips = [v];
   if (linked) {
-    const a = { ...v, id: 'audioClip', kind: 'audio' as const, trackId: 'audio', streamId: 'a' };
+    const a = {
+      ...v,
+      id: 'audioClip',
+      kind: 'audio' as const,
+      trackId: 'audio',
+      streamId: 'a',
+      visualEffects: null,
+    };
     v.linkGroupId = 'link';
     a.linkGroupId = 'link';
     clips.push(a);

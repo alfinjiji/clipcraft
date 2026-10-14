@@ -16,3 +16,11 @@ export * from './playback';
 export * from './export';
 export * from './text';
 export * from './static-visuals';
+
+export * from './visual-plan';
+
+export * from './effects/color';
+export * from './effects/cpu';
+export * from './effects/renderer';
+
+export * from './source-raster';

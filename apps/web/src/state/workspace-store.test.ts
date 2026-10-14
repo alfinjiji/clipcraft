@@ -4,7 +4,7 @@ describe('workspace state boundaries', () => {
   it('starts with an actual empty session and a single authoritative empty document and no simulated transport', () => {
     const s = createWorkspaceStore().getState();
     expect(s.project.name).toBe('Untitled project');
-    expect(s.selectedTimelineItem).toBeNull();
+    expect(s.timelineSelection).toBeNull();
     expect(s.playbackUi).toEqual({ status: 'paused', playheadFrame: 0, message: null });
     expect(s).not.toHaveProperty('clips');
     expect(s).not.toHaveProperty('tracks');
@@ -40,7 +40,7 @@ describe('workspace state boundaries', () => {
     a.getState().setPreviewScale('50');
     a.getState().selectTimelineItem('test-selection-id');
     expect(a.getState().settings).toEqual({ previewScale: '50' });
-    expect(b.getState().selectedTimelineItem).toBeNull();
+    expect(b.getState().timelineSelection).toBeNull();
     expect(b.getState().project.sequences[0]!.width).toBe(1920);
     expect(a.getState().project.sequences[0]!.width).toBe(1080);
     expect(a.getState().project.sequences[0]!.height).toBe(1920);

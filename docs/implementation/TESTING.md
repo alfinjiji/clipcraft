@@ -139,3 +139,74 @@ Only after an approved amendment passes its initial gate may the full original M
 The approved amendment is tested by `scripts/qualify-m6-webgl.mjs` and the isolated `m6-webgl-*` modules. One renderer feeds actual preview bitmap and VP9 encoder ingestion; shader/FBO/float-target support, independent <=1-channel CPU/analytical references, actual Canvas alpha upload, exact bitmap transfer, full canonical grids, crossfade/dissolve curves, radius-24 blur, repeated digests, context loss and owned resource release are exercised. Real files are independently decoded by FFmpeg at frames 0/4/8 with the unchanged <=8/255 mean-channel limit. See [current GPU status](MILESTONE_6_WEBGL_STATUS.md), native raw evidence and the Docker record.
 
 Seven pure tests add geometry/allocation rejection and analytical reference checks without replacing any of the nine CPU or sixty-nine original tests. Hardware classification must be supported by actual renderer/driver metadata; unrecognized renderers remain unknown. The current SwiftShader study fails throughput, so full feature work and changing-media/audio/lifecycle qualification remain stopped. Keep CPU failure JSON unchanged. When no GPU cloud host is provided, default qualification uses installed headed desktop Chrome on the user’s system GPU. Explicit `CLIPCRAFT_M6_GPU_ENVIRONMENT=native` or `docker` preserves pinned headless Chromium for cloud/CI reproduction; browser/headed overrides remain available. Follow [local qualification](../development/M6_LOCAL_GPU_QUALIFICATION.md) and retain actual renderer/driver/results. User-system GPU qualification is pending and cannot be inferred from cloud results. Use the same source/quality/thresholds; a different backend needs approval.
+
+
+## M6 accepted adaptive software qualification
+
+The later owner-approved [adaptive contract](MILESTONE_6_ADAPTIVE_ARCHITECTURE.md) explicitly permits approximate 540/360/240 short-edge preview grids while preserving original-resolution radius-24/30 FPS/5 or 8 Mbps export. `node scripts/qualify-m6-adaptive.mjs` runs one shared CPU/worker Canvas2D renderer in native or the existing Docker browser target; `CLIPCRAFT_M6_ADAPTIVE_ENVIRONMENT`, `CLIPCRAFT_M6_ADAPTIVE_REPORT` and `CLIPCRAFT_M6_ADAPTIVE_OUTPUT` select environment/report/output paths. It reuses `CLIPCRAFT_M6_MEDIA` and `CLIPCRAFT_BASE_URL` from earlier studies. Native cloud defaults to pinned headless Chromium; `user-system` explicitly selects headed installed Chrome. Keep media/output files outside Git and run performance without concurrent builds/tests.
+
+Thirteen adaptive tests retain independent adjustment/premultiplied pair/scene references, exact original tent equivalence including opaque fast paths, geometry/range bounds and cooperative cancellation/port cleanup. Total is 98 in 19 files (original 69 +CPU 9 +GPU 7 +adaptive 13); tooling remains 6. Frozen candidates use five warmups/twenty samples in seven modes. Tier selection requires actual changing-media pair/all-layer cohorts, five warmups/thirty samples per mode, with no processed video cache. Full-grid encoder ingestion generates nine real VP9 frames per geometry and independent FFmpeg errors, with no realtime-export throughput claim. Preserve all candidate failures, no-skips exits, unchanged >28.5 FPS/<=50 ms preview ping, <=1 uncompressed/<=8 decoded errors and 48/96/128 MiB allocation limits.
+
+[Current cloud results](MILESTONE_6_ADAPTIVE_STATUS.md) pass native but fail Docker changing-media capacity. Full feature/audio/sixty-second/lifecycle/device qualification remains pending; a [decode/render overlap amendment](MILESTONE_6_DECODE_PIPELINE_PROPOSAL.md) needs approval. Hardware-GPU diagnostics are a separate optional path and do not block this accepted software study. Earlier CPU/WebGL/owner hardware failures remain immutable evidence.
+
+
+## M6 approved bounded overlap qualification
+
+`node scripts/qualify-m6-overlap.mjs` uses the same owned fixtures and explicitly approximate preview grids with two bounded source workers and one shared CPU compositor/full export renderer. Set `CLIPCRAFT_M6_OVERLAP_ENVIRONMENT`, `CLIPCRAFT_M6_OVERLAP_REPORT`, `CLIPCRAFT_M6_OVERLAP_OUTPUT`; repeat twice natively and in Docker with separate report/output paths. Preserve every run/exit and candidate failure. Full-grid cases now enforce the unchanged <=50 ms target before and during real encoding; no realtime export FPS is asserted. Queue/cursor/bitmap/cache ownership is verified in each case, with <=16 MiB transfer/<=128 MiB combined inputs/<=64 MiB aggregate decoded-video cache in addition to 48/96 MiB renderer scratch.
+
+Seven new FrameLane tests retain backpressure, exact requested frame, active-lease/stale/late/cancel/disposal ownership, allocation rejection and long forward queue bounds. Total: 105 in 20 files plus 6 tooling. Four actual lifecycle cohorts per matrix compare five changing/seek frames against serial native selection, cancel preview/full encoding and reprepare. Two native/two Docker matrices finish, but native 1 layered landscape 1080p fails >28.5 FPS; [results](MILESTONE_6_OVERLAP_STATUS.md) preserve that failure and the next proposed refinement. No original assertions are weakened or replaced. Full audio/sixty-second/drop/concurrent/application/device gates are still pending.
+
+
+## Latest M6 source-raster gate
+
+Latest owner-approved source-raster refinement: [all four repeated native/Docker initial matrices pass](MILESTONE_6_RASTER_STATUS.md). Full M6 implementation may continue under the existing conditional approval, while complete application/audio/performance/resource gates remain mandatory before completion or merge-ready publication. The optional MediaDecoder bound preserves existing default 960 and original export pixels; earlier reports/contracts below remain historical evidence.
+
+Two native/two Docker initial matrices pass unchanged quality/frame/radius/resource/interaction thresholds; previous raw failures remain preserved. Current regression: 6 tooling, 111 unit/integration tests in 22 files, 84 development +84 production browser tests natively and in Docker. Full original M6 scope and subsequent changing-media/audio/long-session/application/performance validation remain required. Never automatically merge or begin M7.
+
+## Current M6 application qualification
+
+Full local implementation uses schema3 and one shared CPU renderer; historical
+prototype counts/source hashes above retain their original scope. Latest native
+units pass143 tests in28 files. Final full `make format-check check` and all Docker
+Make targets remain required after the latest source changes; record actual counts.
+The feature adds real editor workflows for migration, persistence/history, live
+intent, transitions/handles, calibration cancellation, capability errors, resource
+release and maximum-blur export cancellation. Four real-media export cases cover
+720p/1080p portrait/landscape, full-grid preview parity, all transition kinds,
+images/titles/captions, color/blur/fades, exact metadata and independent FFmpeg PCM.
+Shared hash witnesses prove parity; separate scalar/analytical/convolution/media
+references prove correctness. Do not call the shared witness an independent oracle.
+
+Run `scripts/qualify-m6-application.mjs` against an owned dev server with
+`CLIPCRAFT_BASE_URL`, `CLIPCRAFT_M6_WIDTH/HEIGHT` (1280×720,720×1280,1920×1080,1080×1920),
+`CLIPCRAFT_M6_SOURCE_A/B` (owned distinct three-second HD originals) and a unique
+`CLIPCRAFT_M6_APPLICATION_REPORT` outsideGit. Default runs actual sixty-second preview,
+concurrent export/playback, two1800-frame full exports, ten open/play/seek/cancel/switch
+cycles and independent FFmpeg output verification. Heavy software exports can take
+more than twenty minutes per profile; retain the existing thirty-minute study deadline
+and strict output/drop/freshness/responsiveness/cleanup assertions.
+`CLIPCRAFT_M6_PREVIEW_ONLY=1` is explicitly a preliminary preview-only cohort.
+`CLIPCRAFT_M6_TRANSITION_COHORT=1` replaces ordinary two-video layers with forty
+45-frame alternating real-source clips and39 cut transitions with real handles;
+image/title/changing captions and four original audio sources remain active.
+It is a separate representative workload, not a substitute for full export/lifecycle.
+
+Audit a completed full report with `node scripts/verify-m6-application-report.mjs PATH`.
+It requires actual successful full outputs/cycles and checks resource/producer/consumer/
+cache/port/decoder balances against the approved byte limits. It cannot validate an
+incomplete/preliminary report. Record post-GC heap and aggregate RSS changes separately;
+RSS includes shared pages and browser backing stores, not private native-memory proof.
+Do not run unrelated builds/tests during measured performance cohorts. Keep native,
+Docker, development/production and physical-device qualification distinct. Preserve all
+previous raw misses. No physical phone/GPU/thermal/battery/universal support claim follows
+from cloud software measurements. Current evidence: MILESTONE_6_APPLICATION_STATUS.md.
+
+Later scoped resource reproduction uses `CLIPCRAFT_M6_LIFECYCLE_ONLY=1` without
+`PREVIEW_ONLY`: ten actual cycles run, while long exports/concurrent preview remain
+explicitly unrun. Audit it with `verify-m6-application-report.mjs PATH --lifecycle-only`;
+that scope cannot satisfy the full application audit. Optional `CLIPCRAFT_M6_HEAP_SNAPSHOTS=1`
+writes main-heap snapshots for cycles0/5/9 outsideGit after pause/GC. Their instrumentation
+is diagnostic, not a throughput cohort or private/native/GPU measurement. The existing
+landscape720p effect export now also checks pixel invariance under valid opaque IDs that
+collided in delimiter-concatenated native cache keys; owned verified bindings are aliased
+only in the fixture, original bindings/bytes and all output assertions remain intact.

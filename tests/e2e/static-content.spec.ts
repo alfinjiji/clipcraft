@@ -83,7 +83,7 @@ test('real transparent PNG composition, transform/history, persistence and missi
   await page.getByRole('button', { name: 'Undo', exact: true }).click();
   await seek(page, 0);
   expect((await pixel(page, 0.25, 0.5))[0]).toBeGreaterThan(110);
-  await expect.poll(async () => (await stored(page)).schemaVersion).toBe(2);
+  await expect.poll(async () => (await stored(page)).schemaVersion).toBe(3);
   await page.reload();
   await seek(page, 0);
   expect((await pixel(page, 0.25, 0.5))[0]).toBeGreaterThan(110);
@@ -329,7 +329,7 @@ test('actual title/image/caption burn-in exports and independently decodes with 
     await rm(directory, { recursive: true, force: true });
   }
 });
-test('version-1 stored snapshots migrate in memory and persist version 2 only after explicit save', async ({
+test('version-1 stored snapshots migrate in memory and persist version 3 only after explicit save', async ({
   page,
 }) => {
   await page.goto('/');
@@ -349,6 +349,8 @@ test('version-1 stored snapshots migrate in memory and persist version 2 only af
               project = JSON.parse(row.current);
             project.schemaVersion = 1;
             delete project.sequences[0].captionStyles;
+            delete project.sequences[0].transitions;
+            for (const clip of project.sequences[0].clips) delete clip.visualEffects;
             store.put({ ...row, current: JSON.stringify(project) });
           };
           tx.oncomplete = () => {
@@ -368,11 +370,25 @@ test('version-1 stored snapshots migrate in memory and persist version 2 only af
   expect((await stored(page)).revision).toBe(legacy.revision);
   await page.getByText('Projects', { exact: true }).click();
   await page.getByRole('button', { name: 'Save project', exact: true }).click();
-  await expect.poll(async () => (await stored(page)).schemaVersion).toBe(2);
+  await expect.poll(async () => (await stored(page)).schemaVersion).toBe(3);
   const current = await stored(page);
   expect(current.assets).toEqual(legacy.assets);
   expect(current.revision).toBe(legacy.revision + 1);
-  expect(current.sequences[0]!.clips).toEqual(legacy.sequences[0]!.clips);
+  expect(
+    current.sequences[0]!.clips.map(({ visualEffects, ...clip }) => {
+      expect(visualEffects).toEqual({
+        preset: null,
+        brightness: null,
+        contrast: null,
+        saturation: null,
+        blur: null,
+        fadeIn: null,
+        fadeOut: null,
+      });
+      return clip;
+    }),
+  ).toEqual(legacy.sequences[0]!.clips);
+  expect(current.sequences[0]!.transitions).toEqual([]);
 });
 async function seekLegacy(page: Page) {
   await expect(page.locator('.preview-frame canvas')).toHaveAttribute('data-frame', '0');

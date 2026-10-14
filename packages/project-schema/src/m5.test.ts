@@ -17,10 +17,11 @@ it('validates v1 before migration and preserves identifiers, revisions and exact
   const old = createLegacy('old', 'seq', date);
   old.revision = 9;
   const current = parseProject(JSON.stringify(old));
-  expect(current.schemaVersion).toBe(2);
+  expect(current.schemaVersion).toBe(3);
   expect(current.revision).toBe(9);
-  const { captionStyles, ...seq } = sequenceOf(current);
+  const { captionStyles, transitions, ...seq } = sequenceOf(current);
   expect(captionStyles).toEqual([]);
+  expect(transitions).toEqual([]);
   expect(seq).toEqual(old.sequences[0]);
   expect(parseProject(serializeProject(current))).toEqual(current);
   expect(() => validateProject({ ...old, extra: 'unknown' })).toThrow('unknown');

@@ -12,8 +12,9 @@ export function useWorkspace<T>(selector: (state: WorkspaceState) => T): T {
 export function useWorkspaceDocument() {
   return useWorkspace(
     useShallow((state) => {
-      const { playbackUi, ...documentState } = state;
+      const { playbackUi, effectPreviewProject, ...documentState } = state;
       void playbackUi;
+      void effectPreviewProject;
       return documentState;
     }),
   );

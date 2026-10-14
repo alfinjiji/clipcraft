@@ -1,56 +1,220 @@
-# M6 rendering feasibility and local GPU qualification — draft PR
+# feat: M6 transitions, filters and effects
 
-The canonical CPU and WebGL2 software-GPU prototypes cannot meet M6's 30 FPS capacity requirement on the measured executor. This draft preserves the measurements and provides a desktop-Chrome qualification path so hardware feasibility can be established before implementing effects in the editor. The owner explicitly authorized committing, pushing and opening this qualification-only PR while hardware results are pending.
+This description updates existing PR11 from qualification evidence to the approved
+full M6 implementation. Mandatory native/Docker gates pass. GitHub CI is checked after
+publication; owner review and explicit merge approval remain required.
 
-**M6 is incomplete and this PR is not merge-ready.** Target: `main`; branch: `feature/milestone-6-effects-transitions`; verified base: `81fd34049fda6970ca49cdac505785ab4ff30388`. Title: `chore: M6 rendering feasibility and local GPU qualification`. Keep the PR draft. Never merge automatically or begin M7.
+## Summary and objective
 
-## Implementation and architecture
+Creators can add polish to real clips without changing original media or shifting the
+timeline: exact adjacent-cut transitions, visual fades, manual color/blur and presets
+apply through the same composition rules in preview and export. The original CPU/GPU
+studies could not sustain canonical real-time playback; the approved adaptive/source-
+raster refinements keep explicitly approximate playback and original-grid final output.
 
-- Isolated CPU worker prototype with reusable premultiplied buffers, exact tent-blur references, deterministic digests and bounded ownership.
-- One canonical WebGL2 renderer for actual preview bitmap transfer and direct WebCodecs/Mediabunny encoder ingestion. It probes worker OffscreenCanvas, WebGL2, `EXT_color_buffer_float`, shader/FBO validity, alpha/color behavior and disposal/context loss.
-- Encoded-sRGB brightness/contrast/saturation, radius-24 tent blur, crossfade/smooth-dissolve pair processing and layered video/image/title/caption diagnostics. These are lab operations, not delivered editor controls or project effects.
-- Default qualification uses installed headed desktop Chrome and the user's system GPU when no cloud GPU host is provided. Actual renderer/driver metadata is recorded; GPU selection remains the browser's responsibility. Explicit `native`/`docker` retains pinned headless Chromium. No forced GPU flags, CSS filters, alternate export renderer, new dependency or cloud service.
+## Implemented features
 
-Production editor/package code, schema v2, persistence/history, audio, Makefile/Dockerfile/manifests/lockfile/CI and original assertions are unchanged. Existing import-boundary checks exclude lab modules from the editor. Schema v3/migration, clip fades, fade-to-black, presets, timeline/inspector controls and full M6 editing/export remain pending.
+- Crossfade, smooth dissolve and fade-to-black, with exact durations, source handles,
+  enabled state, removal and ordered compositing at the existing cut.
+- Clip fade-in/out with retained ramp phase after split/trim and explicit edge reanchor.
+- Brightness/contrast −100…100, saturation 0…200, tent blur 0…24 sequence pixels; Warm,
+  Cool, Mono and Vivid presets with 0…100 intensity. Individual resets/toggles and reset
+  to original preserve trims/transforms/text/audio/original files.
+- Real inspector/library/timeline controls, active/disabled badges, transition selection,
+  undo/redo, save/reopen and validated backward compatibility.
+- Explicit Auto/Quality/Performance grids and original-quality paused inspection; shared
+  original-grid export, bounded workers/queues/cache/scratch and visible capability errors.
+- Live range intent changes real pixels without autosave/history; cancellation restores
+  the authoritative document and confirmation commits once.
 
-## Files and purpose
+## Architecture changes
 
-New files:
+Schema/core remain pure; media-engine owns decoding/storage/native lifetimes; rendering
+owns the one CPU preset/manual-color/tent/alpha/pair implementation; the app owns workers
+and UI transport. Preview source workers overlap native delivery with composition under
+one-ready/one-flight/one-consumer leases. Immutable contexts bind originals once; stale
+generations close outputs. No CSS filters, separate export algorithm, dependency, cloud
+upload/backend/service or mandatory GPU was introduced. No-effect/disabled/neutral
+projects retain the existing M4/M5 rendering path. Independent audio behavior is unchanged.
 
-- `apps/web/qualification/m6-cpu.ts`, `m6-cpu.test.ts`: CPU pixel prototype and nine independent convolution/analytical/resource tests.
-- `apps/web/qualification/m6-feasibility.ts`, `m6-feasibility.worker.ts`, `scripts/qualify-m6-feasibility.mjs`: CPU worker orchestration, original/static geometry and raw measurements.
-- `apps/web/qualification/m6-webgl-renderer.ts`, `m6-webgl-reference.ts`, `m6-webgl.test.ts`: shared GPU prototype, independent oracle and seven resource/reference tests.
-- `apps/web/qualification/m6-webgl.ts`, `m6-webgl.worker.ts`, `scripts/qualify-m6-webgl.mjs`: worker/bitmap/encoder flow and native/Docker/user-system runner with independent FFmpeg checks.
-- `docs/implementation/MILESTONE_6_PLAN.md`, `MILESTONE_6_REVISED_ARCHITECTURE.md`: approved effects/schema/timeline design and revised backend.
-- `docs/implementation/MILESTONE_6_STATUS.md`, `MILESTONE_6_WEBGL_STATUS.md`, `MILESTONE_6_PR.md`: findings and draft scope.
-- `docs/implementation/MILESTONE_6_FEASIBILITY.json`, `MILESTONE_6_WEBGL_NATIVE.json`, `MILESTONE_6_WEBGL_DOCKER.json`: intentional raw timings/capabilities/correctness/ownership evidence. CPU evidence remains byte-identical.
-- `docs/development/M6_LOCAL_GPU_QUALIFICATION.md`: prerequisites, owned fixture recipes, Chrome invocation and gates.
+The current decision is [ADR0015](../decisions/0015-adaptive-visual-effects.md).
+All original CPU/WebGL/owner/adaptive/overlap failures and measured source hashes remain
+preserved. Passed initial raster matrices activate the owner's full implementation
+approval; a prototype capacity pass alone is not application completion.
 
-Modified files: `AGENTS.md`/`docs/implementation/AI_HANDOFF.md` record the next authorized action; `docs/architecture/RENDERING.md` documents the isolated backend; `docs/implementation/TESTING.md` records qualification; `docs/roadmap/CREATOR_FIRST.md` records the dependency. Generated builds/media/logs, external source ZIP, proxy helpers and credentials are excluded.
+## Modified files and purpose
 
-## Validation and measured limits
+See the complete [file inventory](MILESTONE_6_FILES.md), with every modified/new path and
+its purpose. Modified groups include current schema validation/model/public exports,
+pure timeline edits, decoder raster/cache interfaces, migration warnings, composition/
+audio-clock/export integration, preview/export workers, workspace state, inspector/
+timeline/preview/media UI, styles, existing schema/store/static tests and current docs.
+Existing Makefile, Dockerfile, CI, dependencies and lockfile are unchanged.
 
-The fresh main baseline passed **before** prototypes: native `make setup format-check check`; Docker build/start/health/HMR/secure-context/OPFS/unit/production-validation/browser/shutdown. Each environment passed 6 tooling tests, original 69 unit/integration tests, 84 development +84 production browser tests, static checks/build and independent real-media pixel/PCM checks.
+## New files and purpose
 
-Prototype validation: native `make format-check test-tooling typecheck lint test build` and Docker `make docker-build-production` pass **6 tooling tests and 85 unit/integration tests in 18 files**, formatting/typecheck/lint/import boundaries/build. The 85 comprise 69 original +9 CPU +7 GPU tests. Native prototype checks are rerun for publication; CI runs the unchanged full native/Docker suites. Report CI outcomes separately after push.
+The inventory separates new schema descriptors/preserved v2 validation; core/schema/
+rendering/resource/source-lane tests; shared CPU/color/tent renderer and visual plan;
+geometry source sizing; production effect composition/source workers/ports; inspector/
+library/transition controls; real UI/export tests; qualification/reference runners;
+raw results/provenance; ADR/editing/status docs. Historical isolated lab helpers remain
+outside editor imports. Generated encoded media, build/log outputs, external archives,
+local proxy helpers and credentials are excluded.
 
-WebGL command: `CLIPCRAFT_M6_GPU_ENVIRONMENT=native node scripts/qualify-m6-webgl.mjs`; Docker runs the same source with `CLIPCRAFT_M6_GPU_ENVIRONMENT=docker`. Both exit 1 with **FAIL_INITIAL_GATE**, solely throughput at all four canonical geometries; 560 measured frames per environment. Blurred pairs sustain **0.92–1.00 FPS at 720p** and **0.37–0.42 FPS at 1080p**, below unchanged >28.5 FPS. Actual renderer: ANGLE Vulkan/SwiftShader Device (Subzero), SwANGLE 5.0.0, software with no physical GPU nodes. Chromium 156.0.8078.4, Playwright 1.64.0, Node 24.13.1/npm 11.8.0; native/Docker FFmpeg 7.1.5/5.1.9.
+## Timeline and rendering logic
 
-Independent uncompressed references pass with maximum channel error <=1/255, exact bitmap transfer and correct alpha. Eight real nine-frame VP9 video-only exports pass metadata/encoder/FFmpeg checks; maximum decoded mean-channel error **1.79165/255** versus unchanged <=8. This establishes isolated preview/encoder pixel transport, not full M6 timeline parity or audio synchronization. Each profile closes 177 output bitmaps, six source clones and all tracked GL/decoder/static resources. Injected context loss rejects rendering and releases resources; repeat digests match.
+A durationD window is `[cut−floor(D/2),cut+ceil(D/2))`, D≥2 and ≤two timeline seconds.
+Endpoints remain adjacent on one visual track; no ripple or implicit clip/sequence shift.
+Crossfade uses linear progress; dissolve uses `3p²−2p³`. Both require actual video
+leading/trailing handles. Fade-to-black samples only the ordinary spans and is exactly
+opaque black at the cut. Gaps/ordinary same-track overlaps do not synthesize transitions.
+Tracks above a pair stay above it. Hidden tracks/disabled endpoints make retained edges
+inactive; invalid adjacency/handles/window/fade/layer combinations reject atomically.
+A pair consumes two video contributions; the existing two-video/four-static limit applies.
 
-Maximum nominal scratch **89.23 MiB**, owned input **39.66 MiB**, below 96/128 MiB. Worker ping P95 <=9.6 ms. Sampled Chrome aggregate RSS peaks at **1089.39 MiB native /1053.89 MiB Docker**, including oracle/readback/encoder instrumentation and shared-page double counting; it is not production/native/GPU attribution or leak proof. Non-Linux RSS needs native instrumentation. Software GPU completion dominates latency; quality and thresholds are unchanged.
+Evaluation order is canonical geometry→preset/intensity→brightness/contrast/saturation→
+exact premultiplied tent blur with transparent-zero extension→opacity/clip fade→paired
+composite at trackz→scene→presentation/output conversion. Filter values use versioned
+encoded SDR math with documented half-up quantization. No effect leaks through Canvas
+state. Scratch is reused; only four byte-bounded static processed frames may be cached
+in approximate preview, and original-grid processed caches are disabled. Equivalent
+alpha-support work retains the full raster planes, kernel/radius and allocation ledger.
 
-## Manual hardware QA and remaining Definition of Done
+## Schema and migration behavior
 
-Check out this branch on the GPU-equipped desktop and follow `docs/development/M6_LOCAL_GPU_QUALIFICATION.md`. Generate the four original H.264 fixtures, run `make dev DEV_ARGS='--port 5273 --strictPort'`, then `node scripts/qualify-m6-webgl.mjs` in another terminal. Preserve the report, browser/GPU/driver and exit status. Installed Chrome, normal hardware graphics settings, display and GPU access are prerequisites. Default Chrome launch in this cloud executor fails before any frames run. No hardware browser/GPU, other browser, physical audio or universal codec support is claimed.
+Version3 adds fixed nullable versioned effect slots to visual clips (audio uses null) and
+sequence transition descriptors. Unknown fields/versions, invalid disabled values,
+references, ranges and overlapping windows remain errors. Validate the complete v1/v2
+document before adding neutral effects/empty edges in memory. Opening does not write;
+explicit save/edit writes 3 through existing CAS/prior snapshots, with an older-app warning.
+No storage-store upgrade, original-media rewrite, silent downgrade or corrupt-file repair.
+Undo/redo and restored copies use the same validated document contract.
 
-- [x] Preserved verified baseline and CPU/software-GPU failure evidence.
-- [x] Shared isolated renderer, independent references, real encoder ingestion, resource ledger and tracked cleanup.
-- [x] Local Chrome path and prototype checks without weakened assertions.
-- [ ] Hardware GPU initial feasibility passes all four profiles.
-- [ ] Full schema v3/transitions/fades/filters/presets/timeline/inspector/history/persistence implementation.
-- [ ] Changing-media, audio/PCM/synchronization, frame boundaries and complete preview/export parity.
-- [ ] Sixty-second transport, portrait/landscape performance, cancellation, concurrent export and repeated lifecycle/resource qualification.
-- [ ] Complete M6 native/Docker/browser/real-media gates, final documentation and merge-readiness review.
+## Preview/export parity verification
 
-Green CI validates existing behavior and prototype tests; it does not override the feasibility failure. Update this same draft branch/PR for subsequent authorized work rather than creating a duplicate.
+One production renderer is imported by preview composition and export workers. Adaptive
+playback is labelled approximate at 540/360/240 short edge, with geometry-derived source
+sizes and visible detail caps; original stills/export use original sources and the full
+sequence grid. Smaller output profiles resize the completed scene rather than changing
+sequence blur/filter math. Equal-grid parity is the contract, not equality between an
+approximate thumbnail and final pixels.
+
+Four real-media cases each compare12 full-grid actual preview hashes with original-grid
+witnesses, then independently FFmpeg-decode sampled exported pixels within≤8/255 mean
+error and stereo PCM withinRMSE<0.025. Shared witnesses establish parity; independent
+scalar/color/alpha/tent convolution and existing media/font references establish the
+separate algorithm/source correctness. All frame boundaries and all three transition
+kinds are represented. The measured short-case PCM RMSE is 0.00275722.
+
+## Test commands and results
+
+Fresh merged-main baseline was verified before integration. On the current source,
+Docker development/build/HMR/secure-context/OPFS/unit/production-validation gates pass:
+6 tooling, 143 unit/integration tests in 28 files, typecheck, lint, format/import boundaries
+and build. Full Docker browser recovery passes **99 development +99 production** tests
+(6.3/4.0 minutes). Development service shuts down with persistent volumes retained.
+The first vfs ENOSPC attempts and their nonzero statuses remain recorded; only verified
+unused task-owned images/cache were removed, without changing assertions.
+
+Current complete native recovery `make format-check check` passes **6 tooling, 143
+unit/integration tests in 28 files, 99 development +99 production browser tests**
+(6.1/4.0 minutes), typecheck, lint, format/import boundaries and build. Storage-invalidated
+attempts remain recorded; all gates are rerun successfully without skips/retries or
+weakened assertions. Existing native/Docker Make and CI contracts are retained.
+
+Application benchmarks use `scripts/qualify-m6-application.mjs` with explicit server,
+geometry, owned sources and unique report path. Completed reports are audited using
+`scripts/verify-m6-application-report.mjs`; preview-only and lifecycle-only supplements
+are explicitly scoped and cannot certify full outputs. Source hashes and stage limits
+are in `MILESTONE_6_APPLICATION_LONG_PROVENANCE.json` and
+`MILESTONE_6_APPLICATION_FINAL_PROVENANCE.json`.
+
+## Real-media validation
+
+Short outputs use real H.264/AAC and VP8/Opus sources, PNG/title/caption layers, maximum
+blur, all presets/manual adjustments, fades, opacity and15-frame edges at720p/1080p
+portrait/landscape. Actual export codecs/dimensions/frame counts/audio channels/rate are
+verified independently. Audio clip documents are unchanged. The completed native HD
+sixty-second study contains two 1800-frame VP9/Opus outputs with 2880000 audio samples;
+FFmpeg parses/decodes them. No partial staged file is reported as completed output.
+The separate completed Docker long study also has two independently decoded 1800-frame
+outputs. Final native and Docker real-media suites pass.
+
+## Performance and resource findings
+
+Current native sixty-second HD landscape preview drops 0.2778%; concurrent full effects
+export/playback drops 4.7778%, with zero underruns, <40 ms maximum software offset and
+17.1 ms worker pingP95. Revisited warm seekP95 is 74.8 ms; sampled presentation offsetP95
+is 12 ms. Each sixty-second720p/1080p output takes about1305 seconds/21.8 minutes (0.046×
+realtime): both evaluate the Full-HD sequence grid first. This is a substantial software
+export-speed limitation. Native cancellation acknowledgment is67.1 ms, stage cleanup
+7.0/118.4 ms and sampled aggregate Chrome peak 2151.3 MiB.
+
+Ten native real lifecycle cycles complete with balanced resource/lease/sample/cursor/
+bitmap/cache/font/port ownership and no forced cleanup. Full scratch 95.92 MiB, selected
+preview scratch 6.48 MiB, full input peak 31.70 MiB, extra transfer 2.35 MiB and full decoded
+cache peak 31.64 MiB remain within approved96/48/128/16/64 MiB bounds. Post-GC JS heap
+falls553836 bytes; aggregate RSS rises32.6 MiB. Keep RSS/native-memory limitations explicit.
+Docker portrait ordinary/concurrent drops are 0.8333%/3.3333%, zero underruns and
+16.2 ms ping P95. Its completed outputs take 1106.3/1098.2 seconds (about 18.4 minutes),
+with 14.8/9.7 ms stage cleanup and 66.6 ms cancellation acknowledgment.
+
+Final changing-transition sixty-second runs pass all four geometries in both environments:
+0.2778–1.0% native /0.5556–1.1111% Docker drops, no underruns and <40 ms offset. At most
+two active/idle source contexts are retained; both count toward cache/transfer diagnostics
+and release on context disposal. Warm seeks stay below 200 ms. The original 13.33% Docker
+transition miss is preserved; bounded context reuse removes repeated worker startup.
+Final ten-cycle audits also release all idle/active resources without forced termination.
+Main heap series contain warm-up steps then plateaus; retain first/last increases and
+RSS observations in application status rather than claiming private/native leak freedom.
+
+## Browser and codec limitations
+
+Recorded environment: Node24.13.1/npm11.8.0, Playwright1.64.0/Chromium156.0.8078.4,
+EPYC9V74 software cloud host; nativeFFmpeg7.1.5/Docker5.1.9. Docker browser tests use4GiB
+memory/1GiB shm. Actual GL probe is ANGLE Vulkan/SwiftShader, with no physical GPU;
+this identifies neither the CPU effects backend nor hardware codec acceleration.
+Worker Canvas2D/MessageChannel/WebCodecs, OPFS/Web Locks and runtime codec probes apply.
+Effects grids are bounded to 1920 axis/2073600 pixels. Qualified output is VP9/Opus;
+audible MP4 lacks AAC encoding on this host and VP8 remains excluded by prior fidelity
+failure. No silent codec/audio/quality substitute. Physical Android/iPhone/GPU/browser/
+thermal/battery/display timing, HDR/arbitrary camera/4K/long-project performance remain
+unqualified. The ten-minute/500-clip safety ceiling is not a speed guarantee.
+
+## Known risks and regressions
+
+GitHub CI must be verified after publication. Native/Docker regressions, changing-
+transition repetitions and meaningful cleanup/capability/source-ID regressions pass. Preserve first native long-export timeout,
+post-optimization5.5% concurrent miss and previous CPU/GPU/adaptive/overlap failures.
+Auto's initial capacity study takes several seconds and does not replace actual long
+playback. Cloud software performance does not establish phone support. Browser storage
+is evictable; backups/relink remain necessary. No automatic merge or M7 is authorized.
+
+## Manual QA instructions
+
+1. Start the pinned app, import owned video/audio/image and add a title/manual captions.
+   Confirm no upload/authentication requirement, real preview/audio and saved status.
+2. Apply every adjustment/preset, toggle and reset; drag a value to preview, Escape to
+   cancel, confirm once and Undo/Redo. Reopen and compare document/output behavior.
+3. Place two adjacent visual clips with actual video handles. Add each transition,
+   inspect start/cut/end, change duration/kind/enable, remove, undo/redo; verify no ripple.
+   Test gap/insufficient handles/locked tracks and read the explicit rejection.
+4. Add fades, split/trim, verify retained phase and deliberately reanchor. Add overlays
+   above/below the pair and inspect opacity/transform/crop/order.
+5. Compare Auto/Quality/Performance disclosure with full-quality paused inspection.
+   Export portrait/landscape720p/1080p, download/play and check captions/image/audio.
+   Cancel maximum effects, close/reopen Export and switch projects; verify cleanup/retry.
+6. Open a v1/v2 backup without changing it; check migration warning and explicit v3 save.
+   Keep the backup for older applications. Exercise keyboard controls/mobile-width UI.
+
+## Definition of Done checklist
+
+- [x] All four approved initial source-raster matrices pass; historical failures preserved.
+- [x] Full local effects/transitions/schema/UI/history/persistence/shared renderer scope.
+- [x] Independent references and real four-geometry native effect export/audio/parity cases.
+- [x] Completed native long preview/concurrent/two-full-export/ten-cycle resource study.
+- [x] Complete Docker long study/resource audit and final representative repetitions.
+- [x] Final native/Docker checks and meaningful cleanup/capability/source-ID regressions.
+- [x] Complete diff/credential/generated-artifact review and final documentation/provenance.
+- [ ] Commit/push/update existingPR11, actual GitHub CI verification/fixes and readiness review.
+- [ ] Owner review and explicit merge approval. Never automatically merge or startM7.

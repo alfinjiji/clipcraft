@@ -1,10 +1,11 @@
 import { useContext, useEffect, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
-import { PlaybackController, timecode } from '@clipcraft/rendering';
+import { PlaybackController, timecode, projectNeedsPixelRenderer } from '@clipcraft/rendering';
 import { Icon } from '../../components/Icon';
 import { useWorkspace, WorkspaceContext } from '../../state/workspace-context';
 import { sequenceOf, extent } from '@clipcraft/project-schema';
 import type { AspectRatio } from '@clipcraft/project-schema';
+import type { EffectsPreviewQuality } from '@clipcraft/media-engine';
 import type { WorkspaceState } from '../../state/workspace-store';
 import { WorkerPreviewMedia } from '../../services/preview-media';
 
@@ -13,6 +14,8 @@ export function PreviewPanel() {
     store = useContext(WorkspaceContext)!;
   const canvas = useRef<HTMLCanvasElement>(null),
     controller = useRef<PlaybackController | null>(null);
+  const media = useRef<WorkerPreviewMedia | null>(null);
+  const [effectsQuality, setEffectsQuality] = useState<EffectsPreviewQuality>('auto');
   const [capability] = useState(() =>
     typeof Worker === 'undefined' ||
     typeof AudioContext === 'undefined' ||
@@ -39,9 +42,11 @@ export function PreviewPanel() {
   useEffect(() => {
     if (!canvas.current) return;
     if (capability) return;
+    const source = new WorkerPreviewMedia();
+    media.current = source;
     const transport = new PlaybackController(
       store.getState().project,
-      new WorkerPreviewMedia(),
+      source,
       canvas.current,
       (playbackUi) => {
         store.getState().updatePlayback(playbackUi);
@@ -52,8 +57,14 @@ export function PreviewPanel() {
     void transport.seek(store.getState().playbackUi.playheadFrame);
     const unsubscribe = store.subscribe((next, previous) => {
       if (!next.ready && previous.ready) transport.pause('Project loading.');
-      if (next.project !== previous.project)
-        transport.setProject(next.project, next.playbackUi.playheadFrame);
+      if (
+        next.project !== previous.project ||
+        next.effectPreviewProject !== previous.effectPreviewProject
+      )
+        transport.setProject(
+          next.effectPreviewProject ?? next.project,
+          next.playbackUi.playheadFrame,
+        );
       else if (
         next.seekSerial !== previous.seekSerial ||
         next.missingAssets !== previous.missingAssets
@@ -81,6 +92,7 @@ export function PreviewPanel() {
       observer.disconnect();
       transport.dispose();
       controller.current = null;
+      media.current = null;
     };
   }, [store, capability]);
   const disabled = !end || !state.ready || !!capability;
@@ -108,6 +120,11 @@ export function PreviewPanel() {
         </div>
       </div>
       <div className="preview-stage">
+        {state.effectPreviewProject && (
+          <output aria-label="Temporary effect preview">
+            Editing preview · release or confirm to save; Escape cancels.
+          </output>
+        )}
         <div
           className={`preview-frame ratio-${ratio.replace(':', '-')} scale-${state.settings.previewScale}`}
           style={{ '--frame-ratio': seq.width / seq.height } as CSSProperties}
@@ -144,6 +161,51 @@ export function PreviewPanel() {
         {capability ??
           state.playbackUi.message ??
           (end ? state.playbackUi.status : 'Empty timeline')}
+      </div>
+      <div className="effects-preview-options">
+        <label>
+          Effects preview
+          <select
+            aria-label="Effects preview quality"
+            value={effectsQuality}
+            disabled={disabled}
+            onChange={(event) => {
+              const quality = event.target.value as EffectsPreviewQuality;
+              controller.current?.pause();
+              setEffectsQuality(quality);
+              media.current?.setEffectsQuality(quality);
+              void controller.current?.seek(store.getState().playbackUi.playheadFrame);
+            }}
+          >
+            <option value="auto">Auto</option>
+            <option value="quality">Quality · 540 short edge</option>
+            <option value="performance">Performance · 240 short edge</option>
+            {effectsQuality === 'full' && <option value="full">Full-quality still</option>}
+          </select>
+        </label>
+        <button
+          disabled={
+            disabled || seq.width * seq.height > 2073600 || Math.max(seq.width, seq.height) > 1920
+          }
+          onClick={() => {
+            controller.current?.pause();
+            setEffectsQuality('full');
+            media.current?.setEffectsQuality('full');
+            void controller.current?.seek(store.getState().playbackUi.playheadFrame);
+          }}
+        >
+          Inspect full quality
+        </button>
+        <output aria-label="Effects preview detail">
+          {decodedMetrics?.media.effects?.measuring
+            ? 'Measuring preview capacity…'
+            : effectsQuality === 'full'
+              ? `Full-quality still · ${seq.width} × ${seq.height}`
+              : projectNeedsPixelRenderer(state.effectPreviewProject ?? state.project) &&
+                  decodedMetrics?.media.effects?.grid
+                ? `${decodedMetrics.media.effects.grid.width} × ${decodedMetrics.media.effects.grid.height} · approximate${decodedMetrics.media.effects.sourceLimited ? ' · source detail capped' : ''}; export uses originals.`
+                : 'Editor preview; export uses originals.'}
+        </output>
       </div>
       {decodedMetrics && decodedMetrics.lastClippedSamples > 0 && (
         <span className="audio-clipping" role="status" aria-label="Audio clipping">
@@ -186,7 +248,13 @@ export function PreviewPanel() {
             onClick={() => {
               if (state.playbackUi.status === 'playing' || state.playbackUi.status === 'loading')
                 controller.current?.pause();
-              else void controller.current?.play();
+              else {
+                if (effectsQuality === 'full') {
+                  setEffectsQuality('auto');
+                  media.current?.setEffectsQuality('auto');
+                }
+                void controller.current?.play();
+              }
             }}
             className="play-button"
             title={

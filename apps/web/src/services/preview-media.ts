@@ -1,3 +1,5 @@
+import { WorkerEffectPreview } from './effect-preview';
+import { projectNeedsPixelRenderer } from '@clipcraft/rendering';
 import { WorkerStaticMedia } from './static-media';
 import { LocalRepository } from '@clipcraft/media-engine';
 import type {
@@ -5,15 +7,42 @@ import type {
   DecodeRequest,
   DecodeReply,
   DecoderStats,
+  EffectsPreviewQuality,
 } from '@clipcraft/media-engine';
 import type { Asset, Stream, Rational, Project } from '@clipcraft/project-schema';
 /** One bounded RPC worker per transport generation. Cancellation terminates native codec work. */
 export class WorkerPreviewMedia implements PreviewMedia {
+  private disposed = false;
+  private effects = new WorkerEffectPreview();
+  renderVisual(project: Project, time: Rational) {
+    if (this.disposed) throw new Error('Preview disposed.');
+    if (this.staticMedia.diagnostics().workers) this.staticMedia.reset();
+    return this.effects.render(project, time);
+  }
+  useCompleteComposition() {
+    return this.effects.quality === 'full';
+  }
+  async preparePlayback(project: Project, frame: number) {
+    if (projectNeedsPixelRenderer(project)) await this.effects.preparePlayback(project, frame);
+    else await this.effects.releaseContext();
+  }
+  setEffectsQuality(quality: EffectsPreviewQuality) {
+    this.effects.setQuality(quality);
+  }
+
   private staticMedia = new WorkerStaticMedia();
   prepareStatic(project: Project, maxAxis?: number) {
-    return this.staticMedia.prepare(project, maxAxis);
+    if (projectNeedsPixelRenderer(project) || this.useCompleteComposition())
+      return Promise.resolve();
+    const generation = this.generation;
+    return this.effects.releaseContext().then(() => {
+      if (this.disposed || generation !== this.generation)
+        throw new Error('Preview cancelled or disposed.');
+      return this.staticMedia.prepare(project, maxAxis);
+    });
   }
   staticVisual(project: Project, clipId: string, maxAxis?: number) {
+    if (this.disposed) throw new Error('Preview disposed.');
     return this.staticMedia.visual(project, clipId, maxAxis);
   }
   private worker: Worker | null = null;
@@ -56,6 +85,7 @@ export class WorkerPreviewMedia implements PreviewMedia {
     revision: number,
     payload: { kind: 'video'; time: Rational } | { kind: 'audio'; start: Rational; end: Rational },
   ): Promise<DecodeReply> {
+    if (this.disposed) throw new Error('Preview disposed.');
     const generation = this.generation;
     const key = `${asset.id}:${asset.hash}`;
     let blob = this.blobs.get(key);
@@ -95,6 +125,10 @@ export class WorkerPreviewMedia implements PreviewMedia {
     });
   }
   async video(asset: Asset, stream: Stream, time: Rational, revision: number) {
+    const generation = this.generation;
+    await this.effects.releaseContext();
+    if (this.disposed || generation !== this.generation)
+      throw new Error('Preview cancelled or disposed.');
     const reply = await this.request(asset, stream, revision, { kind: 'video', time });
     if (!reply.ok || reply.kind !== 'video') throw new Error('Unexpected video response.');
     return reply.image;
@@ -105,6 +139,7 @@ export class WorkerPreviewMedia implements PreviewMedia {
     return reply.blocks;
   }
   reset() {
+    this.effects.reset();
     this.staticMedia.reset();
     this.generation++;
     this.worker?.terminate();
@@ -120,8 +155,10 @@ export class WorkerPreviewMedia implements PreviewMedia {
     this.pending.clear();
   }
   dispose() {
+    this.disposed = true;
     this.reset();
     this.repository.close();
+    void this.effects.dispose();
   }
   diagnostics() {
     return {
@@ -130,6 +167,7 @@ export class WorkerPreviewMedia implements PreviewMedia {
       generation: this.generation,
       decoder: this.stats,
       static: this.staticMedia.diagnostics().stats ?? null,
+      effects: this.effects.diagnostics(),
     };
   }
 }

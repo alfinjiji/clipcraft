@@ -1,3 +1,5 @@
+import { neutralVisualEffects } from './effects';
+import type { VisualEffects, Transition } from './effects';
 import { ONE, ZERO, add, compare, frameTime, mul } from './time';
 import type { Rational } from './time';
 export interface Stream {
@@ -54,6 +56,7 @@ export interface MediaClip {
   rate: Rational;
   transform: Transform;
   audio: AudioProperties;
+  visualEffects: VisualEffects | null;
   enabled: boolean;
   linkGroupId: string | null;
 }
@@ -90,6 +93,7 @@ interface StaticTextBase {
   rate: null;
   transform: Transform;
   audio: AudioProperties;
+  visualEffects: VisualEffects | null;
   enabled: boolean;
   linkGroupId: null;
   text: string;
@@ -140,6 +144,7 @@ export function makeTextClip(
     linkGroupId: null,
     transform: defaultTransform(),
     audio: defaultAudio(),
+    visualEffects: neutralVisualEffects(),
     enabled: true,
   };
   return captionGroupId
@@ -171,10 +176,11 @@ export interface Sequence {
   tracks: Track[];
   clips: Clip[];
   captionStyles: CaptionStyle[];
+  transitions: Transition[];
 }
 export interface Project {
   format: 'clipcraft';
-  schemaVersion: 2;
+  schemaVersion: 3;
   id: string;
   name: string;
   revision: number;
@@ -209,7 +215,7 @@ export function createProject(
 ): Project {
   return {
     format: 'clipcraft',
-    schemaVersion: 2,
+    schemaVersion: 3,
     id,
     name,
     revision: 0,
@@ -232,6 +238,7 @@ export function createProject(
         tracks: [],
         clips: [],
         captionStyles: [],
+        transitions: [],
       },
     ],
     timelineSettings: { snapping: true, snapPixels: 8 },
@@ -271,6 +278,7 @@ export function makeClip(
     rate: ONE,
     transform: defaultTransform(),
     audio: defaultAudio(),
+    visualEffects: stream?.kind === 'audio' ? null : neutralVisualEffects(),
     enabled: true,
     linkGroupId: null,
   };

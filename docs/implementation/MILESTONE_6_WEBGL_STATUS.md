@@ -1,8 +1,12 @@
 # M6 WebGL2 feasibility — software-GPU throughput failure
 
+Latest owner-approved source-raster refinement: [all four repeated native/Docker initial matrices pass](MILESTONE_6_RASTER_STATUS.md). Full M6 implementation may continue under the existing conditional approval, while complete application/audio/performance/resource gates remain mandatory before completion or merge-ready publication. The optional MediaDecoder bound preserves existing default 960 and original export pixels; earlier reports/contracts below remain historical evidence.
+
 Status: **full M6 implementation remains stopped at its mandatory feasibility gate**. The owner approved the revised WebGL2 architecture, conditional on correctness, resources and performance. The isolated prototype works through shared preview/encoder paths but cannot meet throughput on this executor's software GPU. Native and Docker evidence are recorded below; the owner subsequently authorized committing/pushing the isolated prototype/evidence and creating a **draft qualification PR** while hardware measurements are pending. This does not authorize full implementation or merge-ready publication. Branch remains `feature/milestone-6-effects-transitions`, verified base `81fd34049fda6970ca49cdac505785ab4ff30388`; [PR scope](MILESTONE_6_PR.md).
 
 The previous complete main baseline and [CPU failure evidence](MILESTONE_6_FEASIBILITY.json) are preserved. CPU evidence SHA-256 remains `129bdd0f2695779f8affaac7842aeb9c8c6f40b6a27522be08529a0537e28acd`. [CPU-stage status](MILESTONE_6_STATUS.md) retains its original figures. This report supersedes its next-action gate, not its measurements.
+
+Subsequent owner desktop evidence: [Ubuntu Intel UHD 630 study](MILESTONE_6_LOCAL_GPU_STATUS.md) also fails throughput in all four profiles, despite actual hardware acceleration and passed correctness/export/resource/cleanup checks. NVIDIA GTX 1050 3 GB Max-Q is present but was not used by Chrome or the workers. That GPU's driver/offload investigation remains optional. The owner later accepted [adaptive software preview and full-quality export](MILESTONE_6_ADAPTIVE_ARCHITECTURE.md); [cloud results](MILESTONE_6_ADAPTIVE_STATUS.md) pass native but fail Docker changing-media capacity. Full implementation stays stopped; review the proposed bounded decode/render overlap before another amendment. Hardware evidence is not a prerequisite for the accepted software study.
 
 ## Isolated implementation and capability evidence
 

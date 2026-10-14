@@ -1,5 +1,9 @@
 # M6 revised rendering architecture — approved subject to feasibility
 
+Latest owner-approved source-raster refinement: [all four repeated native/Docker initial matrices pass](MILESTONE_6_RASTER_STATUS.md). Full M6 implementation may continue under the existing conditional approval, while complete application/audio/performance/resource gates remain mandatory before completion or merge-ready publication. The optional MediaDecoder bound preserves existing default 960 and original export pixels; earlier reports/contracts below remain historical evidence.
+
+Later amendment: the owner accepted [adaptive software preview/full-quality export](MILESTONE_6_ADAPTIVE_ARCHITECTURE.md). Its [cloud study](MILESTONE_6_ADAPTIVE_STATUS.md) passes native but fails mandatory Docker changing-media capacity. This document preserves the earlier canonical WebGL2 design and failure evidence; it is not a claim that either backend is production-qualified.
+
 Status: **owner-approved WebGL2 amendment; full implementation is stopped at software-GPU feasibility**. The owner subsequently approved the shared canonical WebGL2 study and conditional full M6 scope. The isolated GPU prototype passes pixel/transfer/encoder/resource checks but fails throughput on SwiftShader; see [current WebGL2 evidence](MILESTONE_6_WEBGL_STATUS.md). The original [CPU plan](MILESTONE_6_PLAN.md) and [CPU failure](MILESTONE_6_STATUS.md) remain historical evidence. No schema v3, effects UI or full M6 feature is implemented.
 
 ## Why amend the backend

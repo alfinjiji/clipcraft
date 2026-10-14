@@ -1,0 +1,42 @@
+{
+  "scope": "Uncommitted isolated adaptive qualification, not full M6. All final native/Docker source modules are unchanged since measured runs.",
+  "gitHead": "578ee5cb137e343cc78471e077d003af917f9fd6",
+  "verifiedMain": "81fd34049fda6970ca49cdac505785ab4ff30388",
+  "sourceSha256": {
+    "apps/web/qualification/m6-adaptive-renderer.ts": "24bffbab7085ce92f3afa14f487c288f1a0b14a231cdffb6dfc15c0be6d6c51b",
+    "apps/web/qualification/m6-cooperative-tent.ts": "615fe03885adfdb669581cabdaf19d00ecfe6a1e384e742c0cab2f54c217fc91",
+    "apps/web/qualification/m6-adaptive.worker.ts": "9a6e454ca823151b5c01f6b3710de6c94bb863e608734ba3833fe1e42ec2b73b",
+    "apps/web/qualification/m6-adaptive.ts": "bc2e8c293126fbffdf476e539289496464ddfe83e658d9400f65ae49b3d73b92",
+    "apps/web/qualification/m6-adaptive.test.ts": "8f3d3ce454f433daf6c598df1b1ad5cfea562724abc22ce5e99d4e39b51e6d40",
+    "scripts/qualify-m6-adaptive.mjs": "acc7b2635f902db8fe9c2d0df523e848d59b7dbbe2cedb0a427b638dcec6a251"
+  },
+  "rawReportSha256": {
+    "MILESTONE_6_ADAPTIVE_STAGE_PROFILE.json": "d3790affdd8fe6c040a32006fe73ceedbd65f48b503e25049a004fab67dc3182",
+    "MILESTONE_6_ADAPTIVE_NATIVE.json": "a2bd686008fbf72cdd0e255c8f3e5bd425cdbce7b25f312fe7b78b3f180fe91d",
+    "MILESTONE_6_ADAPTIVE_SCALED_INPUTS_NATIVE.json": "7e1516b25f0fd826f366875bd22650f1db85759d7426e6e50913a1a94646eeb2",
+    "MILESTONE_6_ADAPTIVE_ORIGINAL_INPUTS.json": "288765824b9aec349def47653f5277950421df364038929380474444db3473f2",
+    "MILESTONE_6_ADAPTIVE_DOCKER.json": "c06c319b532381b475d7762266a33799e07c2fa1182bbc899c1eef6ef5d3efaf",
+    "MILESTONE_6_ADAPTIVE_SCALED_INPUTS_DOCKER.json": "c8459ca4db2f1c93b0489e0cf2cdacceeb80c32b4d11362750de18dbdd50e9a3"
+  },
+  "dockerBrowserImage": "e32b25ae3fa01513784946acffe0380216889c235b05d366e0d9dee843d2f90c",
+  "dockerValidationImage": "21c8d219124e7608ecb579d369cfe0fc82f2f1b5e2af293345d26edc41baa811",
+  "validation": {
+    "native": "make format-check test-tooling typecheck lint test build",
+    "docker": "make docker-build-production DOCKER=/workspace/clipcraft-m6-docker",
+    "tooling": 6,
+    "unitIntegration": 98,
+    "testFiles": 19
+  },
+  "nativeOutcome": "PASS_ADAPTIVE_INITIAL_GATE",
+  "dockerOutcome": "FAIL_ADAPTIVE_INITIAL_GATE",
+  "originalInputSourceHashes": {
+    "rawSha256": "288765824b9aec349def47653f5277950421df364038929380474444db3473f2",
+    "stage": "Failed adaptive study with original-size preview inputs; not a passing canonical preview result.",
+    "rendererSources": {
+      "apps/web/qualification/m6-adaptive-renderer.ts": "09b9b862ffde271d3e02eb4ad46746db149ebb9cd0a2d2efcdb536875c816e72",
+      "apps/web/qualification/m6-adaptive.worker.ts": "bdbe80541e5cb05fdce9668b556ae22576d8772aa5003a9bd77234cb1dbfa664",
+      "apps/web/qualification/m6-adaptive.ts": "bc2e8c293126fbffdf476e539289496464ddfe83e658d9400f65ae49b3d73b92",
+      "apps/web/qualification/m6-cooperative-tent.ts": "33984fa1c983ca011d6053ce681ff4b7a312ef5b5f6f9c68dd89fa1ea26bb6dd"
+    }
+  }
+}

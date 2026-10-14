@@ -8,6 +8,8 @@ import {
   sub,
   normalizeProjectName,
   isMediaClip,
+  neutralVisualEffects,
+  shiftFadePhase,
 } from '@clipcraft/project-schema';
 import type {
   Project,
@@ -19,8 +21,27 @@ import type {
   AudioProperties,
   TextStyle,
   CaptionStyle,
+  VisualEffects,
+  EffectSlot,
+  Transition,
 } from '@clipcraft/project-schema';
+type SetVisualEffect = {
+  [K in EffectSlot]: {
+    type: 'setVisualEffect';
+    clipId: string;
+    slot: K;
+    effect: VisualEffects[K];
+  };
+}[EffectSlot];
 export type Command =
+  | SetVisualEffect
+  | { type: 'setVisualEffects'; clipId: string; effects: VisualEffects }
+  | { type: 'toggleVisualEffect'; clipId: string; slot: EffectSlot; enabled: boolean }
+  | { type: 'resetVisualEffects'; clipId: string; slot?: EffectSlot }
+  | { type: 'setClipFade'; clipId: string; slot: 'fadeIn' | 'fadeOut'; durationFrames: number }
+  | { type: 'setTransition'; transition: Transition }
+  | { type: 'toggleTransition'; transitionId: string; enabled: boolean }
+  | { type: 'removeTransition'; transitionId: string }
   | { type: 'setText'; clipId: string; text: string; style?: TextStyle }
   | { type: 'captionStyle'; style: CaptionStyle }
   | { type: 'rename'; name: string }
@@ -100,7 +121,7 @@ export function applyCommand(
   date: string,
 ): EditResult | EditFailure {
   try {
-    validateProject(project);
+    project = validateProject(project);
     let s = sequenceOf(project),
       assets = project.assets,
       name = project.name;
@@ -114,6 +135,77 @@ export function applyCommand(
       s = rebuilt(s, [...s.clips.filter((c) => !ids.has(c.id)), ...cs]);
     };
     switch (command.type) {
+      case 'setVisualEffect':
+      case 'setVisualEffects':
+      case 'toggleVisualEffect':
+      case 'resetVisualEffects':
+      case 'setClipFade': {
+        const clip = s.clips.find((c) => c.id === command.clipId);
+        assert(clip && clip.kind !== 'audio', 'Select a visual clip for effects.');
+        editable(s, [clip]);
+        let effects = clip.visualEffects!;
+        if (command.type === 'setVisualEffect')
+          effects = { ...effects, [command.slot]: structuredClone(command.effect) };
+        else if (command.type === 'setVisualEffects') effects = structuredClone(command.effects);
+        else if (command.type === 'resetVisualEffects')
+          effects = command.slot ? { ...effects, [command.slot]: null } : neutralVisualEffects();
+        else if (command.type === 'toggleVisualEffect') {
+          const value = effects[command.slot];
+          assert(value, 'Add the effect before toggling it.');
+          effects = { ...effects, [command.slot]: { ...value, enabled: command.enabled } };
+        } else {
+          assert(
+            Number.isSafeInteger(command.durationFrames) &&
+              command.durationFrames >= 1 &&
+              command.durationFrames <= clip.durationFrames,
+            'Fade duration must fit the clip.',
+          );
+          effects = {
+            ...effects,
+            [command.slot]: {
+              version: 1,
+              enabled: true,
+              startFrame:
+                command.slot === 'fadeIn' ? 0 : clip.durationFrames - command.durationFrames,
+              durationFrames: command.durationFrames,
+            },
+          };
+        }
+        replace([{ ...clip, visualEffects: effects }]);
+        break;
+      }
+      case 'setTransition':
+      case 'toggleTransition':
+      case 'removeTransition': {
+        const edge =
+          command.type === 'setTransition'
+            ? command.transition
+            : s.transitions.find((t) => t.id === command.transitionId);
+        assert(edge, 'Transition no longer exists.');
+        const endpoints = s.clips.filter((c) => c.id === edge.fromClipId || c.id === edge.toClipId);
+        assert(endpoints.length === 2, 'Transition needs two visual endpoints.');
+        editable(s, endpoints);
+        const old = s.transitions.find((t) => t.id === edge.id);
+        if (old)
+          editable(
+            s,
+            s.clips.filter((c) => c.id === old.fromClipId || c.id === old.toClipId),
+          );
+        s = {
+          ...s,
+          transitions:
+            command.type === 'removeTransition'
+              ? s.transitions.filter((t) => t.id !== edge.id)
+              : [
+                  ...s.transitions.filter((t) => t.id !== edge.id),
+                  {
+                    ...edge,
+                    ...(command.type === 'toggleTransition' ? { enabled: command.enabled } : {}),
+                  },
+                ],
+        };
+        break;
+      }
       case 'sequenceSize':
         s = { ...s, width: command.width, height: command.height };
         break;
@@ -242,6 +334,10 @@ export function applyCommand(
               return {
                 ...c,
                 startFrame: command.type === 'trimStart' ? command.frame : c.startFrame,
+                visualEffects:
+                  command.type === 'trimStart'
+                    ? shiftFadePhase(c.visualEffects, command.frame - c.startFrame)
+                    : c.visualEffects,
                 durationFrames:
                   command.type === 'trimStart'
                     ? c.startFrame + c.durationFrames - command.frame
@@ -255,6 +351,7 @@ export function applyCommand(
               return {
                 ...c,
                 startFrame: command.frame,
+                visualEffects: shiftFadePhase(c.visualEffects, delta),
                 durationFrames,
                 sourceIn,
                 sourceOut: add(sourceIn, frameTime(durationFrames, s.fps)),
@@ -293,6 +390,7 @@ export function applyCommand(
                 ...c,
                 id: command.newIds[i]!,
                 startFrame: command.frame,
+                visualEffects: shiftFadePhase(c.visualEffects, leftDuration),
                 durationFrames: rightDuration,
               },
             ];
@@ -308,6 +406,7 @@ export function applyCommand(
               ...c,
               id: command.newIds[i]!,
               startFrame: command.frame,
+              visualEffects: shiftFadePhase(c.visualEffects, leftDuration),
               durationFrames: rightDuration,
               sourceIn: rightIn,
               sourceOut: add(rightIn, frameTime(rightDuration, s.fps)),
@@ -317,6 +416,13 @@ export function applyCommand(
         });
         const ids = new Set(cs.map((c) => c.id));
         s = rebuilt(s, [...s.clips.filter((c) => !ids.has(c.id)), ...pieces]);
+        s = {
+          ...s,
+          transitions: s.transitions.map((edge) => {
+            const index = cs.findIndex((c) => c.id === edge.fromClipId);
+            return index < 0 ? edge : { ...edge, fromClipId: command.newIds[index]! };
+          }),
+        };
         break;
       }
       case 'duplicate': {
@@ -399,6 +505,11 @@ export function applyCommand(
         captionStyles: s.captionStyles.filter((style) =>
           s.clips.some((c) => c.kind === 'caption' && c.captionGroupId === style.id),
         ),
+        transitions: s.transitions.filter(
+          (edge) =>
+            s.clips.some((c) => c.id === edge.fromClipId) &&
+            s.clips.some((c) => c.id === edge.toClipId),
+        ),
       };
     const next: Project = {
       ...project,
@@ -417,7 +528,11 @@ export function applyCommand(
     return {
       ok: true,
       project: next,
-      description: command.type,
+      description:
+        (command.type === 'delete' || command.type === 'removeTrack') &&
+        sequenceOf(project).transitions.length > s.transitions.length
+          ? `${command.type}; removed ${sequenceOf(project).transitions.length - s.transitions.length} attached transition(s)`
+          : command.type,
       inverse: documentPatch(next, project),
     };
   } catch (error) {

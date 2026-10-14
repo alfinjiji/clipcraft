@@ -11,12 +11,19 @@ import {
   validExportId,
 } from '@clipcraft/media-engine';
 import type { ExportProfile, PreviewMedia } from '@clipcraft/media-engine';
-import { planExport, renderExport, StaticVisuals } from '@clipcraft/rendering';
+import {
+  planExport,
+  renderExport,
+  StaticVisuals,
+  projectNeedsPixelRenderer,
+} from '@clipcraft/rendering';
 import type { ExportProgress } from '@clipcraft/rendering';
+import { sequenceOf } from '@clipcraft/project-schema';
 import type { Project } from '@clipcraft/project-schema';
 
 export type ExportRequest = { version: 1; id: string } & (
   | { kind: 'cancel' }
+  | { kind: 'ping'; nonce: number }
   | ({ profile: ExportProfile } & (
       { kind: 'probe'; withAudio: boolean } | { kind: 'export'; project: Project }
     ))
@@ -34,6 +41,7 @@ export type ExportReply = { version: 1; id: string } & (
       outputIo: { bytes: number; peakWriteBytes: number };
     }
   | { kind: 'error'; message: string }
+  | { kind: 'pong'; nonce: number }
 );
 const scope = self as unknown as {
   onmessage: ((event: MessageEvent<ExportRequest>) => void) | null;
@@ -43,6 +51,16 @@ let busy = false,
   cancelled = false,
   activeId = '';
 scope.onmessage = async ({ data }) => {
+  if (
+    data?.version === 1 &&
+    data.kind === 'ping' &&
+    data.id === activeId &&
+    Number.isSafeInteger(data.nonce) &&
+    data.nonce >= 0
+  ) {
+    scope.postMessage({ version: 1, id: data.id, kind: 'pong', nonce: data.nonce });
+    return;
+  }
   if (data?.version === 1 && data.kind === 'cancel' && data.id === activeId) {
     cancelled = true;
     return;
@@ -54,21 +72,15 @@ scope.onmessage = async ({ data }) => {
     !['probe', 'export'].includes(data.kind)
   )
     return;
-  if (data.kind === 'cancel') return;
+  if (data.kind === 'cancel' || data.kind === 'ping') return;
   busy = true;
   cancelled = false;
   activeId = data.id;
   const send = (reply: ExportReply) => scope.postMessage(reply),
     base = { version: 1 as const, id: data.id };
-  const decoder = new MediaDecoder('original'),
+  const decoder = new MediaDecoder('original', 960, 32 * 1024 ** 2),
     repository = new LocalRepository();
-  const staticVisuals = new StaticVisuals(
-    bundledFontUrls,
-    (self as unknown as { fonts: FontSetPort }).fonts,
-    (a) => repository.resolveAsset(a),
-    Math.max(data.profile.width, data.profile.height),
-    true,
-  );
+  let staticVisuals: StaticVisuals | null = null;
   let destination: Awaited<ReturnType<typeof exportTarget>> | null = null;
   let encoder: ReturnType<typeof encodingOutput> | null = null;
   try {
@@ -78,6 +90,16 @@ scope.onmessage = async ({ data }) => {
     }
     const plan = planExport(data.project, data.profile),
       started = performance.now();
+    const seq = sequenceOf(plan.project);
+    staticVisuals = new StaticVisuals(
+      bundledFontUrls,
+      (self as unknown as { fonts: FontSetPort }).fonts,
+      (a) => repository.resolveAsset(a),
+      projectNeedsPixelRenderer(plan.project)
+        ? Math.max(seq.width, seq.height)
+        : Math.max(data.profile.width, data.profile.height),
+      true,
+    );
     let bytes = 0,
       frames = 0,
       audioSamples = 0,
@@ -109,7 +131,7 @@ scope.onmessage = async ({ data }) => {
       if (!blob) throw new Error(`Missing media: ${asset.name}. Relink before exporting.`);
       blobs.set(asset.id, blob);
     }
-    await staticVisuals.prepare(plan.project);
+    await staticVisuals!.prepare(plan.project);
     const quota = await navigator.storage.estimate(),
       reserve =
         Math.ceil((((plan.frames / 30) * (data.profile.bitrate + 128000)) / 8) * 2) +
@@ -126,8 +148,8 @@ scope.onmessage = async ({ data }) => {
     encoder = encodingOutput(data.profile, plan.withAudio, destination.target);
     await encoder.output.start();
     const media: PreviewMedia = {
-      staticVisual: (p, id) => staticVisuals.visual(p, id),
-      prepareStatic: (p) => staticVisuals.prepare(p),
+      staticVisual: (p, id) => staticVisuals!.visual(p, id),
+      prepareStatic: (p) => staticVisuals!.prepare(p),
       video: (a, s, t) => decoder.video(a, s, blobs.get(a.id)!, t),
       audio: (a, s, start, end) => decoder.audio(a, s, blobs.get(a.id)!, start, end),
       reset: () => decoder.dispose(),
@@ -206,7 +228,7 @@ scope.onmessage = async ({ data }) => {
       message: error instanceof Error ? error.message : 'Export failed.',
     });
   } finally {
-    staticVisuals.dispose();
+    staticVisuals?.dispose();
     decoder.dispose();
     repository.close();
     busy = false;

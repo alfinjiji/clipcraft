@@ -1,10 +1,17 @@
+import { VisualEffectsProperties } from './VisualEffectsProperties';
+import { TransitionProperties } from './TransitionProperties';
+import { selectedClipId } from '../../state/workspace-store';
 import { TextProperties } from './TextProperties';
 import { sequenceOf, isMediaClip } from '@clipcraft/project-schema';
 import { useWorkspaceDocument } from '../../state/workspace-context';
 export function PropertiesPanel() {
   const state = useWorkspaceDocument();
   const seq = sequenceOf(state.project);
-  const c = seq.clips.find((c) => c.id === state.selectedTimelineItem);
+  const edge =
+    state.timelineSelection?.kind === 'transition'
+      ? seq.transitions.find((t) => t.id === state.timelineSelection!.id)
+      : undefined;
+  const c = seq.clips.find((c) => c.id === selectedClipId(state));
   return (
     <aside
       id="properties-panel"
@@ -15,7 +22,9 @@ export function PropertiesPanel() {
       <div className="panel-heading">
         <h2>Properties</h2>
       </div>
-      {c ? (
+      {edge ? (
+        <TransitionProperties edge={edge} />
+      ) : c ? (
         <div className="clip-properties" key={c.id}>
           <h3>
             {c.kind === 'text'
@@ -121,6 +130,7 @@ export function PropertiesPanel() {
             </button>
           )}
           {(c.kind === 'text' || c.kind === 'caption') && <TextProperties clip={c} />}
+          {c.kind !== 'audio' && <VisualEffectsProperties clip={c} />}
           {c.kind !== 'audio' && (
             <fieldset disabled={seq.tracks.find((t) => t.id === c.trackId)?.locked}>
               <legend>Composition</legend>

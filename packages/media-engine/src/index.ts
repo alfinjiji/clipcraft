@@ -7,3 +7,5 @@ export * from './import-policy';
 export * from './export-encoding';
 export * from './images';
 export * from './fonts';
+
+export * from './frame-lane';

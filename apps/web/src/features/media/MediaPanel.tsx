@@ -1,4 +1,5 @@
 import { TextPanel } from '../text/TextPanel';
+import { EffectsLibrary } from '../properties/EffectsLibrary';
 import { useRef } from 'react';
 import { Icon } from '../../components/Icon';
 import { useWorkspace, useWorkspaceDocument } from '../../state/workspace-context';
@@ -162,6 +163,8 @@ export function MediaPanel() {
         </div>
       ) : tool === 'Text' || tool === 'Captions' ? (
         <TextPanel key={tool} captions={tool === 'Captions'} />
+      ) : tool === 'Effects' || tool === 'Filters' || tool === 'Transitions' ? (
+        <EffectsLibrary tool={tool} />
       ) : (
         <div className="library-empty">
           <div className="empty-library-icon">

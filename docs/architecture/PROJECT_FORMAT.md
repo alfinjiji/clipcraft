@@ -1,10 +1,10 @@
 # Project format and persistence
 
-Current: M5 implements schema v2 with strict validated v1 migration, title/caption variants and group styles. [ADR 0014](../decisions/0014-static-visuals-and-caption-documents.md), [M5 evidence](../implementation/MILESTONE_5_STATUS.md). Older implementation sections below are historical; unsupported effect/keyframe/extension fields remain rejected.
+Current feature branch: M6 implements schema v3 under qualification, extending M5's validated media/title/caption documents with fixed visual-effect slots and transition descriptors. See [ADR 0015](../decisions/0015-adaptive-visual-effects.md) and [M6 status](../implementation/MILESTONE_6_STATUS.md). Complete v1/v2 documents validate before migration. Older implementation sections below are historical; unknown versions, keys, effects and extensions remain rejected.
 
 ## Document structure
 
-File extension: `.clipcraft.json`; UTF-8 JSON manifest with format identifier `clipcraft` and integer `schemaVersion: 2` (validated v1 manifests migrate in memory). One root contains project ID/name, monotonically increasing revision, creation/update timestamps (informational UTC), `activeSequenceId`, asset records, and sequence records. MVP permits exactly one sequence. IDs are opaque strings; references must resolve, and unknown versions are never rewritten silently.
+File extension: `.clipcraft.json`; UTF-8 JSON manifest with format identifier `clipcraft` and integer `schemaVersion: 3` (validated v1/v2 manifests migrate in memory). One root contains project ID/name, monotonically increasing revision, creation/update timestamps (informational UTC), `activeSequenceId`, asset records, and sequence records. MVP permits exactly one sequence. IDs are opaque strings; references must resolve, and unknown versions are never rewritten silently.
 
 Asset records contain ID, display name, media kind, byte length, SHA-256 content hash after streamed hashing, and selected stream metadata. Root `assets` and `sequences` are arrays; each sequence has `tracks` and `clips` arrays, and each track has a `clipIds` array. IDs provide identity; array positions do not. Video streams include codec/config descriptor, width/height, rational duration, timebase/PTS information, pixel aspect and orientation, color metadata, and optional source FPS. Audio streams include codec, channels/layout, sample rate, rational duration and timing offset. Images include decoded dimensions. Normalize stream PTS onto a common nonnegative asset origin; record rational `streamStart` and `streamDuration` for each timed stream and preserve inter-stream offsets for synchronization. Clip sourceIn uses that common clock. Linked audio emits silence outside its declared coverage within the paired video span; standalone audio placement uses its actual stream bounds. Unsupported metadata stays in a bounded namespaced extension bag or is rejected explicitly; never trust a filename for codec identification.
 
@@ -75,3 +75,26 @@ Styles have exact keys `fontId`, `fontHash`, `fontSize`, `boxWidth`, `boxHeight`
 The preserved v1 model/validator first checks all old fields/invariants, then migration changes only the schema number and adds empty group arrays. Existing identifiers/assets/media/times/revision are preserved. Repository loading reports an in-memory migration; loading alone queues no save. Explicit save increments revision and writes v2 through CAS; ordinary edits also persist v2. Prior snapshots remain readable/recoverable. No IndexedDB store/version change, automatic downgrade or older-app v2 support is claimed.
 
 Caption sidecars are interchange files rather than serialized native resources: ≤1 MiB/500 plain UTF-8 cues, floor start/ceil end to frames with confirmation, nearest-millisecond export with upward ties. Overlap, malformed/unsupported markup/settings and output-byte overflow fail atomically. Saved project timing remains integer frames/canonical rational FPS.
+
+## M6 executable schema-3 contract
+
+Every visual clip has an exact-key `visualEffects` object with nullable `preset`,
+`brightness`, `contrast`, `saturation`, `blur`, `fadeIn` and `fadeOut` slots. Audio clips
+require `visualEffects: null`. Adjustment descriptors are `{version:1, enabled, amount}`;
+preset descriptors add a fixed preset name and intensity; fade descriptors have signed
+local `startFrame` and positive `durationFrames`. Disabled descriptors still validate
+their versions/ranges. Signed starts retain the fade phase across trims and splits.
+
+Each sequence has `transitions: []`. An edge has exact fields `id`, `version`, `enabled`,
+`trackId`, `fromClipId`, `toClipId`, `kind`, `durationFrames`. Adjacent clips on one visual
+track determine the cut; edges do not store separate absolute timing or shift clips.
+Validate overlap, real video handles, active fade conflicts and contributing-layer
+limits. Inactive edges retain their descriptors and revalidate when enabled again.
+
+The preserved v2 validator rejects schema-3 fields before migration. Migration changes
+only the version and adds neutral visual slots/null audio slots and empty edge arrays;
+identities, revisions, media/text/caption data, source times and audio remain intact.
+The v1 path first performs its existing strict migration, then adds these neutral fields.
+Loading alone writes nothing. Explicit save/edit writes v3 through existing CAS/autosave;
+prior snapshots and backups remain recoverable. Restore retains original bytes and
+creates an ordinary new project identity. The IndexedDB store/version is unchanged.

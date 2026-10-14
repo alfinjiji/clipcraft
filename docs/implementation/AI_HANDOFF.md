@@ -1,38 +1,94 @@
 # Shared ClipCraft engineering handoff
 
-Update this small document at each gate or task completion. Record facts and the **next authorized action**, not an inferred permission. Detailed evidence belongs in milestone status reports; future scope belongs in the master roadmap.
+## Current authorized work (2026-10-14)
 
-## Product vision and contracts
+Continue full M6 on `feature/milestone-6-effects-transitions`. Latest verified main is
+`81fd34049fda6970ca49cdac505785ab4ff30388`, merged M5 PR10 including its CI correction.
+Published draft [PR11](https://github.com/alfinjiji/clipcraft/pull/11) remains at
+`578ee5cb137e343cc78471e077d003af917f9fd6`. Full local changes are uncommitted.
+GitHub API access now succeeds; do not assume the earlier authentication failure persists.
 
-An original, free/open-source, local-first browser editor for creators: import → non-destructive edit → synchronized preview → faithful local export/download. Basic editing requires no account/backend/paid API/GPU service. Browser-only remains the owner's preference; ask before converting each incompatible file. React presents state, pure core owns commands/history, schema owns exact frames/rationals, media-engine owns native resources/storage/codecs, rendering shares preview/export evaluation. [AGENTS](../../AGENTS.md), [product](../PRODUCT.md), [system](../architecture/SYSTEM.md), [ADRs](../decisions/README.md).
+The owner approved the original M6 plan and subsequent WebGL/adaptive/source-overlap/
+source-raster amendments. All four repeated initial source-raster native/Docker matrices
+pass; full implementation is authorized. Do not ask again for these approvals. Preserve
+all earlier raw failures and historical source hashes. CPU evidence SHA-256 remains
+`129bdd0f2695779f8affaac7842aeb9c8c6f40b6a27522be08529a0537e28acd`.
 
-## Current state
+Current local scope: schema 3 with strict v1/v2 migration; exact adjacent crossfade,
+smooth dissolve/fade-to-black and phase-preserving clip fades; brightness/contrast/
+saturation/tent blur/four presets; inspector/library/timeline controls; history and
+save/reopen; transient live intent with cancellation/one commit; one shared CPU renderer
+for adaptive preview and original-grid export; bounded source workers/leases/generations.
+M4/M5 no-effect rendering and independent audio behavior remain supported.
 
-- Current milestone: **M6 stopped after CPU and software-WebGL2 throughput failures**. The owner approved the [WebGL2 amendment](MILESTONE_6_REVISED_ARCHITECTURE.md) conditional on mandatory gates. See [GPU measurements/current gate](MILESTONE_6_WEBGL_STATUS.md); [CPU status/raw evidence](MILESTONE_6_STATUS.md) remains preserved.
-- Verified main/base: **`81fd34049fda6970ca49cdac505785ab4ff30388`**, merged M5 PR #10 including ad11bf6's resize correction. The preserved fresh baseline passes native/Docker tooling 6, units 69, type/lint/format/build, 84 dev +84 production browser tests per environment, real-media exports and actual Docker health/HMR/OPFS/validation/shutdown. No skips/retries/relaxed assertions. CPU prototype added 9 tests; WebGL prototype adds 7 pure resource/analytical tests plus actual browser shader/transfer/encoder references.
-- Branch **`feature/milestone-6-effects-transitions`**, based on verified main `81fd34049fda6970ca49cdac505785ab4ff30388`. The owner explicitly authorized committing/pushing this qualification snapshot and creating a draft PR while hardware measurements are pending. Inspect Git/GitHub for the resulting commit/PR/CI state. Production editor/packages/Makefile/Dockerfile/manifests/lockfile/original tests remain unchanged. Schema is still v2; M4/M5 behavior/persistence/history/audio are preserved. Only isolated qualification helpers and documentation changed; inspect Git for current facts.
-- Final isolated-prototype validation passes natively and in Docker: **6 tooling tests, 85 unit/integration tests in 18 files**, typecheck, lint/format/import boundaries and build. Both WebGL matrices finish with **FAIL_INITIAL_GATE**, solely throughput in all four profiles. Native/Docker independent pixel and actual nine-frame VP9 export checks pass; sampled Chrome aggregate RSS peaks at 1089.39/1053.89 MiB. This is not full M6 audio/playback/lifecycle qualification.
-- M0 architecture, M1 original workspace/qualification, M2 exact timeline/history/local snapshots, M3 native media/Canvas/Web Audio preview, M3.1 compatibility/large local I/O/playback fixes, M3.2 strict presentation freshness, and M4 immutable offline video/audio export are merged.
-- M4.1 adds pinned Docker development/validation/browser-test targets, actual-script Make wrappers, developer tooling tests, native/Docker instructions, this handoff and the approved future order. [Current qualification and remaining gate](MILESTONE_4_1_STATUS.md), [pre-change audit](MILESTONE_4_1_AUDIT.md).
+## Evidence and remaining gate
 
-## Known limitations and blockers
+Read [application status](MILESTONE_6_APPLICATION_STATUS.md) before any completion claim.
+Latest native units: 143 in 28 files; typecheck passes. Four actual three-second
+landscape/portrait 720p/1080p effect exports pass full-grid preview hashes, independent
+FFmpeg pixels/PCM and exact frame/audio metadata. Full native sixty-second HD preview,
+concurrent preview/export, two 1800-frame exports and ten lifecycle cycles pass in
+`MILESTONE_6_APPLICATION_NATIVE_FULL.json`. Drops: 0.2778% ordinary/4.7778% concurrent;
+no underruns; export-control ping P95 17.1 ms. Each sixty-second export takes about
+21.8 minutes on the EPYC software host. Tracked ownership/release/byte ledgers pass;
+post-GC heap falls 553836 bytes across ten cycles, sampled aggregate RSS rises 32.6 MiB.
+Do not substitute RSS or JavaScript heap for private native-memory leak proof.
 
-Qualified host output: VP9/Opus WebM at 720p/1080p, 30 FPS, landscape/portrait/square. AAC encoding absent on the recorded qualified host means audible MP4 is unavailable there; video-only H.264 MP4 is probed. VP8 export fails independent color fidelity and is blocked. M5 images/static text/fonts/manual captions are merged, with 69 unit/integration and 84 development +84 production browser tests passing natively and in Docker on the fresh main baseline. Warm-seek P95 is 209.7 ms versus proposed 200 ms; one earlier cleanup-seek timeout remains a disclosed intermittent-load risk. OPFS/Web Locks and runtime per-profile codec probes remain requirements. M6 effects/performance are proposed, not implemented or qualified. [M4 compatibility](MILESTONE_4_MEDIA.md).
+Both native/Docker long studies complete two 1800-frame outputs and ten lifecycle
+cycles. Later cleanup/identity/idle-context fixes preserve effect math and exact sampling;
+source/provenance differences are recorded. Current native/Docker four-geometry
+changing-transition runs pass (0.2778–1.0% /0.5556–1.1111% drops), zero underruns and
+<40 ms offset. Current ten-cycle warm-context audits release all idle/active resources,
+retain at most two contexts, and record warm-up heap steps followed by plateaus rather
+than claiming private/native leak freedom.
 
-Safety ceilings (ten minutes/500 clips/two video/four audio/one-GiB output) are not universal performance guarantees. Only the recorded sixty-second owned-source export workload is performance-qualified. Arbitrary camera/HDR/long/4K output, other browsers and physical device timing remain unqualified. Browser storage is evictable; backups/relink remain necessary. Container media results are separate from host/GPU/audio performance. [M4 evidence](MILESTONE_4_STATUS.md), [developer troubleshooting](../development/TROUBLESHOOTING.md).
+Final Docker development/build/HMR/OPFS/unit/static and browser gates pass: 6 tooling,
+143 units in 28 files, 99 development +99 production browser tests (6.3/4.0 minutes).
+Only verified unused task-owned Docker caches/images were removed to recover vfs ENOSPC;
+user/PR10 images and persistent volumes stay intact. The same disk exhaustion invalidated a concurrent native run; its complete recovery
+now passes 6 tooling, 143 units in28 files, 99 development +99 production browsers
+(6.1/4.0 minutes), type/lint/format/import boundaries/build. Final source hashes and
+measured stage distinctions are in APPLICATION_FINAL_PROVENANCE and LONG_PROVENANCE.
+Local review finds no dependency/Make/Docker/CI changes, credentials or generated media.
+The full feature commit/push/PR11 update and actual GitHub CI verification are the next
+authorized actions. Published head remains578ee5c until those operations complete.
 
-No AI model/backend/paid dependency is adopted. Future model weights need separate license/privacy/resource/quality approval. No automatic media uploads or incompatible-file conversion.
+All mandatory local gates now pass. Commit/push the feature branch and update
+existing PR11 to `feat: M6 transitions, filters and effects`, targeting main; verify CI
+and fix failures on the same branch. Never merge automatically or begin M7. A passing
+isolated capacity study or green historical CI does not establish full M6 completion.
 
-## Approved next action and approval gates
+## Environment and commands
 
-The revised WebGL2 study is authorized, but the software-GPU initial throughput gate fails. SwiftShader 5.0.0 supports the actual worker API, FP32 targets, shader compilation, independent <=1-channel pixel references, exact bitmap transfer, real video-only VP9 encoder ingestion/FFmpeg decode and tracked cleanup. It cannot supply 30 FPS: native blurred pairs sustain about 1 FPS at 720p and 0.37–0.40 FPS at 1080p. Original CPU evidence SHA-256 remains 129bdd0f2695779f8affaac7842aeb9c8c6f40b6a27522be08529a0537e28acd. API correctness does not qualify capacity; full changing-media/audio/sixty-second transport/concurrent-export/lifecycle/application validation is still blocked.
+Use the existing `/workspace/clipcraft` checkout; no worktree is needed. Preserve all
+local source and evidence. Activate retained Node24.13.1/npm11.8.0 in each shell:
+`PATH=/workspace/.toolchains/node-v24.13.1-linux-x64/bin:$PATH`,
+`npm_config_cache=/workspace/.npm-cache`,
+`PLAYWRIGHT_BROWSERS_PATH=/workspace/.cache/ms-playwright`.
+Use `make format-check check` for native gates. Vite owned port5273 serves performance
+studies; Playwright dev/production uses4173/4174. Performance cohorts run without
+concurrent builds/tests. Keep logs/encoded media outside Git; preserve exit statuses.
 
-**Next action: qualify headed desktop Chrome on the user’s system GPU by default if no GPU cloud host is provided**, as subsequently authorized by the owner. See [local qualification instructions](../development/M6_LOCAL_GPU_QUALIFICATION.md). A supplied GPU cloud host is also an authorized measurement environment. Actual desktop/host access or externally collected measurements are still needed; this cloud executor cannot access a user device automatically and exposes no /dev/dri/NVIDIA devices. Do not ask for secret values or assume hardware acceleration. Keep all qualities/radii/frames/resource/assertion gates intact; do not implement a fallback/new backend or the full feature set while feasibility fails. If another architecture change is necessary, obtain approval first.
+Docker uses retained `/workspace/clipcraft-m6-docker` proxy/CA helpers, supported Make
+`DOCKER` override, task-scoped Compose names, 4 GiB browser-test memory and 1 GiB shm.
+Inspect capacity before vfs builds (32 GiB root disk); remove only verified unused
+task-owned artifacts and retain volumes. Current-source read-only mounts must cover
+app source/qualification, all package source, tests and relevant runner scripts.
+Read AGENTS, current architecture/ADRs, Makefile and setup/runtime instructions.
 
-The subsequent default Chrome/ headed launch attempt exits 1 because installed Chrome is absent; this executor also has no display or hardware GPU. No qualification frames ran in that attempt. Log: `/tmp/clipcraft-m6-local-chrome-attempt.log`. A source-only ZIP outside the checkout prepares the uncommitted lab for local execution, with a SHA-256 manifest and the local guide. Do not treat that transport artifact as an M6 commit, PR or successful hardware study.
+## Product contracts and limitations
 
-Conditional normal commit/push/create-or-update `feat: M6 transitions, filters and effects` against main plus CI investigation/fixes remains authorized only after complete implementation and mandatory qualification pass. The subsequent explicit publication authorization permits a **qualification-only draft PR** at this failed gate so the owner can obtain the code for hardware testing. It does not authorize declaring M6 complete or merge-ready, automatic merge or M7. Full feature scope/history/migrations/UI/preview-export/audio parity are still required; the isolated prototype is not partial product delivery.
+Local-first/free editing needs no login, upload, backend, paid API or GPU service.
+React presents; pure schema/core own exact rational/frame commands; media-engine owns
+codecs/resources/storage; rendering shares evaluation. No CSS effect or second export
+algorithm. Preview approximation is labelled; full still/export use original inputs.
+Effects allow <=1920 axis/2073600 sequence pixels, two video/four static contributions.
+Native codecs, worker Canvas2D, OPFS/Web Locks and per-profile probes remain requirements.
 
-## Session handoff checklist
-
-Read this file, AGENTS, relevant contracts/ADRs and current STATUS; inspect branch/worktrees/dirty state and remote main. Preserve unrelated active sessions; use an isolated worktree when needed. Run actual pinned native gates and applicable Docker checks. Never weaken media assertions, hide failures with skips/retries, reset/rebase/force-push active branches, automatically stash another session or begin a later milestone without authorization. Record exact tested commit/environment, unresolved blockers, local changes, completed checks and the next gate. Keep secrets/private media/machine credentials out of docs and commits.
+VP9/Opus WebM is qualified in the recorded Chrome environment. AAC encoding is absent
+there; audible MP4 is unavailable, and VP8 export remains blocked by fidelity evidence.
+Heavy full-grid effects export slowly. SwiftShader is the GL probe result, not proof of
+codec acceleration. Physical Android/iPhone, other browsers, GPU/thermal/battery/display
+and arbitrary camera/4K/HDR/long-project performance remain unqualified. Backups/relink
+remain necessary because browser storage is evictable. Optional cloud export is future
+scope only. All prior evidence remains linked from the milestone status reports.

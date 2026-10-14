@@ -136,10 +136,10 @@ export class LocalRepository {
         })(),
         storedRevision: row.revision,
         recovered: false,
-        migrated: JSON.parse(row.current).schemaVersion === 1,
+        migrated: JSON.parse(row.current).schemaVersion !== 3,
         warning:
-          JSON.parse(row.current).schemaVersion === 1
-            ? 'Version-1 project upgraded in memory. Save or edit to write version 2; older ClipCraft versions cannot open version 2.'
+          JSON.parse(row.current).schemaVersion !== 3
+            ? 'Older project upgraded in memory. Save or edit writes version 3; older ClipCraft versions cannot open version 3. Original stored bytes stay unchanged until then.'
             : null,
       };
     } catch (error) {
@@ -163,9 +163,12 @@ export class LocalRepository {
         project: { ...previous, revision: row.revision + 1 },
         storedRevision: row.revision,
         recovered: true,
-        migrated: JSON.parse(row.previous).schemaVersion === 1,
+        migrated: JSON.parse(row.previous).schemaVersion !== 3,
         warning:
-          'Recovered prior snapshot. Corrupt bytes are preserved until the recovered revision is successfully saved.',
+          'Recovered prior snapshot. Corrupt bytes are preserved until the recovered revision is successfully saved.' +
+          (JSON.parse(row.previous).schemaVersion !== 3
+            ? ' Older project upgraded in memory; saving writes version 3, which older ClipCraft versions cannot open.'
+            : ''),
       };
     }
   }

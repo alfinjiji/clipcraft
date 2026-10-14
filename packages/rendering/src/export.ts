@@ -11,6 +11,9 @@ import type { Project } from '@clipcraft/project-schema';
 import { checkExportProfile } from '@clipcraft/media-engine';
 import type { PreviewMedia, ExportProfile } from '@clipcraft/media-engine';
 import { visualPlanAt, visualImage, compose, audioChunk, ceilSamples, seconds } from './evaluator';
+import { projectNeedsPixelRenderer, effectBoundaryFrames } from './visual-plan';
+import { effectGrid } from './effects/cpu';
+import { EffectRenderer } from './effects/renderer';
 
 export interface ExportProgress {
   stage: 'validating' | 'rendering' | 'finalizing' | 'checking' | 'complete';
@@ -43,10 +46,12 @@ export function planExport(value: unknown, profile: ExportProfile) {
   const ids = new Set(used.map((c) => c.assetId));
   const assets = project.assets.filter((a) => ids.has(a.id));
   const withAudio = used.some((c) => c.kind === 'audio');
+  if (projectNeedsPixelRenderer(project)) effectGrid(seq.width, seq.height, 'full');
   // Validate the maximum active layers at every boundary, including a final partial output frame.
   for (const frame of new Set([
     0,
     ...used.flatMap((c) => [c.startFrame, c.startFrame + c.durationFrames - 1]),
+    ...effectBoundaryFrames(project),
   ]))
     visualPlanAt(project, frameTime(frame, seq.fps));
   return {
@@ -78,51 +83,85 @@ export async function renderExport(
   const canvas = new OffscreenCanvas(profile.width, profile.height),
     context = canvas.getContext('2d');
   if (!context) throw new Error('Export Canvas 2D is unavailable.');
-  await media.prepareStatic?.(plan.project);
+  const effects = projectNeedsPixelRenderer(plan.project)
+    ? new EffectRenderer(plan.project, 'full')
+    : null;
   let samples = 0;
   const check = () => {
     if (!current()) throw new Error('Export cancelled.');
   };
-  for (let frame = 0; frame < plan.frames; frame++) {
-    check();
-    const time = rational(frame, 30),
-      layers = [];
-    try {
-      for (const layer of visualPlanAt(plan.project, time)) {
-        check();
-        const image = await visualImage(plan.project, layer, media);
-        layers.push({ clip: layer.clip, image });
+  try {
+    await media.prepareStatic?.(
+      plan.project,
+      effects ? Math.max(seq.width, seq.height) : undefined,
+    );
+    for (let frame = 0; frame < plan.frames; frame++) {
+      check();
+      const time = rational(frame, 30),
+        layers = [];
+      try {
+        if (effects) {
+          const scene = await effects.render(
+            time,
+            {
+              prepare: async (p, axis) => {
+                await media.prepareStatic?.(p, axis);
+              },
+              visual: async (layer, axis) => {
+                const image = await visualImage(plan.project, layer, media, axis);
+                return { image, release: () => image.bitmap.close() };
+              },
+            },
+            current,
+          );
+          context.resetTransform();
+          context.globalAlpha = 1;
+          context.globalCompositeOperation = 'source-over';
+          context.drawImage(scene, 0, 0, profile.width, profile.height);
+        } else {
+          for (const layer of visualPlanAt(plan.project, time)) {
+            check();
+            const image = await visualImage(plan.project, layer, media);
+            layers.push({ clip: layer.clip, image });
+          }
+          check();
+          compose(context, profile.width, profile.height, seq, layers, time);
+        }
+        await encoder.video(canvas, frame);
+      } finally {
+        for (const layer of layers) layer.image.bitmap.close();
       }
-      check();
-      compose(context, profile.width, profile.height, seq, layers);
-      await encoder.video(canvas, frame);
-    } finally {
-      for (const layer of layers) layer.image.bitmap.close();
+      if (plan.withAudio && (frame % 15 === 14 || frame === plan.frames - 1)) {
+        const count = Math.min(24000, plan.audioSamples - samples),
+          content = Math.max(0, Math.min(count, plan.contentAudioSamples - samples));
+        const mixed = content
+          ? await audioChunk(plan.project, samples, content, media, current)
+          : { left: new Float32Array(0), right: new Float32Array(0) };
+        const left = new Float32Array(count),
+          right = new Float32Array(count);
+        left.set(mixed.left);
+        right.set(mixed.right);
+        check();
+        await encoder.audio(left, right, samples);
+        samples += count;
+      }
+      progress(frame + 1, samples);
     }
-    if (plan.withAudio && (frame % 15 === 14 || frame === plan.frames - 1)) {
-      const count = Math.min(24000, plan.audioSamples - samples),
-        content = Math.max(0, Math.min(count, plan.contentAudioSamples - samples));
-      const mixed = content
-        ? await audioChunk(plan.project, samples, content, media, current)
-        : { left: new Float32Array(0), right: new Float32Array(0) };
-      const left = new Float32Array(count),
-        right = new Float32Array(count);
-      left.set(mixed.left);
-      right.set(mixed.right);
-      check();
-      await encoder.audio(left, right, samples);
-      samples += count;
-    }
-    progress(frame + 1, samples);
+    check();
+    await encoder.finalize();
+    effects?.dispose();
+    return {
+      frames: plan.frames,
+      samples,
+      duration: seconds(plan.duration),
+      paddedDuration: plan.frames / 30,
+      roundingMs: seconds(rational(plan.frames, 30)) * 1000 - seconds(plan.duration) * 1000,
+      finalTimeInRange: compare(rational(plan.frames - 1, 30), plan.duration) < 0,
+      effects: effects?.diagnostics() ?? null,
+    };
+  } finally {
+    effects?.dispose();
+    canvas.width = 1;
+    canvas.height = 1;
   }
-  check();
-  await encoder.finalize();
-  return {
-    frames: plan.frames,
-    samples,
-    duration: seconds(plan.duration),
-    paddedDuration: plan.frames / 30,
-    roundingMs: seconds(rational(plan.frames, 30)) * 1000 - seconds(plan.duration) * 1000,
-    finalTimeInRange: compare(rational(plan.frames - 1, 30), plan.duration) < 0,
-  };
 }

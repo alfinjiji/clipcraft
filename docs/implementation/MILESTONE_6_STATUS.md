@@ -1,4 +1,43 @@
-# M6 — implementation paused at CPU feasibility gate
+# M6 — full implementation in qualification
+
+## Current application gate (2026-10-14)
+
+The owner-approved source-raster refinement passes all four initial native/Docker
+matrices. Full M6 is now implemented locally on `feature/milestone-6-effects-transitions`:
+schema 3/migrations, transitions/fades, adjustments/blur/presets, inspector/timeline,
+history/persistence and shared adaptive preview/original-grid export. Latest main is
+`81fd340`; published draft PR11 remains at `578ee5c` until mandatory final checks pass.
+
+[Application evidence](MILESTONE_6_APPLICATION_STATUS.md) records current native
+143-unit qualification, real four-geometry effect exports and a completed native
+sixty-second/concurrent/two-full-export/ten-lifecycle study. Both long qualification studies complete. Current native and Docker final regressions pass:
+6 tooling,143 units in28 files and99 development +99 production browser tests per
+environment; type/lint/format/import boundaries/build and tracked-resource audits pass. No new CI, completion,
+merge readiness, mobile support, automatic merge or M7 is claimed.
+
+## Historical CPU gate and subsequent amendments
+
+All measurements below retain their original source/environment/scope. The first
+CPU/WebGL/adaptive/overlap failures are preserved; their historical stop statements
+are superseded only by the explicitly approved later amendments and passed initial
+source-raster gate.
+
+
+Latest owner-approved source-raster refinement: [all four repeated native/Docker initial matrices pass](MILESTONE_6_RASTER_STATUS.md). Full M6 implementation may continue under the existing conditional approval, while complete application/audio/performance/resource gates remain mandatory before completion or merge-ready publication. The optional MediaDecoder bound preserves existing default 960 and original export pixels; earlier reports/contracts below remain historical evidence.
+
+Latest gate: the owner subsequently accepted adaptive preview/full-quality export. [The isolated cloud software study](MILESTONE_6_ADAPTIVE_STATUS.md) passes native but fails Docker changing-media capacity; full implementation remains stopped. This document preserves the original canonical CPU failure, not current adaptive measurements.
+
+## Current local implementation and mandatory qualification
+
+The approved source-raster refinement passed two native and two Docker initial matrices, plus mixed-aspect correctness supplements. The owner’s conditional full-M6 authorization is now active. Local application changes implement schema v3/strict old-version migration, exact cut-centered crossfade/smooth dissolve/fade-to-black, clip fades with phase-preserving edits, brightness/contrast/saturation/blur/four presets, undoable commands, accessible inspector/library/timeline controls, explicit approximate playback/full-quality still inspection, and a shared CPU compositor used by preview and original-quality export. No new dependency, cloud service/upload, paid component or GPU requirement is introduced.
+
+Source ownership stays bounded through one ready/one-flight lane per source; stale replies close. Existing M4/M5 no-effect paths and audio evaluation remain. Optional decoder cache budgets preserve default callers and support bounded effect contexts. Old documents validate before migration; opening does not write, and saving/editing version 3 carries an older-app compatibility warning. Full-feature source remains local/uncommitted; published HEAD is still 578ee5c and PR #11 is the existing qualification draft.
+
+Current evidence: native typecheck, lint/format/import boundaries, **138 unit/integration tests in 26 files**; four new real editor browser workflows pass for filters/presets, history/save/reopen, exact fades/split phase, transitions/black cut/unchanged intervals, and explicit missing-handle rejection. Full native Make validation is running. Full effect-bearing changing-media/audio export parity, long playback/drop/A/V/concurrent-export/resource qualification and current-source Docker validation remain pending. Do not claim M6 complete, merge-ready, universally supported or validated by new GitHub CI. No new commit/push/PR update is justified until mandatory gates pass.
+
+The remaining work is implementation validation and review, not another approval request for the already approved architecture. Preserve every prior raw failure and every existing correctness/timing/resource assertion. A mandatory failure that cannot be repaired within approved architecture/quality requires measured evidence and an amended proposal. Never merge automatically or start M7.
+
+## Historical initial CPU evidence
 
 Status: **historical CPU feasibility failure preserved; current WebGL2 study also fails software-GPU throughput**. The owner approved the WebGL2 amendment after this CPU stage; see [current GPU measurements and next gate](MILESTONE_6_WEBGL_STATUS.md). The owner approved [M6 plan](MILESTONE_6_PLAN.md) subject to its gates and explicitly required stopping if feasibility failed. Branch `feature/milestone-6-effects-transitions` exists locally at verified main **`81fd34049fda6970ca49cdac505785ab4ff30388`**. No full M6 feature implementation exists. The owner subsequently authorized committing/pushing the qualification prototypes and creating a draft PR; see [current publication scope](MILESTONE_6_PR.md). No automatic merge or M7.
 
