@@ -1,5 +1,16 @@
 # Product specification
 
+Current feature branch: owner-approved M6 implementation under mandatory qualification.
+M5 is merged. M6 adds non-destructive clip fades, adjacent-cut transitions, brightness,
+contrast, saturation, blur and four presets across video/image/title/caption layers.
+Explicit approximate playback and original-grid still/export share effect evaluation;
+worker/codec capability and resource limits remain visible. Audio behavior is preserved.
+See [application evidence](implementation/MILESTONE_6_APPLICATION_STATUS.md) and
+[editing guide](development/M6_EDITING.md). Earlier scope/milestone statements below
+are historical where superseded. No universal mobile support, release, merge or M7
+approval is implied.
+
+
 Status: M0–M4.1 are merged; M5 image/title/manual-caption implementation is owner-approved and locally qualified on its isolated feature branch, awaiting PR/CI and owner review. [Current M5 evidence and limits](implementation/MILESTONE_5_STATUS.md). Later milestone descriptions and M3/M4 records below are historical where superseded; no M6 or automatic merge is authorized.
 
 Historical M3 status: approved design baseline; owner-authorized M3 video/audio preview is implemented and qualified in the recorded local environment, awaiting owner review. Timeline edits/snapshots, bounded imports, Canvas composition and synchronized Web Audio playback work. Image/text import, analysis UI, effects and export remain unimplemented. The M3 task's explicit video/audio acceptance scope is narrower than the original roadmap; remaining full-MVP features still require delivery and parity before release. See implementation STATUS for exact evidence.

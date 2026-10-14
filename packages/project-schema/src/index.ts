@@ -13,3 +13,5 @@ export * from './time';
 export * from './model';
 export * from './validation';
 export * from './captions';
+
+export * from './effects';

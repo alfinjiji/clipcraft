@@ -1,6 +1,6 @@
 # Preview and export rendering
 
-Current: M5 extends the M4 shared evaluator with bounded PNG/JPEG, static titles and manual/imported captions. [M5 evidence](../implementation/MILESTONE_5_STATUS.md), [ADR 0014](../decisions/0014-static-visuals-and-caption-documents.md). [M4 evidence](../implementation/MILESTONE_4_STATUS.md) retains measured media fidelity and codec exclusions.
+Current feature branch: M6's shared adaptive effects pipeline is implemented locally and under application qualification. [ADR 0015](../decisions/0015-adaptive-visual-effects.md), [current M6 evidence](../implementation/MILESTONE_6_STATUS.md). M5/M4 no-effect composition, original media and audio contracts remain supported; their historical evidence retains measured fidelity and codec exclusions.
 
 Historical M3 status: owner-authorized M3 implements real video/audio preview and shared evaluation; final qualification is recorded in [M3 evidence](../implementation/MILESTONE_3_MEDIA.md). M4 export and full-MVP image/text parity remain unimplemented. [M1 historical findings](../implementation/MEDIA_QUALIFICATION.md).
 
@@ -112,3 +112,67 @@ Track order and exact half-open intervals select both media and static layers. T
 Shared layout computes wrapping/line spacing/box/background/outline/alignment in sequence coordinates. Text rasters match the presentation/output axis; their source crop scales back to sequence geometry before the same fit/position/rotation/opacity composition. Preview prepares resources in a bounded static worker; offline export retains original image resolution and output-sized text rasters. The isolated lab uses shared composition for lossy references and a separate known-glyph reference verifies font/layout geometry without importing production layout. Transparent bitmap antialiasing is compared at the same native boundary.
 
 Static cache originals occupy at most 48 MiB; callers own and close clones. Video/PCM/static caches sum to 120 MiB, excluding transient/native/GPU allocations. Preview cancellation/project changes terminate stale static requests/resources; export cleanup disposes resources in `finally`. Audio master-clock scheduling and the strict <40 ms final presentation/audio offset remain unchanged. See M5 status for actual native/container benchmark evidence and unqualified devices/content.
+
+## Historical M6 feasibility stops
+
+The owner subsequently accepted [explicitly adaptive software preview and original-quality export](../implementation/MILESTONE_6_ADAPTIVE_ARCHITECTURE.md). The isolated shared CPU/worker Canvas2D renderer uses bounded static caches and cooperative tent work; production rendering remains M5. [Cloud measurements](../implementation/MILESTONE_6_ADAPTIVE_STATUS.md) pass native at a disclosed 240-short-edge preview grid but fail Docker changing-media capacity. Full M6 is stopped. The [decode/render overlap proposal](../implementation/MILESTONE_6_DECODE_PIPELINE_PROPOSAL.md) requires approval before implementation; it does not lower quality/FPS/resource gates or require a GPU/cloud service. Earlier canonical CPU/GPU failures below remain historical evidence.
+
+The approved canonical CPU/worker effects design failed its first necessary throughput gate on reverified main 81fd340. Qualification-only code retains shared geometry/static rendering and independent premultiplied tent/alpha references; it is not imported by the editor and does not extend the project schema. See [M6 measurements](../implementation/MILESTONE_6_STATUS.md). M4/M5 rendering, source mapping, export, audio and timing checks are unchanged.
+
+The owner approved the [shared canonical WebGL2 amendment](../implementation/MILESTONE_6_REVISED_ARCHITECTURE.md), including an explicit effects GPU capability requirement. An isolated single renderer now serves actual preview bitmaps and a native encoder canvas; independent color/alpha/tent/transfer/real-output checks pass, but SwiftShader throughput fails. [GPU evidence and hardware-host access gate](../implementation/MILESTONE_6_WEBGL_STATUS.md) record the stop. It is not integrated into the editor or a completed effects implementation. Do not interpret this proposal or the earlier planned WebGL2 paragraph as current effects support.
+
+
+The later approved [bounded overlap experiment](../implementation/MILESTONE_6_OVERLAP_STATUS.md) adds only lab source workers, generation/ownership/backpressure and responsive scheduling of the same CPU effect functions. Native/Docker correctness, full-grid video-only encoding and isolated seek/cancel/reprepare checks pass, but one of four repeated capacity matrices fails. Production rendering remains M5; the [source-raster proposal](../implementation/MILESTONE_6_SOURCE_RASTER_PROPOSAL.md) is the next review gate. No mandatory cloud rendering or GPU requirement is introduced.
+
+
+## Latest M6 source-raster gate
+
+Latest owner-approved source-raster refinement: [all four repeated native/Docker initial matrices pass](../implementation/MILESTONE_6_RASTER_STATUS.md). Full M6 implementation may continue under the existing conditional approval, while complete application/audio/performance/resource gates remain mandatory before completion or merge-ready publication. The optional MediaDecoder bound preserves existing default 960 and original export pixels; earlier reports/contracts below remain historical evidence.
+
+## M6 shared effect evaluation
+
+`visual-plan.ts` evaluates exact rational times into ordered single/pair instructions,
+including real trim handles. `effects/renderer.ts` owns one immutable snapshot and grid.
+Each endpoint is rasterized in transparent sequence coordinates using shared geometry,
+then preset → brightness → contrast → saturation → premultiplied tent blur is applied.
+Opacity and exact clip-fade gain apply once. A weighted premultiplied pair is composited
+once at its track's z position; fade-to-black adds opaque black at the same position.
+Higher layers remain independent. Context state resets prevent effect leakage.
+
+`effects/color.ts`, `cpu.ts` and `tent.ts` are the sole production effect implementation
+for preview and offline export. Encoded SDR sRGB values clamp/half-up quantize at fixed
+stages; this is not linear-light/HDR grading. Tent radius has transparent-zero extension.
+Cooperative bounded work checks cancellation. Static processed caches have at most four
+entries and a byte budget, and full-grid processing disables them. No video output freezes
+into a processed cache. Schema effect versions specify presets and pixel semantics.
+
+The app's effect-preview worker owns renderer/media contexts and references prepared
+snapshot identities between frames. Two app source workers use media-engine codecs,
+explicit geometry-aware preview bounds, and one-ready/one-flight/one-consumer FrameLane
+ownership. File/stream/raster identity stays immutable; exact source-time mappings can
+change at a clip boundary only after invalidating previous delivery. Snapshot/tier changes
+dispose contexts; late/stale bitmaps close. Diagnostic release history retains only two
+details plus checked lifetime totals. Domain/persistence code never contains native resources.
+
+Auto evaluates 540/360/240 short-edge grids before audio anchoring. Preview is explicitly
+approximate and reports grid/source-detail caps. Full-quality paused inspection and export
+use original inputs and the full sequence grid, followed by output-size conversion.
+An output profile smaller than the sequence therefore retains the sequence effect radius.
+The effects grid allows at most 1920 per axis and 2,073,600 pixels. Capability/budget failures
+are explicit; no CSS filter, codec substitution or mandatory cloud/GPU service is used.
+
+M4/M5's supported path handles disabled/neutral pixel effects, including exact alpha-only
+clip fades. Audio source intervals, mixer, master clock, freshness and export samples are
+unchanged. Actual application drops, concurrent exports, fidelity and lifetime/resource
+qualification remain required; isolated throughput passes do not prove those gates.
+
+Preview retains at most two immutable native source contexts, including idle contexts
+between alternating clip edges. Idle lanes close ready/consumer deliveries and invalidate
+their generations; reuse remaps exact time without a new worker or decoder cache budget.
+Evict idle contexts before a third context or exceeding the existing 16 MiB transfer
+reservation. All contexts appear in decoded-cache/ownership diagnostics and dispose on
+snapshot/tier/context release. Original-grid export evaluation is unchanged. Source and
+frame cache keys serialize structured identities, including purpose/raster, so arbitrary
+valid opaque IDs cannot collide through separator characters.
+
+Two native/two Docker initial matrices pass unchanged quality/frame/radius/resource/interaction thresholds; previous raw failures remain preserved. Current regression: 6 tooling, 111 unit/integration tests in 22 files, 84 development +84 production browser tests natively and in Docker. Full original M6 scope and subsequent changing-media/audio/long-session/application/performance validation remain required. Never automatically merge or begin M7.

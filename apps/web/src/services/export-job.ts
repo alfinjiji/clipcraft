@@ -56,6 +56,7 @@ export class ExportJob {
       worker.onmessageerror = () => fail('Export worker returned an invalid response.');
       worker.onmessage = ({ data: reply }: MessageEvent<ExportReply>) => {
         if (reply?.version !== 1 || reply.id !== id) return;
+        if (reply.kind === 'pong') return;
         arm();
         if (reply.kind === 'progress') {
           progress?.(reply.progress);

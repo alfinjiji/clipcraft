@@ -25,3 +25,5 @@ For a significant new choice, add the next numbered ADR with status/date, contex
 - [0013 Optional developer containers and handoff](0013-developer-containers-and-handoff.md) — pinned non-root developer tooling, safe cleanup, separate browser qualification and Creator-First sequencing.
 
 - [0014 Static visuals and caption documents](0014-static-visuals-and-caption-documents.md) — M5 versioned migration, verified bundled fonts, shared static composition and exact caption interchange.
+
+- [0015 Shared adaptive visual effects](0015-adaptive-visual-effects.md) — M6 schema/effects, explicit preview approximation, original-grid export and bounded worker ownership under qualification.

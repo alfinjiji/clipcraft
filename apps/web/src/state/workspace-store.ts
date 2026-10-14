@@ -14,7 +14,7 @@ import {
   parseCaptions,
   serializeCaptions,
 } from '@clipcraft/project-schema';
-import { EditorSession, linkedClips, seekFrame } from '@clipcraft/editor-core';
+import { EditorSession, linkedClips, seekFrame, applyCommand } from '@clipcraft/editor-core';
 import type { Command } from '@clipcraft/editor-core';
 import {
   LocalRepository,
@@ -39,6 +39,10 @@ export const tools = [
   'Filters',
 ] as const;
 export type Tool = (typeof tools)[number];
+export type TimelineSelection =
+  { kind: 'clip'; id: ClipId } | { kind: 'transition'; id: string } | null;
+export const selectedClipId = (s: { timelineSelection: TimelineSelection }) =>
+  s.timelineSelection?.kind === 'clip' ? s.timelineSelection.id : null;
 export interface WorkspaceState {
   settings: {
     readonly previewScale: 'fit' | '50' | '75' | '100';
@@ -50,6 +54,8 @@ export interface WorkspaceState {
     readonly propertiesOpen: boolean;
   };
   project: Project;
+  effectPreviewProject: Project | null;
+  previewVisualEffect: (command: Extract<Command, { type: 'setVisualEffect' }> | null) => void;
   canUndo: boolean;
   canRedo: boolean;
   ready: boolean;
@@ -89,7 +95,7 @@ export interface WorkspaceState {
   clearError: () => void;
   reportError: (message: string) => void;
   selectedTool: Tool;
-  selectedTimelineItem: ClipId | null;
+  timelineSelection: TimelineSelection;
   playbackUi: PlaybackState;
   seekSerial: number;
   updatePlayback: (state: PlaybackState) => void;
@@ -97,6 +103,7 @@ export interface WorkspaceState {
   renameProject: (name: string) => void;
   selectTool: (tool: Tool) => void;
   selectTimelineItem: (id: ClipId | null) => void;
+  selectTransition: (id: string | null) => void;
   setPreviewRatio: (ratio: AspectRatio) => void;
   setPreviewScale: (scale: WorkspaceState['settings']['previewScale']) => void;
   setPanelSize: (panel: 'mediaWidth' | 'propertiesWidth' | 'timelineHeight', value: number) => void;
@@ -173,11 +180,18 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       const failed = get().saveStatus === 'error';
       set({
         project: p,
+        effectPreviewProject: null,
         canUndo: session.canUndo,
         canRedo: session.canRedo,
-        selectedTimelineItem: s.clips.some((c) => c.id === get().selectedTimelineItem)
-          ? get().selectedTimelineItem
-          : null,
+        timelineSelection: (() => {
+          const selection = get().timelineSelection;
+          return selection &&
+            (selection.kind === 'clip'
+              ? s.clips.some((c) => c.id === selection.id)
+              : s.transitions.some((t) => t.id === selection.id))
+            ? selection
+            : null;
+        })(),
         playbackUi: {
           status: 'paused',
           message: null,
@@ -226,9 +240,10 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       startSaver(expected);
       set({
         project: session.project,
+        effectPreviewProject: null,
         canUndo: false,
         canRedo: false,
-        selectedTimelineItem: null,
+        timelineSelection: null,
         importChoice: null,
         captionImport: null,
         playbackUi: { status: 'paused', playheadFrame: 0, message: null },
@@ -260,6 +275,20 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       settings: { previewScale: 'fit' },
       layout: { ...initialLayout },
       project: session.project,
+      effectPreviewProject: null,
+      previewVisualEffect: (command) => {
+        if (!command) {
+          if (get().effectPreviewProject) set({ effectPreviewProject: null });
+          return;
+        }
+        if (!get().ready) return;
+        const result = applyCommand(session.project, command, session.project.updatedAt);
+        if (!result.ok) {
+          set({ error: result.error });
+          return;
+        }
+        set({ effectPreviewProject: { ...result.project, revision: session.project.revision } });
+      },
       canUndo: false,
       canRedo: false,
       ready: true,
@@ -391,7 +420,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
               clips.push(c);
             }
           commands.push({ type: 'insert', clips });
-          if (execute(commands)) set({ selectedTimelineItem: clips[0]!.id });
+          if (execute(commands)) set({ timelineSelection: { kind: 'clip', id: clips[0]!.id } });
         } catch (error) {
           set({ error: String(error) });
         }
@@ -399,7 +428,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       addText: (kind, text) => {
         const seq = sequenceOf(session.project),
           startFrame = get().playbackUi.playheadFrame;
-        const selected = seq.clips.find((c) => c.id === get().selectedTimelineItem);
+        const selected = seq.clips.find((c) => c.id === selectedClipId(get()));
         const existing = kind === 'caption' && selected?.kind === 'caption' ? selected : null;
         const group = existing?.captionGroupId ?? uid(),
           trackId = existing?.trackId ?? uid(),
@@ -432,7 +461,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
         if (kind === 'caption')
           clip.transform = { ...clip.transform, y: Math.round(seq.height * 0.3) };
         commands.push({ type: 'insert', clips: [clip] });
-        if (execute(commands)) set({ selectedTimelineItem: clip.id });
+        if (execute(commands)) set({ timelineSelection: { kind: 'clip', id: clip.id } });
       },
       prepareCaptionImport: (file) =>
         guarded(async () => {
@@ -489,7 +518,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
             { type: 'insert', clips },
           ])
         )
-          set({ captionImport: null, selectedTimelineItem: clips[0]!.id });
+          set({ captionImport: null, timelineSelection: { kind: 'clip', id: clips[0]!.id } });
       },
       downloadCaptions: (format) => {
         try {
@@ -527,7 +556,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
         }
       },
       splitSelected: () => {
-        const id = get().selectedTimelineItem;
+        const id = selectedClipId(get());
         if (id) {
           const cs = linkedClips(sequenceOf(session.project), id);
           execute({
@@ -540,7 +569,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
         }
       },
       duplicateSelected: () => {
-        const id = get().selectedTimelineItem;
+        const id = selectedClipId(get());
         if (id) {
           const cs = linkedClips(sequenceOf(session.project), id);
           const newIds = cs.map(uid);
@@ -553,11 +582,16 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
               groupId: cs.length === 2 ? uid() : null,
             })
           )
-            set({ selectedTimelineItem: newIds[0]! });
+            set({ timelineSelection: { kind: 'clip', id: newIds[0]! } });
         }
       },
       deleteSelected: () => {
-        const id = get().selectedTimelineItem;
+        const selection = get().timelineSelection;
+        if (selection?.kind === 'transition') {
+          execute({ type: 'removeTransition', transitionId: selection.id });
+          return;
+        }
+        const id = selectedClipId(get());
         if (id) execute({ type: 'delete', clipId: id });
       },
       setPlayhead: (frame) =>
@@ -609,6 +643,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       restoreManifest: (text) =>
         switchProject(async () => {
           const p = parseProject(text);
+          const restoredVersion = (JSON.parse(text) as { schemaVersion: number }).schemaVersion;
           await beforeSwitch();
           await accept(
             { ...p, id: uid(), revision: 0, createdAt: date(), updatedAt: date() },
@@ -616,6 +651,11 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
             true,
           );
           await get().save();
+          if (restoredVersion !== 3)
+            set({
+              error:
+                'Restored older manifest as a new version-3 project. The original backup is unchanged; older ClipCraft versions cannot open the new project.',
+            });
           refresh();
         }),
       downloadManifest: () => {
@@ -706,7 +746,7 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
           }
         }),
       selectedTool: 'Media',
-      selectedTimelineItem: null,
+      timelineSelection: null,
       playbackUi: { status: 'paused', playheadFrame: 0, message: null },
       seekSerial: 0,
       updatePlayback: (playbackUi) => set({ playbackUi }),
@@ -717,8 +757,16 @@ export function createWorkspaceStore(repository = new LocalRepository()) {
       selectTool: (selectedTool) => set({ selectedTool }),
       selectTimelineItem: (id) =>
         set({
-          selectedTimelineItem: sequenceOf(session.project).clips.some((c) => c.id === id)
-            ? id
+          effectPreviewProject: null,
+          timelineSelection: sequenceOf(session.project).clips.some((c) => c.id === id)
+            ? { kind: 'clip', id: id! }
+            : null,
+        }),
+      selectTransition: (id) =>
+        set({
+          effectPreviewProject: null,
+          timelineSelection: sequenceOf(session.project).transitions.some((t) => t.id === id)
+            ? { kind: 'transition', id: id! }
             : null,
         }),
       setPreviewRatio: (previewRatio) => {

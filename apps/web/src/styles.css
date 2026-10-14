@@ -1328,3 +1328,88 @@ h2 {
   padding: 10px;
   border: 1px solid #8da146;
 }
+
+.visual-effects-properties,
+.transition-properties {
+  display: grid;
+  gap: 0.6rem;
+  margin: 1rem 0;
+  padding: 0.75rem;
+  border: 1px solid var(--border, #353545);
+  border-radius: 0.5rem;
+}
+.effect-property {
+  display: grid;
+  gap: 0.4rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid #353545;
+}
+.effect-value {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0.35rem;
+}
+.effect-value input[type='range'] {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+.effect-value input[type='number'] {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+.effects-library {
+  padding: 1rem;
+  overflow: auto;
+}
+.effects-library fieldset {
+  display: grid;
+  gap: 0.6rem;
+}
+.transition-window {
+  position: absolute;
+  top: 0;
+  height: 7px;
+  background: #ad81ef88;
+  pointer-events: none;
+  z-index: 4;
+}
+.transition-marker {
+  position: absolute;
+  bottom: 1px;
+  width: 24px;
+  height: 24px;
+  z-index: 5;
+  background: #68449a;
+  border: 1px solid #b99af2;
+  color: white;
+  border-radius: 5px;
+  padding: 0;
+}
+.transition-marker[aria-pressed='true'] {
+  outline: 2px solid #ffffff;
+}
+.timeline-transition.inactive {
+  opacity: 0.55;
+}
+.effects-preview-options {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  padding: 0.4rem 1rem;
+  font-size: 0.75rem;
+}
+.effects-preview-options select {
+  min-width: 100px;
+}
+
+.visual-effects-properties label:has(input[type='checkbox']),
+.transition-properties label:has(input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.visual-effects-properties input[type='checkbox'],
+.transition-properties input[type='checkbox'] {
+  width: auto;
+}

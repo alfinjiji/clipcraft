@@ -1,0 +1,10 @@
+{
+  "outcome": "PASS_COMPLETED_LIFECYCLE_RESOURCE_AUDIT",
+  "cycles": 10,
+  "releasedContexts": 10,
+  "postGcHeapFirstBytes": 6255800,
+  "postGcHeapLastBytes": 11215820,
+  "heapChangeBytes": 4960020,
+  "sampledRssChangeBytes": 5009408,
+  "memoryLimit": "Explicit ownership/byte ledgers pass; sampled aggregate RSS is not private native memory or a universal leak guarantee."
+}

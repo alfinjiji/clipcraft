@@ -3,6 +3,7 @@ import { canEncodeAudio, canEncodeVideo } from 'mediabunny';
 import type { DecodeResponse } from './protocol';
 import './style.css';
 import './preview-api';
+import './m6-export-reference';
 
 const root = document.getElementById('qualification');
 if (!root) throw new Error('Missing qualification root.');

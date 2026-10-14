@@ -3,7 +3,8 @@ import type { Rational } from './time';
 import { sequenceOf } from './model';
 import type { Project, Clip, TextStyle } from './model';
 import { BUNDLED_FONTS, isMediaClip } from './model';
-import { validateProject as validateLegacy } from './legacy-validation';
+import { validateProject as validateV2 } from './v2-validation';
+import { neutralVisualEffects, validateVisualEffects, validateTransitions } from './effects';
 export class ProjectError extends Error {
   constructor(
     public readonly path: string,
@@ -134,13 +135,29 @@ export function validateTextStyle(value: unknown): asserts value is TextStyle {
 }
 export function validateProject(value: unknown): Project {
   walk(value);
-  if (value && typeof value === 'object' && 'schemaVersion' in value && value.schemaVersion === 1) {
-    const old = validateLegacy(value);
-    return validateProject({
-      ...old,
-      schemaVersion: 2,
-      sequences: old.sequences.map((s) => ({ ...s, captionStyles: [] })),
-    });
+  if (
+    value &&
+    typeof value === 'object' &&
+    'schemaVersion' in value &&
+    (value.schemaVersion === 1 || value.schemaVersion === 2)
+  ) {
+    try {
+      const old = validateV2(value);
+      return validateProject({
+        ...old,
+        schemaVersion: 3,
+        sequences: old.sequences.map((s) => ({
+          ...s,
+          transitions: [],
+          clips: s.clips.map((c) => ({
+            ...c,
+            visualEffects: c.kind === 'audio' ? null : neutralVisualEffects(),
+          })),
+        })),
+      });
+    } catch (error) {
+      fail('migration', error instanceof Error ? error.message : 'Invalid old project');
+    }
   }
   const p = obj(value, 'project', [
     'format',
@@ -156,7 +173,7 @@ export function validateProject(value: unknown): Project {
     'timelineSettings',
   ]);
   choice(p.format, 'format', ['clipcraft']);
-  choice(p.schemaVersion, 'schemaVersion', [2]);
+  choice(p.schemaVersion, 'schemaVersion', [3]);
   id(p.id, 'id');
   str(p.name, 'name');
   num(p.revision, 'revision', 0, Number.MAX_SAFE_INTEGER, true);
@@ -268,6 +285,7 @@ export function validateProject(value: unknown): Project {
       'tracks',
       'clips',
       'captionStyles',
+      'transitions',
     ]);
     id(s.id, 'sequence.id');
     str(s.name, 'sequence.name');
@@ -322,6 +340,7 @@ export function validateProject(value: unknown): Project {
         'rate',
         'transform',
         'audio',
+        'visualEffects',
         'enabled',
         'linkGroupId',
         ...(textKind ? ['text', kind === 'text' ? 'style' : 'captionGroupId'] : []),
@@ -342,6 +361,15 @@ export function validateProject(value: unknown): Project {
         rat(c.sourceOut, 'sourceOut');
         rat(c.rate, 'rate', true);
         if (compare(c.rate as Rational, ONE) !== 0) fail('rate', 'normal rate only');
+      }
+      if (c.kind === 'audio') {
+        if (c.visualEffects !== null) fail('visualEffects', 'Audio cannot have visual effects');
+      } else {
+        try {
+          validateVisualEffects(c.visualEffects);
+        } catch (error) {
+          fail('visualEffects', error instanceof Error ? error.message : 'Invalid effect');
+        }
       }
       bool(c.enabled, 'enabled');
       const t = obj(c.transform, 'transform', [
@@ -455,6 +483,11 @@ export function validateProject(value: unknown): Project {
       compare(a.sourceOut, b.sourceOut) !== 0
     )
       fail(id, 'link mapping differs');
+  }
+  try {
+    validateTransitions(project, s);
+  } catch (error) {
+    fail('transitions', error instanceof Error ? error.message : 'Invalid transition');
   }
   return project;
 }

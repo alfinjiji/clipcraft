@@ -2,7 +2,7 @@
 
 ClipCraft is an independently built, local-first browser video editor for creators. The long-term goal is reliable multi-track editing, synchronized preview, durable local projects, and faithful downloadable video without mandatory paid services.
 
-**Current milestone: M5 text/image/manual-caption locally qualified implementation awaiting PR/CI review; M4.1 is merged.** Real imported video/audio renders from the timeline through Canvas 2D and Web Audio. The M5 feature branch adds images/text/manual captions; its complete local qualification and remaining risks are tracked separately. Effects remain unavailable. M4 adds qualified offline video/audio export; full-MVP release remains incomplete. [Recorded qualification, gates and limits](docs/implementation/STATUS.md).
+**Current feature branch: M6 transitions, filters and effects, locally qualified and awaiting PR/CI/owner review. M5 is merged on main.** The branch implements schema v3, non-destructive effects and cut transitions through a shared preview/export renderer. Mandatory native/Docker validation passes; CI/owner review remain required before release; see [current application evidence](docs/implementation/MILESTONE_6_APPLICATION_STATUS.md). Previous milestone measurements retain their original environment and scope.
 
 ## Implemented functionality
 
@@ -13,12 +13,28 @@ ClipCraft is an independently built, local-first browser video editor for creato
 - Snapping to valid clip boundaries/playhead/origin (Alt disables), cancellable gesture previews, seek by frame, and view-only zoom anchored at the playhead. A gesture commits once on release.
 - Undo/redo of committed content changes, grouped linked edits and asset placement; stable IDs; 100-transaction/8 MiB history. Selection, zoom and seeking are not content history.
 - Transactional current/prior IndexedDB snapshots, 500 ms autosave, visible unsaved/saving/saved/error status, compare-and-swap tab conflicts, explicit prior recovery, project switching, manifest backup/restore and hash/metadata relink. Restore creates a new project copy; manifests exclude media.
-- Original responsive workspace, accessible navigation/resizers, exact clip properties, strict version-2 manifests with validated version-1 migration and BigInt-backed rational source mapping. A separately built M1 media lab remains available.
+- Original responsive workspace, accessible navigation/resizers, exact clip properties, strict version-3 manifests with validated version-1/version-2 migration and BigInt-backed rational source mapping. A separately built M1 media lab remains available.
 - Real seek/play/pause/stop, previous/next frame, elapsed timecode and exclusive timeline end. Actual presentation timestamps select frames; gaps show the sequence background. Seeks/edits/switches cancel stale decode generations and audio sources.
 - Two simultaneous video layers in track order; position, independent scale, rotation, crop, fit and opacity. Project landscape/portrait/square output shape is undoable and saved; preview size remains a view setting with letterboxing.
 - Four simultaneous audio sources, embedded audio through linked audio clips exactly once, mono/stereo to 48 kHz stereo, volume, clip/track mute and linear fades. AudioContext is the master clock; Play unlocks audio. Hidden tabs, suspended audio and underruns pause visibly. Diagnostics report real decoding, clipping and scheduling counters.
 
 Start with **Import media**, then **Add [file] at playhead**, or add empty tracks. Select a clip to edit its numeric boundaries in Properties. In the timeline: arrows move one frame (Shift: ten); S splits at the seek frame; Delete removes; Ctrl/⌘ D duplicates; Ctrl/⌘ Z undoes (Shift Z/Y redoes); Ctrl/⌘ S saves. Input fields retain normal typing behavior. **Projects** contains create/save/open/recover/backup/restore actions. Download your unsaved manifest before confirmed discard/reopen after a tab conflict.
+
+## Visual effects on the M6 branch
+
+Video, image, title and caption clips support brightness, contrast, saturation, tent
+blur, Warm/Cool/Mono/Vivid presets, visual fades and adjacent-cut Crossfade/Dissolve/Fade
+to black. Edits are undoable and saved; original media and audio intervals are preserved.
+See [editing instructions](docs/development/M6_EDITING.md) for handles, timing, resets
+and migration. Effects require supported worker Canvas2D and codecs. Enabled pixel
+effects are bounded to 1920 pixels per axis and 2,073,600 sequence pixels.
+
+Auto/Quality/Performance playback uses an explicitly labelled approximate spatial grid;
+full-quality paused inspection and export use original inputs and the sequence grid.
+Initial calibration can take several seconds. On the recorded EPYC software cloud
+host, a heavily effected sixty-second Full-HD sequence exports in about 21.8 minutes;
+export speed and mobile/browser support are not universal guarantees. Basic editing
+has no account, upload, paid dependency or mandatory GPU requirement.
 
 ## Video/audio export foundation
 

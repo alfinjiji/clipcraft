@@ -1,0 +1,141 @@
+{
+  "id": 1,
+  "error": "Error: Source RGB resize exceeds the added <=1 mean preview target",
+  "cases": [
+    {
+      "kind": "original-ignores-preview-bound",
+      "width": 1920,
+      "height": 1080,
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      }
+    },
+    {
+      "kind": "existing-default-960",
+      "width": 960,
+      "height": 540,
+      "diff": {
+        "mean": 0,
+        "maximum": 0
+      }
+    },
+    {
+      "kind": "preview-reference-diagnostic",
+      "bound": {
+        "axis": 427,
+        "requestedAxis": 427,
+        "density": 0.2222222222222222,
+        "limited": false,
+        "width": 427,
+        "height": 240,
+        "bytes": 409920
+      },
+      "diff": {
+        "mean": 1.0720872365339578,
+        "maximum": 148
+      },
+      "timestamp": 0.4666666666666667,
+      "originalTimestamp": 0.4666666666666667
+    }
+  ],
+  "imagesOpened": 6,
+  "imagesClosed": 6,
+  "decoders": [
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 8294400,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 0
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 8294400,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 0
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 2073600,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 0
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 2073600,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 0
+    },
+    {
+      "inputs": 0,
+      "openedInputs": 1,
+      "disposedInputs": 1,
+      "openedSamples": 1,
+      "closedSamples": 1,
+      "activeOperations": 0,
+      "peakPcmBytes": 0,
+      "cachedPcmBytes": 0,
+      "peakCachedPcmBytes": 0,
+      "cachedVideoBytes": 0,
+      "peakCachedVideoBytes": 409920,
+      "cacheBitmapsOpened": 1,
+      "cacheBitmapsClosed": 1,
+      "videoCursorStarts": 1,
+      "videoCursorCloses": 1,
+      "videoCursors": 0,
+      "videoCacheHits": 1
+    }
+  ]
+}
