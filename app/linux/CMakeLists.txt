@@ -54,6 +54,14 @@ add_subdirectory(${FLUTTER_MANAGED_DIR})
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
 
+# The Rust engine. Cargo decides what is out of date, so it always runs.
+set(ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../engine")
+set(ENGINE_LIBRARY "${ENGINE_DIR}/target/release/libclipcraft_engine.so")
+add_custom_target(clipcraft_engine
+  COMMAND cargo build --release --locked --lib
+  WORKING_DIRECTORY "${ENGINE_DIR}"
+  BYPRODUCTS "${ENGINE_LIBRARY}")
+
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
 
@@ -98,6 +106,9 @@ install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}
   COMPONENT Runtime)
 
 install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
+
+install(FILES "${ENGINE_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
 foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})

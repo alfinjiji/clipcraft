@@ -1,0 +1,113 @@
+import 'dart:ui';
+
+/// ClipCraft's own icon set: 24 px outlines, drawn from SVG path data.
+const icons = <String, String>{
+  'media': 'M4 5h16v14H4zM4 15l5-5 4 4 3-3 4 4',
+  'audio': 'M9 18V6l10-2v12M9 18a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 16a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z',
+  'text': 'M5 6V4h14v2M12 4v16M9 20h6',
+  'sticker': 'M5 4h14v9l-6 7H5zM13 20v-7h6M9 9v.5M14 9v.5',
+  'effect':
+      'M12 3v5M12 16v5M3 12h5M16 12h5M6 6l3 3M15 15l3 3M18 6l-3 3M9 15l-3 3',
+  'trans': 'M4 5h8v14H4zM12 5l8 0v14h-8M8 12h8M13 9l3 3-3 3',
+  'filter': 'M14 9a5 5 0 1 1-10 0 5 5 0 0 1 10 0zM20 9a5 5 0 1 1-10 0 5 5 0 0 1 10 0zM17 15a5 5 0 1 1-10 0 5 5 0 0 1 10 0z',
+  'caption': 'M3 5h18v14H3zM7 11h4M7 15h7M14 11h3',
+  'undo': 'M8 5L4 9l4 4M4 9h10a5 5 0 0 1 0 10h-3',
+  'redo': 'M16 5l4 4-4 4M20 9H10a5 5 0 0 0 0 10h3',
+  'split': 'M12 3v18M8 7H4v10h4M16 7h4v10h-4',
+  'trash': 'M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13',
+  'copy': 'M9 9h11v11H9zM5 15H4V4h11v1',
+  'freeze': 'M12 3v18M4 7.5l16 9M20 7.5l-16 9',
+  'reverse': 'M11 6l-7 6 7 6zM20 6l-7 6 7 6z',
+  'speed': 'M4 17a8 8 0 1 1 16 0M12 17l4-6',
+  'magnet': 'M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z',
+  'play': 'M7 4l13 8-13 8z',
+  'pause': 'M7 5h3v14H7zM14 5h3v14h-3z',
+  'prev': 'M6 5v14M19 5l-10 7 10 7z',
+  'next': 'M18 5v14M5 5l10 7-10 7z',
+  'full': 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
+  'eye': 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  'lock': 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
+  'vol': 'M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6',
+  'plus': 'M12 5v14M5 12h14',
+  'search': 'M17 11a6 6 0 1 1-12 0 6 6 0 0 1 12 0zM16 16l4 4',
+  'back': 'M15 5l-7 7 7 7',
+  'x': 'M6 6l12 12M18 6L6 18',
+  'more': 'M5 12h.01M12 12h.01M19 12h.01',
+  'key': 'M12 4l7 8-7 8-7-8z',
+  'mic': 'M9 4h6v9H9zM6 11a6 6 0 0 0 12 0M12 17v4',
+  'adjust': 'M4 7h9M17 7h3M4 17h3M11 17h9M13 5v4M7 15v4',
+  'crop': 'M7 3v14h14M3 7h14v14',
+  'anim': 'M4 18c6 0 4-12 10-12M14 6h6M14 12h6M14 18h6',
+  'check': 'M5 12l5 5 9-10',
+  'folder': 'M3 6h6l2 3h10v10H3z',
+  'mask': 'M4 4h16v16H4zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
+  'bg': 'M4 4h16v16H4zM4 14L14 4M4 20L20 4M10 20L20 10',
+  'down': 'M6 9l6 6 6-6',
+  'link': 'M9 15l6-6M8 11l-3 3a3.5 3.5 0 0 0 5 5l3-3M16 13l3-3a3.5 3.5 0 0 0-5-5l-3 3',
+};
+
+final _cache = <String, Path>{};
+
+Path iconPath(String name) => _cache[name] ??= parsePath(icons[name]!);
+
+/// Parses the subset of SVG path data the icons use (every command but Q and T).
+Path parsePath(String d) {
+  final tokens = RegExp(r'[A-Za-z]|-?(?:\d+\.?\d*|\.\d+)')
+      .allMatches(d)
+      .map((m) => m[0]!)
+      .toList();
+  final path = Path();
+  var i = 0, cmd = '';
+  var at = Offset.zero, start = Offset.zero;
+  Offset? handle; // Second control point of the previous curve, for S.
+  double n() => double.parse(tokens[i++]);
+  while (i < tokens.length) {
+    if (RegExp('[A-Za-z]').hasMatch(tokens[i])) cmd = tokens[i++];
+    final previous = handle;
+    handle = null;
+    final base = cmd == cmd.toLowerCase() ? at : Offset.zero;
+    Offset p() => base + Offset(n(), n());
+    switch (cmd.toUpperCase()) {
+      case 'M':
+        at = start = p();
+        path.moveTo(at.dx, at.dy);
+        cmd = cmd == 'm' ? 'l' : 'L';
+      case 'L':
+        at = p();
+        path.lineTo(at.dx, at.dy);
+      case 'H':
+        at = Offset(base.dx + n(), at.dy);
+        path.lineTo(at.dx, at.dy);
+      case 'V':
+        at = Offset(at.dx, base.dy + n());
+        path.lineTo(at.dx, at.dy);
+      case 'C':
+        final a = p(), b = p();
+        at = p();
+        path.cubicTo(a.dx, a.dy, b.dx, b.dy, at.dx, at.dy);
+        handle = b;
+      case 'S':
+        final a = previous == null ? at : at * 2 - previous, b = p();
+        at = p();
+        path.cubicTo(a.dx, a.dy, b.dx, b.dy, at.dx, at.dy);
+        handle = b;
+      case 'A':
+        final r = Radius.elliptical(n(), n()), turn = n();
+        final large = n() == 1, sweep = n() == 1;
+        at = p();
+        path.arcToPoint(
+          at,
+          radius: r,
+          rotation: turn,
+          largeArc: large,
+          clockwise: sweep,
+        );
+      case 'Z':
+        path.close();
+        at = start;
+      default:
+        throw FormatException('unsupported path command', cmd);
+    }
+  }
+  return path;
+}

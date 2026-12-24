@@ -1,0 +1,487 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/foundation.dart';
+
+import 'engine.dart';
+
+const int flicks = 705600000;
+double secondsOf(int t) => t / flicks;
+int timeOf(double s) => (s * flicks).round();
+
+/// Views over the engine's JSON. They hold no state of their own.
+extension type Asset(Map<String, dynamic> j) {
+  String get id => j['id'];
+  String get name => j['name'];
+  String get path => j['path'];
+  String get kind => j['kind'];
+  int get duration => j['duration'];
+  bool get hasAudio => j['has_audio'];
+  double get aspect => (j['height'] as int) == 0
+      ? 1
+      : (j['width'] as int) / (j['height'] as int);
+}
+
+extension type Track(Map<String, dynamic> j) {
+  String get id => j['id'];
+  String get kind => j['kind'];
+  bool get muted => j['muted'];
+  bool get hidden => j['hidden'];
+  bool get locked => j['locked'];
+  List<Clip> get clips => (j['clips'] as List).cast<Clip>();
+}
+
+extension type Clip(Map<String, dynamic> j) {
+  String get id => j['id'];
+  int get start => j['start'];
+  int get duration => j['duration'];
+  int get end => start + duration;
+  Map<String, dynamic> get props => j['props'];
+  Map<String, dynamic>? get transition => j['transition'];
+  Map<String, dynamic> get content => j['content'];
+  Map<String, dynamic>? get media =>
+      content['type'] == 'media' ? content : null;
+  Map<String, dynamic>? get text => content['type'] == 'text' ? content : null;
+  Map<String, dynamic>? get shape =>
+      content['type'] == 'shape' ? content : null;
+  double get speed => (media?['speed'] as num?)?.toDouble() ?? 1;
+  List<Map<String, dynamic>> keys(String prop) =>
+      ((j['keys'] as Map)[prop] as List? ?? const []).cast();
+
+  double prop(String name) => (props[name] as num).toDouble();
+
+  /// Value at timeline time [t], following the engine's eased keyframes.
+  double propAt(String name, int t) {
+    final k = keys(name);
+    if (k.isEmpty) return prop(name);
+    final rel = t - start;
+    double v(int i) => (k[i]['v'] as num).toDouble();
+    int at(int i) => k[i]['t'];
+    if (rel <= at(0)) return v(0);
+    for (var i = 1; i < k.length; i++) {
+      if (rel < at(i)) {
+        final f = (rel - at(i - 1)) / (at(i) - at(i - 1));
+        return v(i - 1) + (v(i) - v(i - 1)) * f * f * (3 - 2 * f);
+      }
+    }
+    return v(k.length - 1);
+  }
+
+  int sourceTime(int t) {
+    final m = media;
+    if (m == null || m['frozen'] == true) return m?['source_in'] ?? 0;
+    final offset = m['reversed'] == true ? end - t : t - start;
+    return (m['source_in'] as int) + (offset * speed).round();
+  }
+}
+
+class Strip {
+  Strip(this.image, this.tiles);
+  final ui.Image image;
+  final int tiles;
+}
+
+class Status {
+  const Status({this.short = 0, this.errors = const []});
+  final int short;
+  final List<String> errors;
+}
+
+enum ExportPhase { idle, running, done, failed }
+
+/// The one open project, as the interface sees it. The engine owns the truth; every
+/// edit returns the new state.
+class Session extends ChangeNotifier {
+  Session(this.engine) {
+    options = (engine.call('options') as Map).cast();
+    _timer = Timer.periodic(const Duration(milliseconds: 120), (_) => poll());
+  }
+
+  final Engine engine;
+  late Map<String, dynamic> options;
+  late final Timer _timer;
+
+  Map<String, dynamic>? project;
+  int duration = 0, frame = flicks ~/ 30;
+  bool canUndo = false, canRedo = false;
+  String? _selected;
+  bool saved = true;
+  int _group = 0;
+
+  final playhead = ValueNotifier<int>(0);
+  final playing = ValueNotifier<bool>(false);
+  final bounds = ValueNotifier<List<Map<String, dynamic>>>(const []);
+  final status = ValueNotifier<Status>(const Status());
+  final previewQuality = ValueNotifier<int>(0);
+  final exportPhase = ValueNotifier(ExportPhase.idle);
+  final exportProgress = ValueNotifier<double>(0);
+  String exportNote = '';
+
+  final thumbs = <String, Strip>{};
+  final peaks = <String, Uint8List>{};
+  int peakRate = 50;
+  final missing = <String>{};
+
+  /// Short messages for the user.
+  final _messages = StreamController<String>.broadcast();
+  Stream<String> get messages => _messages.stream;
+  void say(String m) => _messages.add(m);
+
+  bool get isOpen => project != null;
+  String get name => project!['name'];
+  int get width => project!['width'];
+  int get height => project!['height'];
+  double get fps => project!['fps_num'] / project!['fps_den'];
+  Map<String, Asset> get assets => (project!['assets'] as Map).cast();
+  List<Track> get tracks => (project!['tracks'] as List).cast<Track>();
+  Iterable<Clip> get clips => tracks.expand((t) => t.clips);
+  bool get isEmpty => duration == 0;
+
+  String? get selected => _selected;
+  set selected(String? id) {
+    if (id == _selected) return;
+    _selected = id;
+    notifyListeners();
+  }
+
+  Clip? get clip => find(_selected);
+  Clip? find(String? id) {
+    if (id == null || project == null) return null;
+    for (final c in clips) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  Track trackOf(Clip c) =>
+      tracks.firstWhere((t) => t.clips.any((x) => x.id == c.id));
+  Asset? assetOf(Clip c) => assets[c.media?['asset']];
+
+  /// What looks are applied to: the selected picture, else the main clip on screen.
+  Clip? get target {
+    final c = clip;
+    if (c != null && trackOf(c).kind != 'audio') return c;
+    if (project == null) return null;
+    final t = playhead.value;
+    for (final c in tracks.first.clips) {
+      if (t >= c.start && t < c.end) return c;
+    }
+    return tracks.first.clips.lastOrNull;
+  }
+
+  // ---- Commands ----
+
+  /// Runs a command, turning engine refusals into a message.
+  dynamic run(String cmd, [Map<String, dynamic> args = const {}]) {
+    try {
+      return engine.call(cmd, args);
+    } on EngineError catch (e) {
+      final m = e.message;
+      say(m.isEmpty ? m : m[0].toUpperCase() + m.substring(1));
+      return null;
+    }
+  }
+
+  bool _apply(dynamic s) {
+    if (s == null) return false;
+    project = (s['project'] as Map).cast();
+    duration = s['duration'];
+    frame = s['frame'];
+    canUndo = s['undo'];
+    canRedo = s['redo'];
+    if (s['select'] case final String id) _selected = id;
+    if (find(_selected) == null) _selected = null;
+    notifyListeners();
+    return true;
+  }
+
+  /// Starts a drag: edits that share the returned group become one undo step.
+  String group() => 'g${_group++}';
+
+  bool edit(String op, Map<String, dynamic> args, [String group = '']) {
+    saved = false;
+    return _apply(
+      run('edit', {
+        'edit': {'op': op, ...args},
+        'group': group,
+      }),
+    );
+  }
+
+  void undo() => canUndo ? _apply(run('undo')) : null;
+  void redo() => canRedo ? _apply(run('redo')) : null;
+
+  /// Changes one property, writing a keyframe when that property is animated.
+  void setProp(Clip c, String name, Object value, [String group = '']) {
+    if (value is num && c.keys(name).isNotEmpty) {
+      final at = playhead.value.clamp(c.start, c.end);
+      edit('key', {
+        'clip': c.id,
+        'prop': name,
+        'at': at,
+        'value': value,
+      }, group);
+    } else {
+      edit('props', {
+        'clip': c.id,
+        'patch': {name: value},
+      }, group);
+    }
+  }
+
+  /// Changes a property that never has keyframes, such as a time.
+  void setPropRaw(Clip c, String name, Object value, [String group = '']) =>
+      edit('props', {
+        'clip': c.id,
+        'patch': {name: value},
+      }, group);
+
+  /// The keyframe under the playhead, or null.
+  Map<String, dynamic>? keyHere(Clip c, String name) {
+    for (final k in c.keys(name)) {
+      if (((k['t'] as int) + c.start - playhead.value).abs() < frame ~/ 2 + 1) {
+        return k;
+      }
+    }
+    return null;
+  }
+
+  void toggleKey(Clip c, String name) {
+    final at = playhead.value;
+    if (keyHere(c, name) != null) {
+      edit('remove_key', {'clip': c.id, 'prop': name, 'at': at});
+    } else {
+      edit('key', {
+        'clip': c.id,
+        'prop': name,
+        'at': at,
+        'value': c.propAt(name, at),
+      });
+    }
+  }
+
+  void splitHere() {
+    final t = playhead.value;
+    final c = clip ?? target;
+    if (c != null) edit('split', {'clip': c.id, 'at': t});
+  }
+
+  void deleteSelected() {
+    if (_selected case final id?) {
+      edit('delete', {
+        'clips': [id],
+      });
+    }
+  }
+
+  // ---- Projects ----
+
+  List<Map<String, dynamic>> projects() =>
+      ((run('projects') as List?) ?? const []).cast();
+
+  bool create(String name, int w, int h) {
+    return _opened(
+      run('create', {'name': name, 'width': w, 'height': h, 'fps': 30}),
+    );
+  }
+
+  bool open(String id) => _opened(run('open', {'id': id}));
+
+  bool _opened(dynamic s) {
+    for (final t in thumbs.values) {
+      t.image.dispose();
+    }
+    thumbs.clear();
+    peaks.clear();
+    missing.clear();
+    _selected = null;
+    playhead.value = 0;
+    saved = true;
+    return _apply(s);
+  }
+
+  void close() {
+    run('close');
+    project = null;
+    _selected = null;
+    bounds.value = const [];
+    notifyListeners();
+  }
+
+  void relinked(String asset) {
+    missing.remove(asset);
+    thumbs.remove(asset)?.image.dispose();
+    peaks.remove(asset);
+    _apply(run('state'));
+  }
+
+  bool _addWhenReady = false;
+  void import(List<String> paths, {bool addToTimeline = false}) {
+    if (paths.isEmpty) return;
+    _addWhenReady = addToTimeline;
+    run('import', {'paths': paths});
+  }
+
+  void addMedia(Asset a, {bool overlay = false}) {
+    // On the main track new clips follow the one under the playhead.
+    final at = a.kind == 'audio' || overlay ? playhead.value : _insertAt();
+    edit('add_media', {'asset': a.id, 'at': at, 'overlay': overlay});
+  }
+
+  int _insertAt() {
+    final t = playhead.value;
+    for (final c in tracks.first.clips) {
+      if (t < c.end) return t < c.start + c.duration ~/ 2 ? c.start : c.end;
+    }
+    return duration;
+  }
+
+  // ---- Playback ----
+
+  void seek(int t) {
+    t = t.clamp(0, duration) ~/ frame * frame;
+    playhead.value = t;
+    engine.call('seek', {'t': t});
+  }
+
+  void togglePlay() {
+    run(playing.value ? 'pause' : 'play');
+    poll();
+  }
+
+  void step(int frames) {
+    if (playing.value) run('pause');
+    seek((playhead.value ~/ frame + frames) * frame);
+  }
+
+  /// Reads the engine's clock and events. Called every display frame while playing.
+  void poll() {
+    if (project == null && exportPhase.value != ExportPhase.running) return;
+    final s = engine.call('poll') as Map;
+    if (project != null) {
+      playing.value = s['playing'];
+      playhead.value = (s['t'] as int).clamp(0, duration);
+      final b = (s['bounds'] as List).cast<Map<String, dynamic>>();
+      if (!_sameBounds(b, bounds.value)) bounds.value = b;
+      final errors = (s['errors'] as List).cast<String>();
+      if (status.value.short != s['short'] ||
+          !listEquals(status.value.errors, errors)) {
+        status.value = Status(short: s['short'], errors: errors);
+      }
+    }
+    if (s['export'] case [final int done, final int total]) {
+      exportProgress.value = total == 0 ? 0 : done / total;
+    }
+    for (final e in s['events'] as List) {
+      _event((e as Map).cast());
+    }
+  }
+
+  static bool _sameBounds(List<Map> a, List<Map> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (!mapEquals(a[i], b[i])) return false;
+    }
+    return true;
+  }
+
+  void _event(Map<String, dynamic> e) {
+    final asset = e['asset'] as String?;
+    switch (e['type']) {
+      case 'saved':
+        saved = true;
+        notifyListeners();
+      case 'save_failed':
+        say('Could not save. ${e['error']}');
+      case 'imported':
+        if (project == null) return;
+        _apply(run('state'));
+        final a = assets[asset];
+        if (_addWhenReady && a != null) {
+          edit('add_media', {
+            'asset': a.id,
+            'at': a.kind == 'audio' ? 0 : duration,
+          });
+        }
+      case 'import_failed':
+        say('Could not open ${e['name']}: ${e['error']}');
+      case 'missing':
+        missing.add(asset!);
+        notifyListeners();
+      case 'thumbs':
+        _loadStrip(asset!, e['path'], e['tiles']);
+      case 'peaks':
+        final id = asset!;
+        peakRate = e['rate'];
+        File(e['path']).readAsBytes().then((b) {
+          if (project == null) return;
+          peaks[id] = b;
+          notifyListeners();
+        }, onError: (_) {});
+      case 'exported':
+        exportNote = e['path'];
+        exportPhase.value = ExportPhase.done;
+      case 'export_failed':
+        exportNote = e['error'];
+        exportPhase.value = e['cancelled'] == true
+            ? ExportPhase.idle
+            : ExportPhase.failed;
+    }
+  }
+
+  Future<void> _loadStrip(String id, String path, int tiles) async {
+    try {
+      final codec = await ui.instantiateImageCodec(
+        await File(path).readAsBytes(),
+      );
+      final image = (await codec.getNextFrame()).image;
+      codec.dispose();
+      if (project == null || !assets.containsKey(id)) return image.dispose();
+      thumbs[id] = Strip(image, tiles);
+      notifyListeners();
+    } catch (_) {
+      // A missing picture only costs the thumbnail; the clip still works.
+    }
+  }
+
+  // ---- Export ----
+
+  void export(Map<String, dynamic> settings) {
+    exportProgress.value = 0;
+    try {
+      engine.call('export', {'settings': settings});
+      exportPhase.value = ExportPhase.running;
+    } on EngineError catch (e) {
+      exportNote = e.message;
+      exportPhase.value = ExportPhase.failed;
+    }
+  }
+
+  void cancelExport() => run('cancel_export');
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    _messages.close();
+    super.dispose();
+  }
+}
+
+/// m:ss.ff, where ff counts frames.
+String clock(int t, int frame) {
+  final frames = (t + frame ~/ 2) ~/ frame;
+  final perSecond = (flicks / frame).round();
+  final s = frames ~/ perSecond;
+  return '${short(s * flicks)}.${(frames % perSecond).toString().padLeft(2, '0')}';
+}
+
+/// m:ss, or h:mm:ss for long projects.
+String short(int t) {
+  final s = t ~/ flicks;
+  String two(int v) => v.toString().padLeft(2, '0');
+  final h = s ~/ 3600;
+  return h > 0
+      ? '$h:${two(s ~/ 60 % 60)}:${two(s % 60)}'
+      : '${s ~/ 60}:${two(s % 60)}';
+}

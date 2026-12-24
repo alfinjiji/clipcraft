@@ -1,5 +1,5 @@
 name: clipcraft
-description: "A new Flutter project."
+description: A fast, private video editor.
 publish_to: 'none'
 version: 0.1.0+1
 
@@ -21,3 +21,12 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/looks/
+  fonts:
+    - family: Inter
+      fonts:
+        - asset: fonts/Inter.ttf
+    - family: Space Grotesk
+      fonts:
+        - asset: fonts/SpaceGrotesk.ttf

@@ -1,16 +1,120 @@
-import 'package:material_ui/material_ui.dart';
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
-void main() {
-  runApp(const MainApp());
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+
+import 'editor.dart';
+import 'engine.dart';
+import 'home.dart';
+import 'session.dart';
+import 'ui.dart';
+
+/// Files given on the command line open in a new project.
+void main(List<String> files) {
+  WidgetsFlutterBinding.ensureInitialized();
+  Session? session;
+  String? problem;
+  try {
+    final env = Platform.environment;
+    final home = env['HOME'] ?? Directory.systemTemp.path;
+    session = Session(
+      NativeEngine(
+        p.join(
+          env['XDG_DATA_HOME'] ?? p.join(home, '.local', 'share'),
+          'clipcraft',
+        ),
+        p.join(env['XDG_CACHE_HOME'] ?? p.join(home, '.cache'), 'clipcraft'),
+      ),
+    );
+  } on Object catch (e) {
+    problem = '$e';
+  }
+  runApp(App(session, problem: problem));
+  final paths = [
+    for (final f in files)
+      if (File(f).existsSync()) File(f).absolute.path,
+  ];
+  if (session != null && paths.isNotEmpty) {
+    final name = p.basenameWithoutExtension(paths.first);
+    if (session.create(name, 1920, 1080)) {
+      session.import(paths, addToTimeline: true);
+    }
+  }
 }
 
-class MainApp extends StatelessWidget {
-  const MainApp({super.key});
+class App extends StatefulWidget {
+  const App(this.session, {super.key, this.problem});
+  final Session? session;
+  final String? problem;
+  @override
+  State<App> createState() => _AppState();
+}
+
+class _AppState extends State<App> {
+  final _snacks = GlobalKey<ScaffoldMessengerState>();
+  StreamSubscription<String>? _sub;
+  late final AppLifecycleListener _life;
+  String? _open;
+
+  void _switch() {
+    final id = widget.session?.project?['id'] as String?;
+    if (id != _open) setState(() => _open = id);
+  }
 
   @override
-  Widget build(BuildContext context) {
-    return const MaterialApp(
-      home: Scaffold(body: Center(child: Text('Hello World!'))),
+  void initState() {
+    super.initState();
+    _sub = widget.session?.messages.listen(
+      (m) => _snacks.currentState
+        ?..clearSnackBars()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(m),
+            width: 420,
+            duration: const Duration(seconds: 4),
+          ),
+        ),
+    );
+    widget.session?.addListener(_switch);
+    _life = AppLifecycleListener(
+      onPause: _leave,
+      onExitRequested: () async {
+        // Saves the project and its cover before the window closes.
+        if (widget.session?.isOpen ?? false) widget.session!.close();
+        return AppExitResponse.exit;
+      },
     );
   }
+
+  void _leave() {
+    final s = widget.session;
+    if (s != null && s.playing.value) s.togglePlay();
+  }
+
+  @override
+  void dispose() {
+    widget.session?.removeListener(_switch);
+    _sub?.cancel();
+    _life.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+    title: 'ClipCraft',
+    debugShowCheckedModeBanner: false,
+    theme: theme(),
+    scaffoldMessengerKey: _snacks,
+    home: widget.session == null
+        ? Scaffold(
+            body: Center(
+              child: Empty('ClipCraft could not start. ${widget.problem}'),
+            ),
+          )
+        : _open == null
+        ? Home(widget.session!)
+        : EditorPage(widget.session!, key: ValueKey(_open)),
+  );
 }
