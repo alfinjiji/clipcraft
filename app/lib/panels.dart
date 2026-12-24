@@ -345,11 +345,18 @@ class TextPanel extends StatelessWidget {
       for (final (name, style, props) in textStyles)
         Tile(
           label: name,
-          onTap: () => s.edit('add_text', {
-            'at': s.playhead.value,
-            'style': style,
-            'props': props,
-          }),
+          onTap: () {
+            final at = s.playhead.value;
+            final done = s.edit('add_text', {
+              'at': at,
+              'style': style,
+              'props': props,
+            });
+            // Past the entrance, so the new text can be seen.
+            if (done && props.containsKey('anim_in')) {
+              s.seek(at + flicks ~/ 2);
+            }
+          },
           child: Center(child: _sample(style)),
         ),
     ]),

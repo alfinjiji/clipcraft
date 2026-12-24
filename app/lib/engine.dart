@@ -20,9 +20,10 @@ typedef _Call = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _Init = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>);
 
 class NativeEngine implements Engine {
-  NativeEngine(String data, String cache) {
-    final lib = Platform.isAndroid
-        ? DynamicLibrary.open('libclipcraft_engine.so')
+  /// [library] is only given by tests; the Linux runner links the engine itself.
+  NativeEngine(String data, String cache, {String? library}) {
+    final lib = library != null || Platform.isAndroid
+        ? DynamicLibrary.open(library ?? 'libclipcraft_engine.so')
         : DynamicLibrary.process();
     _call = lib.lookupFunction<_Call, _Call>('cc_call');
     _free = lib

@@ -1,7 +1,8 @@
 # ClipCraft fresh start: Flutter implementation plan
 
-Status: **draft for owner review. No application code is authorized by this document.**
-Primary targets: Android and desktop. Secondary: iOS, then web.
+Status: **approved and under way.** Personal use, offline, no accounts. Order of targets:
+Linux desktop, Android 10 with 6 GB RAM, other desktops, iOS, web.
+Design: https://claude.ai/artifact/Bm2yJtGtpvJjsNF1zeuDiP (private to the owner).
 
 ## 1. What we are building
 
@@ -15,99 +16,62 @@ claims. It would also help little: the hard parts are device-specific media plum
 that we need to own. References we do use: owner-described workflows, public help pages,
 platform documentation, and general editing conventions (timeline, trim handles, layers).
 
-## 2. Why the current version falls short
+## 2. Where it stands
 
-| Evidence in this repo | Consequence |
-| --- | --- |
-| Effects run per pixel on the CPU in browser workers | A 60 s effects export took 18-22 minutes on the software test host |
-| Smooth effects playback depends on an approximate preview with a 240 px short edge | Preview does not look like the export |
-| The qualification host had no hardware GPU; support is recorded for Linux Chrome only | No evidence for phones or typical desktops |
-| Available codecs depend on the browser (AAC encode was missing, so MP4 was video-only) | The normal MP4 workflow is unreliable |
-| Milestones validated infrastructure in depth before broad workflows | Much test evidence, few creator features |
+| Area | Works on Linux today | Not built yet |
+| --- | --- | --- |
+| Timeline | Multi-track, trim, split, move, snap, duplicate, freeze, reverse, undo, autosave | Speed curves, templates, proxies |
+| Picture | Scale, move, rotate, crop, flip, blend, 5 masks, key colour, 8 filters, 9 adjustments, blur, 11 effects, 10 transitions, 8 entrance and exit animations, keyframes | Stabilisation, background removal, auto reframe |
+| Text | 8 styles, fonts, outline, shadow, backing, SRT and VTT import, SRT export, 12 shape stickers | Transcription, text to speech, emoji and animated stickers |
+| Sound | Tracks, volume keyframes, fades, detach, waveforms | Voice-over recording, beat markers, noise reduction, pitch-preserving speed |
+| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps | HDR; it is not tone mapped |
+| Projects | Atomic saves with a backup, reopen, relink moved media, delete | Recently deleted, settings screen |
+| Platforms | Linux | Android runner and FFmpeg build, then the rest |
 
-Source: `docs/implementation/MILESTONE_6_APPLICATION_STATUS.md`, `docs/PRODUCT.md`.
+The design shows some of the unbuilt items. The app must not show a control before it works.
 
-**Keep as ideas and test cases:** integer-frame timeline, rational source time,
-non-destructive commands with undo, versioned project validation, one render path for
-preview and export, missing-media relink. **Replace:** all TypeScript/React code.
+**Not measured:** real graphics cards, phones, and audio output. The build machine has only
+a software renderer and no sound card, so section 5 is still a list of targets.
 
 ## 3. Architecture
 
-Flutter draws the interface. It must never carry video frames through Dart.
+Flutter draws the interface. Video frames never pass through Dart.
 
 ```text
-Flutter UI (Dart)       timeline, inspector, media browser, gestures, shortcuts
-     | commands / state snapshots (typed FFI)       ^ GPU texture handle
-Rust engine             project model, undo, scheduler, audio mixer, render graph
-     | GPU compositor (wgpu)      | codec interface
-Platform adapters       Android: MediaCodec, AAudio, HardwareBuffer
-                        Windows: Media Foundation/D3D11, WASAPI
-                        macOS/iOS: VideoToolbox, CoreAudio
-                        Linux: VA-API plus LGPL FFmpeg, PipeWire
-                        Web: WebCodecs, WebGPU, WebAudio (engine as WASM)
+app/     Flutter: home, editor, timeline, panels, export
+           | JSON commands and state (C interface)     ^ texture
+engine/  Rust: model, edits and undo, media (FFmpeg), GPU compositor (wgpu),
+         audio mixer, player, exporter, project files
 ```
 
-| Decision | Recommendation | Alternative and why not |
-| --- | --- | --- |
-| Engine language | Rust | C++ has more media examples, but parsing untrusted media favours memory safety |
-| GPU layer | wgpu, one shader set in WGSL | Separate Vulkan/Metal/D3D renderers multiply effects and parity work |
-| Codecs | OS hardware codecs behind one interface | FFmpeg everywhere costs battery, size and speed |
-| Android engine | Same Rust engine | Media3 Transformer is a good fallback for export, but its `CompositionPlayer` was introduced as experimental and is Android-only |
-| FFmpeg | LGPL build, dynamically linked, desktop only | GPL components such as x264 would impose GPL terms on the app |
-| Flutter state | Riverpod; engine owns the project | A second project model in Dart would drift |
-| Project storage | SQLite index plus a versioned project file, atomic writes | One large JSON is fragile for autosave |
+| Decision | Reason |
+| --- | --- |
+| Rust engine | It parses untrusted media settings and project files; memory safety matters |
+| One wgpu renderer for preview and export | What you see is what you export |
+| FFmpeg on every native platform, using its wrappers for hardware codecs | One code path to test. Replaces the earlier idea of an adapter per platform |
+| Engine owns the project; Dart holds a snapshot | Two models would drift |
+| Time in integer flicks, snapped to frames | No rounding drift at any frame rate |
+| One JSON file per project, written atomically with a backup | Simple to inspect and recover |
+| Preview frames are copied through memory for now | Works on every driver. Sharing GPU memory is the next speed step |
 
-The main unproven link is hardware frame -> wgpu -> Flutter texture without a CPU copy.
-Phase 0 exists to settle it. Fallback: a native renderer per platform behind the same
-render-graph interface, starting with Vulkan/GLES on Android.
+System FFmpeg on Debian and Ubuntu is a GPL build that includes x264. That is fine for
+personal use; distributing the app would need a licence review.
 
-### Proposed layout
+## 4. Order of work
 
-```text
-app/                Flutter application: features, design system, platform shells
-engine/crates/      model, timeline, render, audio, media, export, ffi
-engine/platform/    android, windows, apple, linux, web
-engine/fuzz/        project and media parser fuzz targets
-testdata/           small owned fixtures and golden frames
-```
+1. **Linux, first slice:** done, see section 2.
+2. **Android:** SDK and NDK, FFmpeg with MediaCodec, texture bridge, system photo picker,
+   saving to the gallery, then tests on the owner's phone.
+3. **Measure** on real hardware and fix what misses section 5: GPU-side colour conversion,
+   hardware decoding, shared textures, proxies for 4K.
+4. **Creator tools:** voice-over, speed curves, pitch-preserving speed, beat markers,
+   emoji, recently deleted, settings.
+5. **On-device AI:** transcription, background removal, noise reduction, stabilisation.
+6. Windows, macOS, iOS, then web with a declared subset.
 
-The React app stays in Git history and is removed only after the Phase 1 gate.
+## 5. Performance budgets
 
-## 4. Features by release
-
-**R1, editor core:** import, multi-track timeline, trim/split/reorder/ripple, snapping,
-transforms, crop, canvas ratios, speed, volume and fades, music, voice-over, text,
-stickers, transitions, filters, adjustments, undo, autosave, hardware MP4 export.
-
-**R2, creator tools:** keyframes, speed curves, masks, blend modes, chroma key, text
-animation, beat markers, reverse, freeze frame, stabilization, proxies, HEVC and 4K.
-
-**R3, AI, on-device first:** auto captions, background removal, noise reduction,
-silence removal, text to speech, auto reframe.
-
-**R4, connected:** original template library, licensed music and assets, accounts,
-sync, collaboration. This needs a backend, content licensing and moderation.
-
-## 5. Phases and gates
-
-Each phase ends with an installable build and an owner review.
-
-| Phase | Deliver | Gate to continue |
-| --- | --- | --- |
-| 0. Feasibility | Throwaway app: two hardware-decoded 1080p layers, one blur and one text layer, shown in Flutter and exported with audio | Budgets in section 6 met on a real mid-range Android phone and a Windows PC |
-| 1. Vertical slice | Import, one video track, trim, split, text, music, undo, autosave, export on Android and Windows | A new user edits and shares a 30 s clip unaided |
-| 2. R1 complete | Multi-track, transitions, filters, audio tools, adaptive phone and desktop layouts; macOS/Linux builds | R1 scenario passes on the device matrix; preview matches export |
-| 3. Beta | Crash and thermal work, accessibility, localization, store packaging, security review | Stability target met with beta testers |
-| 4. R2 and iOS | Creator tools; VideoToolbox adapter and iOS build | Same R1 test suite passes on iOS |
-| 5. R3 | On-device AI, one feature at a time | Quality, model licence, size and battery approved per model |
-| 6. Web | WASM engine with an explicit supported subset | Chromium first; unsupported features stated in the UI |
-| 7. R4 | Connected services | Separate business, legal and security approval |
-
-If Phase 0 fails, we change the render path before writing product features.
-
-## 6. Performance budgets
-
-Targets, not measurements. Phase 0 will confirm or revise them.
+Targets, not measurements. Measurements on real devices will confirm or revise them.
 
 | Metric | Mid-range Android | Desktop with integrated GPU |
 | --- | --- | --- |
@@ -122,50 +86,31 @@ Methods: zero-copy frames, bounded decoder pool, frame cache sized by device tie
 proxies for 4K, preview resolution that adapts and says so, thermal back-off, and
 export always at original quality. Tests run on physical devices, not only emulators.
 
-## 7. Security and privacy
+## 6. Security and privacy
 
-- Media, fonts, subtitles, LUTs and project files are untrusted: size, dimension, count
-  and time limits; path-traversal checks; continuous fuzzing of our parsers.
-- Third-party demuxing runs in a separate low-privilege process where the OS allows it.
-- Editing works offline with no account. No upload without an explicit user action.
-- Android uses the system photo picker and scoped storage. Microphone access is
-  requested only when recording. Exports strip location metadata by default.
-- Platform keystore for tokens, TLS for any service, no secrets in the app or repo.
-- Pinned dependencies, licence and vulnerability checks, SBOM, signed builds and updates.
-- Downloaded effects are data interpreted by our engine, never executable code.
-- Crash reports are opt-in and exclude media, file names and project text.
-- A MASVS-based review is part of the Phase 3 gate.
+In place:
+- No network code, accounts, analytics or uploads.
+- FFmpeg may open local files only, and playlist formats that point at other files are refused.
+- Picture sizes, sound length, project size, clip counts and all numbers have limits.
+- Project ids and export names cannot leave their folders.
+- A damaged project falls back to its backup; a failed or cancelled export leaves no file.
+- Source metadata, including location, is not copied to exports.
+- Effects flash at most twice a second.
 
-## 8. Testing
+To do: fuzz the project and caption parsers, run FFmpeg in a separate low-privilege
+process, and review Android permissions when that build exists.
 
-Unit and property tests for timeline commands; golden frames for every effect on each GPU
-backend; decoded comparison of preview and export; audio sync tests; kill-during-save
-recovery; corrupt-file corpus; long sessions checking memory and heat. Minimum hardware:
-one low-end, one mid-range and one flagship Android phone from different chip vendors,
-plus Windows machines with Intel, AMD and NVIDIA graphics.
+## 7. Testing
 
-## 9. Main risks
+See `AGENTS.md` for the commands. The engine tests check frame-exact decoding, colour
+through decode, render and export, that every look draws, edits and undo, saving and
+recovery, hostile input, and a full import-to-reopen journey. The app tests drive the real
+interface and engine at desktop, laptop and phone sizes.
+
+## 8. Main risks
 
 | Risk | Response |
 | --- | --- |
-| Zero-copy path fails on some Android GPUs | Phase 0 on real devices; native renderer fallback; device deny-list |
-| Hardware codecs behave differently by vendor | Runtime probing, tested fallbacks, clear errors |
-| Scope: CapCut reflects years of work by a large team | Strict releases; R1 before AI or templates |
-| Codec patents and content licences | Prefer OS encoders; legal review before commercial launch |
-| Web cannot match native | Web is a declared subset and ships late |
-
-## 10. Open owner decisions
-
-1. What failed for you in the current app: speed, missing features, interface, or bugs?
-2. Personal, open-source or commercial product? Budget for assets, devices and legal?
-3. Must-have features for the first release, if they differ from R1?
-4. First desktop OS? *Default: Windows.*
-5. Lowest Android version and an example phone? *Default: Android 10, 6 GB RAM.*
-6. Offline without accounts at launch? *Default: yes.*
-7. AI on-device only, or are cloud services and running costs acceptable? *Default: on-device.*
-8. Who builds and tests, and which physical devices are available?
-9. Same repository or a new one? *Default: this repository, React app retired after Phase 1.*
-10. Product name and visual direction? *Default: keep ClipCraft, dark, own design system.*
-
-On approval, `AGENTS.md` must be rewritten: its current milestones, boundaries and gates
-describe the React application.
+| Memory-copied preview is too slow on the phone | Lower preview size adapts now; shared GPU textures next |
+| Hardware codecs behave differently by vendor | Each is opened before use, with software fallbacks |
+| Scope: CapCut reflects years of work by a large team | The order in section 4 |

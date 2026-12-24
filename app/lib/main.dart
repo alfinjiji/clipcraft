@@ -66,17 +66,21 @@ class _AppState extends State<App> {
   @override
   void initState() {
     super.initState();
-    _sub = widget.session?.messages.listen(
-      (m) => _snacks.currentState
+    _sub = widget.session?.messages.listen((m) {
+      if (!mounted) return;
+      final size = MediaQuery.sizeOf(context);
+      final side = size.width > 460 ? (size.width - 420) / 2 : 16.0;
+      _snacks.currentState
         ?..clearSnackBars()
         ..showSnackBar(
           SnackBar(
             content: Text(m),
-            width: 420,
+            // Clear of the phone toolbar.
+            margin: EdgeInsets.fromLTRB(side, 0, side, 84),
             duration: const Duration(seconds: 4),
           ),
-        ),
-    );
+        );
+    });
     widget.session?.addListener(_switch);
     _life = AppLifecycleListener(
       onPause: _leave,

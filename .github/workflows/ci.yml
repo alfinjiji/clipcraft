@@ -1,0 +1,37 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev \
+            libswscale-dev libswresample-dev ffmpeg mesa-vulkan-drivers
+      - name: Install Flutter and Rust
+        run: |
+          git clone --depth 1 -b 3.50.4 https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
+          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+          rustup toolchain install 1.97.0 --profile minimal
+          rustup default 1.97.0
+      - name: Engine tests
+        working-directory: engine
+        run: cargo test --locked
+      - name: Build engine
+        working-directory: engine
+        run: cargo build --release --locked --lib
+      - name: App checks
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze
+          flutter test
+          flutter build linux --release

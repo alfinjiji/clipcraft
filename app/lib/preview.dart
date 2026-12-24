@@ -55,14 +55,18 @@ class _PreviewState extends State<Preview> {
       Size(_n(b, 'w') * size.width / 2, _n(b, 'h') * size.height / 2);
 
   String? _hit(Offset p, Size size) {
-    for (final b in s.bounds.value.reversed) {
-      final l = _local(b, p, size), h = _half(b, size);
-      if (l.dx.abs() <= math.max(h.width, 14) &&
-          l.dy.abs() <= math.max(h.height, 14)) {
-        return b['id'];
-      }
-    }
-    return null;
+    final t = s.playhead.value;
+    final under = [
+      for (final b in s.bounds.value.reversed)
+        if (_local(b, p, size) case final l
+            when l.dx.abs() <= math.max(_half(b, size).width, 14) &&
+                l.dy.abs() <= math.max(_half(b, size).height, 14))
+          ?s.find(b['id']),
+    ];
+    // During a transition the leaving clip is drawn too; prefer the current one.
+    return (under.where((c) => t >= c.start && t < c.end).firstOrNull ??
+            under.firstOrNull)
+        ?.id;
   }
 
   bool _onCorner(Offset p, Size size) {

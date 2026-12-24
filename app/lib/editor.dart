@@ -204,9 +204,8 @@ class _EditorPageState extends State<EditorPage>
             ),
           ),
           TextButton(
-            onPressed: () => _phone
-                ? setState(() => sheet = 'project')
-                : s.selected = null,
+            onPressed: () =>
+                _phone ? setState(() => sheet = 'project') : s.selected = null,
             child: Row(
               children: [
                 Text(
@@ -777,11 +776,11 @@ class _EditorPageState extends State<EditorPage>
       return Container(
         height: 68,
         color: C.panel,
-        child: ListView(
+        child: SingleChildScrollView(
           key: ValueKey(c == null),
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
-          children: items,
+          child: Row(children: items),
         ),
       );
     },
