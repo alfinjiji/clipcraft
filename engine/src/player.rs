@@ -1,0 +1,290 @@
+//! Real-time preview: an audio-driven clock and one render thread that always draws the
+//! newest requested moment, so slow frames are dropped instead of queued.
+
+use crate::audio;
+use crate::media::{FramePool, Pcm, RATE, SAMPLE, Sounds};
+use crate::model::*;
+use crate::render::{Bounds, Frame, Renderer, fit_size};
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::SeqCst};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+type Session = (Arc<Project>, HashMap<String, Arc<Pcm>>);
+
+/// Shared with the audio callback, which never waits: it only uses `try_lock`.
+struct Clock {
+    playing: AtomicBool,
+    /// Next sample the device will ask for.
+    sample: AtomicI64,
+    session: Mutex<Option<Session>>,
+    /// Device latency-corrected position, for interpolating between callbacks.
+    anchor: Mutex<(i64, Instant)>,
+    device: AtomicBool,
+}
+
+impl Clock {
+    fn now(&self) -> Time {
+        let (s, at) = *self.anchor.lock().unwrap();
+        if !self.playing.load(SeqCst) {
+            return s * SAMPLE;
+        }
+        let run = (at.elapsed().as_secs_f64() * RATE as f64) as i64;
+        // Without fresh callbacks (device stalled) hold rather than run away.
+        let run = if self.device.load(SeqCst) { run.min(RATE as i64 / 4) } else { run };
+        (s + run) * SAMPLE
+    }
+    fn set(&self, t: Time) {
+        let s = t / SAMPLE;
+        self.sample.store(s, SeqCst);
+        *self.anchor.lock().unwrap() = (s, Instant::now());
+    }
+}
+
+#[derive(Default)]
+struct Wanted {
+    project: Option<Arc<Project>>,
+    dirty: bool,
+    quit: bool,
+}
+
+pub struct Shared {
+    clock: Clock,
+    wanted: Mutex<Wanted>,
+    wake: Condvar,
+    pub frame: Mutex<Option<Arc<Frame>>>,
+    pub on_frame: Mutex<Option<Box<dyn Fn() + Send>>>,
+    pub bounds: Mutex<Vec<Bounds>>,
+    pub errors: Mutex<Vec<String>>,
+    pub info: Mutex<String>,
+    /// Requested preview short edge; 0 adapts to the machine.
+    pub quality: AtomicU32,
+    pub short: AtomicU32,
+    pub shown: AtomicU64,
+    pub dropped: AtomicU64,
+    pub render_us: AtomicU64,
+}
+
+pub struct Player {
+    pub shared: Arc<Shared>,
+    sounds: Sounds,
+    stream: Option<cpal::Stream>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+fn output(shared: Arc<Shared>) -> Option<cpal::Stream> {
+    let device = cpal::default_host().default_output_device()?;
+    let config = cpal::StreamConfig { channels: 2, sample_rate: RATE, buffer_size: cpal::BufferSize::Default };
+    let mut gain = 0f32;
+    let bad = shared.clone();
+    let stream = device
+        .build_output_stream(
+            config,
+            move |out: &mut [f32], info: &cpal::OutputCallbackInfo| {
+                let c = &shared.clock;
+                let playing = c.playing.load(SeqCst);
+                if !playing {
+                    out.fill(0.0);
+                    gain = 0.0;
+                    return;
+                }
+                let first = c.sample.fetch_add(out.len() as i64 / 2, SeqCst);
+                let ts = info.timestamp();
+                let latency = ts.playback.duration_since(ts.callback).min(Duration::from_millis(250));
+                if let Ok(mut a) = c.anchor.try_lock() {
+                    *a = ((first - (latency.as_secs_f64() * RATE as f64) as i64).max(0), Instant::now());
+                }
+                match c.session.try_lock().as_deref() {
+                    Ok(Some((p, s))) => audio::mix(p, s, first, out),
+                    _ => out.fill(0.0),
+                }
+                // Short ramp avoids a click when starting mid-wave.
+                for f in out.chunks_mut(2) {
+                    gain = (gain + 1.0 / 240.0).min(1.0);
+                    f.iter_mut().for_each(|s| *s *= gain);
+                }
+            },
+            move |_| bad.clock.device.store(false, SeqCst),
+            None,
+        )
+        .ok()?;
+    stream.play().ok()?;
+    Some(stream)
+}
+
+impl Player {
+    pub fn new(sounds: Sounds) -> Self {
+        let shared = Arc::new(Shared {
+            clock: Clock {
+                playing: AtomicBool::new(false),
+                sample: AtomicI64::new(0),
+                session: Mutex::new(None),
+                anchor: Mutex::new((0, Instant::now())),
+                device: AtomicBool::new(false),
+            },
+            wanted: Default::default(),
+            wake: Condvar::new(),
+            frame: Default::default(),
+            on_frame: Default::default(),
+            bounds: Default::default(),
+            errors: Default::default(),
+            info: Default::default(),
+            quality: AtomicU32::new(0),
+            short: AtomicU32::new(720),
+            shown: AtomicU64::new(0),
+            dropped: AtomicU64::new(0),
+            render_us: AtomicU64::new(0),
+        });
+        let stream = output(shared.clone());
+        shared.clock.device.store(stream.is_some(), SeqCst);
+        let s = shared.clone();
+        let thread = std::thread::Builder::new().name("preview".into()).spawn(move || run(s)).ok();
+        Player { shared, sounds, stream, thread }
+    }
+
+    pub fn set_project(&self, p: Option<Arc<Project>>) {
+        *self.shared.clock.session.lock().unwrap() = p.clone().map(|p| (p, self.sounds.snapshot()));
+        let mut w = self.shared.wanted.lock().unwrap();
+        w.project = p;
+        w.dirty = true;
+        self.shared.wake.notify_one();
+    }
+    pub fn has_audio_device(&self) -> bool {
+        self.stream.is_some()
+    }
+    pub fn playing(&self) -> bool {
+        self.shared.clock.playing.load(SeqCst)
+    }
+    pub fn position(&self) -> Time {
+        self.shared.clock.now()
+    }
+    pub fn play(&self) {
+        let end = self.shared.wanted.lock().unwrap().project.as_ref().map_or(0, |p| p.duration());
+        if end == 0 {
+            return;
+        }
+        let at = self.position();
+        self.shared.clock.set(if at >= end - FLICKS / 60 { 0 } else { at });
+        self.shared.dropped.store(0, SeqCst);
+        self.shared.shown.store(0, SeqCst);
+        self.shared.clock.playing.store(true, SeqCst);
+        self.refresh();
+    }
+    pub fn pause(&self) {
+        let at = self.position();
+        self.shared.clock.playing.store(false, SeqCst);
+        self.shared.clock.set(at);
+        self.refresh();
+    }
+    pub fn seek(&self, t: Time) {
+        self.shared.clock.set(t.clamp(0, MAX_TIME));
+        self.refresh();
+    }
+    pub fn refresh(&self) {
+        self.shared.wanted.lock().unwrap().dirty = true;
+        self.shared.wake.notify_one();
+    }
+}
+
+impl Drop for Player {
+    fn drop(&mut self) {
+        self.stream = None;
+        self.shared.wanted.lock().unwrap().quit = true;
+        self.shared.wake.notify_one();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+const TIERS: [u32; 4] = [720, 540, 360, 240];
+
+fn run(s: Arc<Shared>) {
+    let mut renderer = match Renderer::new() {
+        Ok(r) => r,
+        Err(e) => {
+            s.errors.lock().unwrap().push(e);
+            return;
+        }
+    };
+    *s.info.lock().unwrap() = renderer.adapter.clone();
+    let mut pool = FramePool::new((1280, 720));
+    let mut tier = if renderer.software { 2 } else { 0 };
+    let mut slow = 0i32;
+    let mut last: Option<i64> = None;
+    loop {
+        let (p, forced) = {
+            let mut w = s.wanted.lock().unwrap();
+            while !w.quit && !w.dirty && !s.clock.playing.load(SeqCst) {
+                w = s.wake.wait(w).unwrap();
+            }
+            if w.quit {
+                return;
+            }
+            (w.project.clone(), std::mem::take(&mut w.dirty))
+        };
+        let Some(p) = p else {
+            last = None;
+            continue;
+        };
+        let frame = p.frame();
+        let end = p.duration();
+        let mut playing = s.clock.playing.load(SeqCst);
+        let mut t = s.clock.now();
+        if playing && t >= end {
+            s.clock.playing.store(false, SeqCst);
+            s.clock.set(end);
+            playing = false;
+        }
+        if !playing {
+            t = t.min((end - frame).max(0));
+        }
+        let index = t.div_euclid(frame);
+        if playing && !forced && last.is_some_and(|l| l == index) {
+            let wait = seconds((index + 1) * frame - t).clamp(0.0005, 0.05);
+            let w = s.wanted.lock().unwrap();
+            if !w.dirty && !w.quit {
+                drop(s.wake.wait_timeout(w, Duration::from_secs_f64(wait)));
+            }
+            continue;
+        }
+        if playing && let Some(l) = last.filter(|l| index > l + 1 && index < l + 60) {
+            s.dropped.fetch_add((index - l - 1) as u64, SeqCst);
+        }
+        last = Some(index);
+
+        let quality = s.quality.load(SeqCst);
+        let short = if quality == 0 { TIERS[tier] } else { quality };
+        let size = fit_size(&p, short.min(p.width.min(p.height)));
+        s.short.store(short, SeqCst);
+        pool.set_bound(size);
+        let began = Instant::now();
+        match renderer.render(&p, index * frame, size, &mut pool, if playing { frame } else { 0 }) {
+            Ok((f, errors)) => {
+                *s.frame.lock().unwrap() = Some(Arc::new(f));
+                *s.bounds.lock().unwrap() = renderer.bounds.clone();
+                *s.errors.lock().unwrap() = errors;
+            }
+            Err(e) => *s.errors.lock().unwrap() = vec![e],
+        }
+        let took = began.elapsed();
+        s.render_us.store(took.as_micros() as u64, SeqCst);
+        s.shown.fetch_add(1, SeqCst);
+        if let Some(f) = s.on_frame.lock().unwrap().as_ref() {
+            f();
+        }
+        // Step quality down after sustained overload; only ever upwards when clearly idle.
+        if playing && quality == 0 {
+            let load = took.as_secs_f64() / seconds(frame);
+            slow = if load > 0.9 { slow.max(0) + 1 } else if load < 0.25 { slow.min(0) - 1 } else { 0 };
+            if slow > 8 && tier + 1 < TIERS.len() {
+                tier += 1;
+                slow = 0;
+            } else if slow < -150 && tier > 0 {
+                tier -= 1;
+                slow = 0;
+            }
+        }
+    }
+}

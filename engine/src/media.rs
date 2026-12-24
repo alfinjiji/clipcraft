@@ -1,0 +1,665 @@
+//! Media access through FFmpeg: probing, frame-accurate video decoding, decoded-audio
+//! caches and timeline thumbnails. Files are untrusted: only local file access is
+//! allowed and dimensions are bounded before any buffer is allocated.
+
+use crate::model::*;
+use ffmpeg_next as ff;
+use ff::ffi;
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
+use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+
+pub const RATE: u32 = 48_000;
+/// Flicks per 48 kHz sample.
+pub const SAMPLE: i64 = FLICKS / RATE as i64;
+const MAX_SIDE: u32 = 8192;
+/// Decoded audio is cached uncompressed on disk; cap it at six hours per file.
+const MAX_AUDIO_SAMPLES: u64 = RATE as u64 * 3600 * 6;
+pub const PEAKS_PER_SECOND: i64 = 50;
+
+type Res<T> = Result<T, String>;
+
+fn err<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
+    move |e| format!("{what}: {e}")
+}
+
+/// Premultiplied RGBA. `quarter_turns` is the clockwise rotation still to be applied.
+pub struct Image {
+    pub id: u64,
+    pub width: u32,
+    pub height: u32,
+    pub quarter_turns: u32,
+    pub data: Vec<u8>,
+}
+
+impl Image {
+    pub fn new(width: u32, height: u32, quarter_turns: u32, data: Vec<u8>) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        debug_assert_eq!(data.len(), (width * height * 4) as usize);
+        Image { id: NEXT.fetch_add(1, Ordering::Relaxed), width, height, quarter_turns, data }
+    }
+
+    pub fn upright(self) -> Self {
+        if self.quarter_turns == 0 {
+            return self;
+        }
+        let (w, h) = (self.width as usize, self.height as usize);
+        let (nw, nh) = if self.quarter_turns % 2 == 1 { (h, w) } else { (w, h) };
+        let mut out = vec![0u8; self.data.len()];
+        for y in 0..nh {
+            for x in 0..nw {
+                let (sx, sy) = match self.quarter_turns {
+                    1 => (y, h - 1 - x),
+                    2 => (w - 1 - x, h - 1 - y),
+                    _ => (w - 1 - y, x),
+                };
+                let (d, s) = ((y * nw + x) * 4, (sy * w + sx) * 4);
+                out[d..d + 4].copy_from_slice(&self.data[s..s + 4]);
+            }
+        }
+        Image::new(nw as u32, nh as u32, 0, out)
+    }
+}
+
+pub fn premultiply(data: &mut [u8]) {
+    for p in data.chunks_exact_mut(4) {
+        let a = p[3] as u32;
+        if a < 255 {
+            for c in &mut p[..3] {
+                *c = ((*c as u32 * a + 127) / 255) as u8;
+            }
+        }
+    }
+}
+
+fn open(path: &str) -> Res<ff::format::context::Input> {
+    let meta = std::fs::metadata(path).map_err(err("cannot open the file"))?;
+    if !meta.is_file() {
+        return Err("that is not a file".into());
+    }
+    let mut o = ff::Dictionary::new();
+    // Playlists and reference containers must not reach the network or other protocols.
+    o.set("protocol_whitelist", "file");
+    o.set("format_blacklist", "hls,concat,dash,sdp,rtsp,imf");
+    ff::format::input_with_dictionary(&format!("file:{path}"), o)
+        .map_err(err("unsupported or damaged file"))
+}
+
+fn to_flicks(ts: i64, tb: ff::Rational) -> Time {
+    (ts as i128 * tb.numerator() as i128 * FLICKS as i128 / tb.denominator().max(1) as i128) as Time
+}
+
+fn turns_from_matrix(m: *const i32) -> u32 {
+    let a = unsafe { ffi::av_display_rotation_get(m) };
+    if a.is_nan() { 0 } else { ((-a / 90.0).round() as i32).rem_euclid(4) as u32 }
+}
+
+fn stream_turns(s: &ff::format::stream::Stream) -> u32 {
+    unsafe {
+        let par = (*s.as_ptr()).codecpar;
+        let sd = ffi::av_packet_side_data_get(
+            (*par).coded_side_data,
+            (*par).nb_coded_side_data,
+            ffi::AVPacketSideDataType::AV_PKT_DATA_DISPLAYMATRIX,
+        );
+        if sd.is_null() || (*sd).size < 36 { 0 } else { turns_from_matrix((*sd).data as *const i32) }
+    }
+}
+
+fn frame_turns(f: &ff::frame::Video) -> u32 {
+    unsafe {
+        let sd = ffi::av_frame_get_side_data(f.as_ptr(), ffi::AVFrameSideDataType::AV_FRAME_DATA_DISPLAYMATRIX);
+        if sd.is_null() || (*sd).size < 36 { 0 } else { turns_from_matrix((*sd).data as *const i32) }
+    }
+}
+
+fn has_alpha(f: ff::format::Pixel) -> bool {
+    f.descriptor().is_some_and(|d| unsafe { (*d.as_ptr()).flags & ffi::AV_PIX_FMT_FLAG_ALPHA as u64 != 0 })
+        || f == ff::format::Pixel::PAL8
+}
+
+pub fn probe(path: &str) -> Res<Asset> {
+    let ictx = open(path)?;
+    let audio = ictx.streams().best(ff::media::Type::Audio).is_some();
+    // Cover art in music files is not video.
+    let video = ictx.streams().best(ff::media::Type::Video).filter(|s| {
+        !s.disposition().contains(ff::format::stream::Disposition::ATTACHED_PIC)
+    });
+    let format = ictx.format().name().to_string();
+    let mut asset = Asset {
+        id: new_id(),
+        path: path.into(),
+        name: Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        kind: AssetKind::Audio,
+        duration: (ictx.duration().max(0) as i128 * FLICKS as i128 / 1_000_000) as Time,
+        width: 0,
+        height: 0,
+        has_audio: audio,
+    };
+    if let Some(s) = video {
+        let still = format.contains("_pipe") || format == "image2" || (s.frames() == 1 && !audio);
+        asset.kind = if still { AssetKind::Image } else { AssetKind::Video };
+        if !still && s.duration() > 0 {
+            asset.duration = to_flicks(s.duration(), s.time_base());
+        }
+        let sar = unsafe { (*(*s.as_ptr()).codecpar).sample_aspect_ratio };
+        drop(ictx);
+        // Decoding one frame proves the file is usable and reveals EXIF rotation.
+        let mut d = VideoDecoder::open(path, 64, 64)?;
+        let f = d.frame_at(0)?;
+        let (mut w, h) = d.source;
+        if sar.num > 0 && sar.den > 0 && sar.num != sar.den {
+            w = ((w as i64 * sar.num as i64 / sar.den as i64).clamp(1, MAX_SIDE as i64)) as u32;
+        }
+        (asset.width, asset.height) = if f.quarter_turns % 2 == 1 { (h, w) } else { (w, h) };
+        if still {
+            asset.duration = 0;
+            asset.has_audio = false;
+        }
+    } else if !audio {
+        return Err("the file has no video, image or audio".into());
+    }
+    if asset.kind != AssetKind::Image && asset.duration < FLICKS / 100 {
+        return Err("the file is empty or its length is unknown".into());
+    }
+    asset.duration = asset.duration.min(MAX_TIME);
+    Ok(asset)
+}
+
+/// Decodes one video stream, scaled to fit a bound, to the frame visible at a time.
+pub struct VideoDecoder {
+    input: ff::format::context::Input,
+    stream: usize,
+    base: ff::Rational,
+    start: Time,
+    decoder: ff::decoder::Video,
+    turns: u32,
+    pub source: (u32, u32),
+    bound: (u32, u32),
+    scaler: Option<(ff::software::scaling::Context, ff::format::Pixel, u32, u32)>,
+    /// Decoded but not yet displayed frame (the first one after the current time).
+    next: Option<(Time, ff::frame::Video)>,
+    current: Option<(Time, Arc<Image>)>,
+    draining: bool,
+    ended: bool,
+    /// Recent frames kept while stepping backwards.
+    back: VecDeque<(Time, Arc<Image>)>,
+}
+
+/// Timestamps in millisecond containers are rounded; accept frames this much early.
+const SLOP: Time = FLICKS / 1000;
+const BACK_BYTES: usize = 128 << 20;
+
+impl VideoDecoder {
+    pub fn open(path: &str, max_w: u32, max_h: u32) -> Res<Self> {
+        let input = open(path)?;
+        let s = input.streams().best(ff::media::Type::Video).ok_or("no video in this file")?;
+        let (stream, base, turns) = (s.index(), s.time_base(), stream_turns(&s));
+        let origin = unsafe { (*input.as_ptr()).start_time };
+        let start = if origin == ffi::AV_NOPTS_VALUE { 0 } else { to_flicks(origin, ff::Rational(1, 1_000_000)) };
+        let mut ctx = ff::codec::context::Context::from_parameters(s.parameters()).map_err(err("decoder"))?;
+        ctx.set_threading(ff::codec::threading::Config { kind: ff::codec::threading::Type::Frame, count: 0 });
+        unsafe {
+            (*ctx.as_mut_ptr()).max_pixels = MAX_SIDE as i64 * MAX_SIDE as i64;
+            (*ctx.as_mut_ptr()).pkt_timebase = base.into();
+        }
+        let decoder = ctx.decoder().video().map_err(err("this video format cannot be decoded"))?;
+        let source = (decoder.width(), decoder.height());
+        if source.0 == 0 || source.1 == 0 || source.0 > MAX_SIDE || source.1 > MAX_SIDE {
+            return Err("the picture is too large".into());
+        }
+        Ok(VideoDecoder {
+            input, stream, base, start, decoder, turns, source,
+            bound: (max_w.max(2), max_h.max(2)),
+            scaler: None, next: None, current: None, draining: false, ended: false,
+            back: VecDeque::new(),
+        })
+    }
+
+    fn pull(&mut self) -> Res<Option<(Time, ff::frame::Video)>> {
+        let mut f = ff::frame::Video::empty();
+        loop {
+            match self.decoder.receive_frame(&mut f) {
+                Ok(()) => {
+                    let t = f.timestamp().map_or(0, |ts| to_flicks(ts, self.base) - self.start);
+                    return Ok(Some((t, f)));
+                }
+                Err(ff::Error::Eof) => return Ok(None),
+                Err(ff::Error::Other { errno: ff::error::EAGAIN }) => {}
+                Err(_) => {} // Damaged frame: keep going with later packets.
+            }
+            if self.draining {
+                return Ok(None);
+            }
+            loop {
+                match self.input.packets().next() {
+                    Some((s, p)) if s.index() == self.stream => {
+                        let _ = self.decoder.send_packet(&p);
+                        break;
+                    }
+                    Some(_) => {}
+                    None => {
+                        let _ = self.decoder.send_eof();
+                        self.draining = true;
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    fn seek(&mut self, t: Time) -> Res<()> {
+        let us = ((t.max(0) + self.start) as i128 * 1_000_000 / FLICKS as i128) as i64;
+        if self.input.seek(us, ..us + 1).is_err() {
+            // Some containers have no index: start over from the beginning.
+            self.input.seek(0, ..).map_err(err("this file cannot be searched"))?;
+        }
+        self.decoder.flush();
+        (self.next, self.current) = (None, None);
+        (self.draining, self.ended) = (false, false);
+        Ok(())
+    }
+
+    /// The frame on screen at source time `t`; clamps to the first and last frame.
+    pub fn frame_at(&mut self, t: Time) -> Res<Arc<Image>> {
+        let t = t.max(0) + SLOP;
+        if let (Some((ct, img)), next) = (&self.current, &self.next)
+            && *ct <= t
+            && (self.ended || next.as_ref().is_some_and(|(nt, _)| *nt > t))
+        {
+            return Ok(img.clone());
+        }
+        // `back` holds consecutive frames; its last entry is where forward decoding resumes.
+        let hit = self.back.iter().rposition(|(bt, _)| *bt <= t);
+        if let Some(i) = hit.filter(|&i| i + 1 < self.back.len()) {
+            return Ok(self.back[i].1.clone());
+        }
+        let backwards = self.current.as_ref().is_some_and(|(ct, _)| *ct > t);
+        let far = match (&self.next, &self.current) {
+            (Some((nt, _)), _) => t > *nt + FLICKS * 2,
+            (None, None) => t > FLICKS / 2,
+            _ => false,
+        };
+        if backwards || far {
+            self.back.clear();
+            self.seek(t)?;
+        } else if !backwards && self.back.len() > 1 {
+            self.back.clear();
+        }
+        let mut held: Option<(Time, ff::frame::Video)> = None;
+        loop {
+            let Some((nt, f)) = (match self.next.take() {
+                Some(n) => Some(n),
+                None => self.pull()?,
+            }) else {
+                self.ended = true;
+                break;
+            };
+            // Always show something, even when the first frame starts late.
+            if nt > t && (held.is_some() || self.current.is_some()) {
+                self.next = Some((nt, f));
+                break;
+            }
+            if let Some((ht, hf)) = held.replace((nt, f))
+                && backwards
+            {
+                let img = Arc::new(self.convert(&hf)?);
+                let max = (BACK_BYTES / img.data.len().max(1)).max(2);
+                self.back.push_back((ht, img));
+                while self.back.len() > max {
+                    self.back.pop_front();
+                }
+            }
+        }
+        if let Some((ht, hf)) = held {
+            let img = Arc::new(self.convert(&hf)?);
+            if backwards {
+                self.back.push_back((ht, img.clone()));
+            }
+            self.current = Some((ht, img));
+        }
+        self.current.as_ref().map(|c| c.1.clone()).ok_or_else(|| "no picture could be decoded".into())
+    }
+
+    fn convert(&mut self, f: &ff::frame::Video) -> Res<Image> {
+        use ff::format::Pixel;
+        use ff::software::scaling::{Context, Flags};
+        let (w, h, fmt) = (f.width(), f.height(), f.format());
+        if w == 0 || h == 0 || w > MAX_SIDE || h > MAX_SIDE {
+            return Err("the picture is too large".into());
+        }
+        let turns = if self.turns != 0 { self.turns } else { frame_turns(f) };
+        if self.scaler.as_ref().is_none_or(|s| (s.1, s.2, s.3) != (fmt, w, h)) {
+            let (bw, bh) = if turns % 2 == 1 { (self.bound.1, self.bound.0) } else { self.bound };
+            // Cover the bound so that "fill" stays sharp; never enlarge.
+            let k = (bw as f64 / w as f64).max(bh as f64 / h as f64).min(1.0);
+            let even = |v: u32| (((v as f64 * k) / 2.0).round() as u32 * 2).max(2);
+            let (ow, oh) = if k >= 1.0 { (w, h) } else { (even(w), even(h)) };
+            let mut ctx = Context::get(fmt, w, h, Pixel::RGBA, ow, oh, Flags::BILINEAR | Flags::ACCURATE_RND)
+                .map_err(err("cannot convert this picture format"))?;
+            unsafe {
+                use ffi::AVColorSpace::*;
+                let r = &*f.as_ptr();
+                let space = match r.colorspace {
+                    AVCOL_SPC_BT709 => ffi::SWS_CS_ITU709,
+                    AVCOL_SPC_BT2020_NCL | AVCOL_SPC_BT2020_CL => ffi::SWS_CS_BT2020,
+                    AVCOL_SPC_UNSPECIFIED if h >= 720 && fmt != Pixel::YUVJ420P => ffi::SWS_CS_ITU709,
+                    _ => ffi::SWS_CS_ITU601,
+                } as i32;
+                let full = r.color_range == ffi::AVColorRange::AVCOL_RANGE_JPEG
+                    || matches!(fmt, Pixel::YUVJ420P | Pixel::YUVJ422P | Pixel::YUVJ444P);
+                let c = ffi::sws_getCoefficients(space);
+                ffi::sws_setColorspaceDetails(ctx.as_mut_ptr(), c, full as i32, c, 1, 0, 1 << 16, 1 << 16);
+            }
+            self.scaler = Some((ctx, fmt, w, h));
+        }
+        let mut out = ff::frame::Video::empty();
+        self.scaler.as_mut().unwrap().0.run(f, &mut out).map_err(err("cannot convert the picture"))?;
+        let (ow, oh, stride) = (out.width() as usize, out.height() as usize, out.stride(0));
+        let mut data = Vec::with_capacity(ow * oh * 4);
+        for row in out.data(0).chunks(stride).take(oh) {
+            data.extend_from_slice(&row[..ow * 4]);
+        }
+        if has_alpha(fmt) {
+            premultiply(&mut data);
+        }
+        Ok(Image::new(ow as u32, oh as u32, turns, data))
+    }
+}
+
+// ---------------------------------------------------------------- decoder threads
+
+struct Request {
+    t: Time,
+    step: Time,
+    reply: Option<Sender<Res<Arc<Image>>>>,
+}
+
+/// One thread per clip: layers decode in parallel and the following frame is prepared
+/// while the current one is being composited.
+struct Worker {
+    tx: Sender<Request>,
+    used: u64,
+}
+
+pub struct FramePool {
+    workers: HashMap<(String, String), Worker>,
+    stills: HashMap<String, (u64, Arc<Image>)>,
+    bound: (u32, u32),
+    tick: u64,
+}
+
+const MAX_WORKERS: usize = 10;
+const MAX_STILLS: usize = 24;
+
+fn worker(path: String, bound: (u32, u32), rx: Receiver<Request>) {
+    let mut dec: Option<Res<VideoDecoder>> = None;
+    let mut ready: Option<(Time, Res<Arc<Image>>)> = None;
+    let mut queued: Option<Request> = None;
+    loop {
+        let Some(rq) = queued.take().or_else(|| rx.recv().ok()) else { return };
+        let d = dec.get_or_insert_with(|| VideoDecoder::open(&path, bound.0, bound.1));
+        let mut get = |t| d.as_mut().map_err(|e| e.clone()).and_then(|d| d.frame_at(t));
+        match rq.reply {
+            Some(reply) => {
+                let r = match ready.take() {
+                    Some((t, r)) if t == rq.t => r,
+                    _ => get(rq.t),
+                };
+                let _ = reply.send(r);
+                queued = rx.try_recv().ok();
+                if queued.is_none() && rq.step != 0 {
+                    let t = rq.t + rq.step;
+                    ready = Some((t, get(t)));
+                }
+            }
+            None if ready.as_ref().is_none_or(|r| r.0 != rq.t) => ready = Some((rq.t, get(rq.t))),
+            None => {}
+        }
+    }
+}
+
+impl FramePool {
+    pub fn new(bound: (u32, u32)) -> Self {
+        FramePool { workers: HashMap::new(), stills: HashMap::new(), bound, tick: 0 }
+    }
+    pub fn set_bound(&mut self, bound: (u32, u32)) {
+        if bound != self.bound {
+            *self = FramePool::new(bound);
+        }
+    }
+
+    fn send(&mut self, clip: &str, a: &Asset, rq: Request) {
+        self.tick += 1;
+        let key = (clip.to_string(), a.id.clone());
+        let bound = self.bound;
+        let w = self.workers.entry(key).or_insert_with(|| {
+            let (tx, rx) = channel();
+            let path = a.path.clone();
+            std::thread::Builder::new().name("decode".into()).spawn(move || worker(path, bound, rx)).ok();
+            Worker { tx, used: 0 }
+        });
+        w.used = self.tick;
+        let _ = w.tx.send(rq);
+        while self.workers.len() > MAX_WORKERS {
+            let old = self.workers.iter().min_by_key(|(_, w)| w.used).map(|(k, _)| k.clone()).unwrap();
+            self.workers.remove(&old);
+        }
+    }
+
+    /// Starts decoding; call `wait` on the result once every layer has been requested.
+    pub fn request(&mut self, clip: &str, a: &Asset, t: Time, step: Time) -> Pending {
+        if a.kind == AssetKind::Image {
+            self.tick += 1;
+            if let Some((used, img)) = self.stills.get_mut(&a.id) {
+                *used = self.tick;
+                return Pending::Ready(Ok(img.clone()));
+            }
+            let r = VideoDecoder::open(&a.path, self.bound.0, self.bound.1).and_then(|mut d| d.frame_at(0));
+            if let Ok(img) = &r {
+                self.stills.insert(a.id.clone(), (self.tick, img.clone()));
+                if self.stills.len() > MAX_STILLS {
+                    let old = self.stills.iter().min_by_key(|(_, s)| s.0).map(|(k, _)| k.clone()).unwrap();
+                    self.stills.remove(&old);
+                }
+            }
+            return Pending::Ready(r);
+        }
+        let (tx, rx) = channel();
+        self.send(clip, a, Request { t, step, reply: Some(tx) });
+        Pending::Waiting(rx)
+    }
+
+    /// Prepares a clip that is about to appear.
+    pub fn warm(&mut self, clip: &str, a: &Asset, t: Time) {
+        if a.kind == AssetKind::Video && !self.workers.contains_key(&(clip.to_string(), a.id.clone())) {
+            self.send(clip, a, Request { t, step: 0, reply: None });
+        }
+    }
+}
+
+pub enum Pending {
+    Ready(Res<Arc<Image>>),
+    Waiting(Receiver<Res<Arc<Image>>>),
+}
+impl Pending {
+    pub fn wait(self) -> Res<Arc<Image>> {
+        match self {
+            Pending::Ready(r) => r,
+            Pending::Waiting(rx) => rx.recv().unwrap_or_else(|_| Err("the decoder stopped".into())),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- audio
+
+/// Whole-file 48 kHz stereo PCM, memory-mapped from the cache directory.
+pub struct Pcm {
+    map: Option<memmap2::Mmap>,
+}
+impl Pcm {
+    pub fn load(path: &Path) -> Res<Pcm> {
+        let f = File::open(path).map_err(err("audio cache"))?;
+        let len = f.metadata().map_err(err("audio cache"))?.len();
+        if len < 4 {
+            return Ok(Pcm { map: None });
+        }
+        // Safety: cache files are private to the app and only ever replaced by rename.
+        let map = unsafe { memmap2::Mmap::map(&f) }.map_err(err("audio cache"))?;
+        Ok(Pcm { map: Some(map) })
+    }
+    pub fn from_samples(s: &[[i16; 2]], path: &Path) -> Res<Pcm> {
+        std::fs::write(path, bytemuck::cast_slice::<_, u8>(s)).map_err(err("audio cache"))?;
+        Pcm::load(path)
+    }
+    pub fn samples(&self) -> &[[i16; 2]] {
+        self.map.as_ref().map_or(&[], |m| bytemuck::cast_slice(&m[..m.len() / 4 * 4]))
+    }
+}
+
+/// Moves a finished temporary file into place so readers never see a partial cache.
+fn publish(tmp: &Path, to: &Path) -> Res<()> {
+    std::fs::rename(tmp, to).map_err(err("cannot write the cache"))
+}
+
+pub fn pcm_path(cache: &Path, asset: &str) -> PathBuf {
+    cache.join(format!("{asset}.pcm"))
+}
+
+/// Decodes the best audio stream to the PCM cache unless it already exists.
+pub fn cache_audio(a: &Asset, cache: &Path) -> Res<()> {
+    let to = pcm_path(cache, &a.id);
+    if to.exists() {
+        return Ok(());
+    }
+    let mut input = open(&a.path)?;
+    let s = input.streams().best(ff::media::Type::Audio).ok_or("no audio in this file")?;
+    let (index, base) = (s.index(), s.time_base());
+    let origin = unsafe { (*input.as_ptr()).start_time };
+    let start = if origin == ffi::AV_NOPTS_VALUE { 0 } else { to_flicks(origin, ff::Rational(1, 1_000_000)) };
+    let ctx = ff::codec::context::Context::from_parameters(s.parameters()).map_err(err("decoder"))?;
+    let mut dec = ctx.decoder().audio().map_err(err("this audio format cannot be decoded"))?;
+    let tmp = to.with_extension("pcm.tmp");
+    let mut out = BufWriter::with_capacity(1 << 20, File::create(&tmp).map_err(err("cannot write the cache"))?);
+    let mut written: u64 = 0;
+    let mut swr: Option<(ff::software::resampling::Context, ff::format::Sample, u32, u16)> = None;
+    let stereo = ff::ChannelLayout::STEREO;
+    let packed = ff::format::Sample::I16(ff::format::sample::Type::Packed);
+
+    let mut frame = ff::frame::Audio::empty();
+    let mut eof = false;
+    'all: loop {
+        loop {
+            match dec.receive_frame(&mut frame) {
+                Ok(()) => {}
+                Err(ff::Error::Eof) => break 'all,
+                Err(_) => break,
+            }
+            if frame.channels() == 0 || frame.rate() == 0 {
+                continue;
+            }
+            if frame.channel_layout().is_empty() {
+                frame.set_channel_layout(ff::ChannelLayout::default(frame.channels() as i32));
+            }
+            let sig = (frame.format(), frame.rate(), frame.channels());
+            if swr.as_ref().is_none_or(|s| (s.1, s.2, s.3) != sig) {
+                let c = ff::software::resampling::Context::get(sig.0, frame.channel_layout(), sig.1, packed, stereo, RATE)
+                    .map_err(err("cannot convert this audio"))?;
+                swr = Some((c, sig.0, sig.1, sig.2));
+            }
+            // Keep picture and sound aligned when a stream starts late or has holes.
+            if let Some(ts) = frame.timestamp() {
+                let want = ((to_flicks(ts, base) - start) / SAMPLE).max(0) as u64;
+                if want > written + RATE as u64 / 25 && want < MAX_AUDIO_SAMPLES {
+                    std::io::copy(&mut std::io::Read::take(std::io::repeat(0), (want - written) * 4), &mut out)
+                        .map_err(err("cannot write the cache"))?;
+                    written = want;
+                }
+            }
+            let mut conv = ff::frame::Audio::new(
+                packed,
+                (frame.samples() as u64 * RATE as u64 / sig.1 as u64) as usize + 256,
+                stereo,
+            );
+            conv.set_rate(RATE);
+            swr.as_mut().unwrap().0.run(&frame, &mut conv).map_err(err("cannot convert this audio"))?;
+            out.write_all(&conv.data(0)[..conv.samples() * 4]).map_err(err("cannot write the cache"))?;
+            written += conv.samples() as u64;
+            if written > MAX_AUDIO_SAMPLES {
+                break 'all;
+            }
+        }
+        if eof {
+            break;
+        }
+        match input.packets().next() {
+            Some((s, p)) if s.index() == index => drop(dec.send_packet(&p)),
+            Some(_) => {}
+            None => {
+                let _ = dec.send_eof();
+                eof = true;
+            }
+        }
+    }
+    out.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(err("cannot write the cache"))?;
+    publish(&tmp, &to)
+}
+
+/// Loudest sample per 1/50 s as one byte each, for waveforms.
+pub fn peaks(pcm: &Pcm) -> Vec<u8> {
+    pcm.samples()
+        .chunks((RATE as i64 / PEAKS_PER_SECOND) as usize)
+        .map(|c| (c.iter().flatten().map(|s| s.unsigned_abs()).max().unwrap_or(0) >> 7).min(255) as u8)
+        .collect()
+}
+
+pub struct Strip {
+    pub path: PathBuf,
+    pub tiles: u32,
+}
+
+/// Evenly spaced thumbnails in one horizontal PNG.
+pub fn thumbnails(a: &Asset, cache: &Path) -> Res<Strip> {
+    const H: u32 = 80;
+    let w = ((H as f64 * a.width as f64 / a.height.max(1) as f64).round() as u32).clamp(30, 200);
+    let tiles = match a.kind {
+        AssetKind::Video => ((seconds(a.duration) / 1.5).ceil() as u32).clamp(1, (8000 / w).min(48)),
+        _ => 1,
+    };
+    let path = cache.join(format!("{}.png", a.id));
+    if path.exists() {
+        return Ok(Strip { path, tiles });
+    }
+    let mut d = VideoDecoder::open(&a.path, w, H)?;
+    let mut strip = tiny_skia::Pixmap::new(w * tiles, H).ok_or("thumbnail")?;
+    for i in 0..tiles {
+        let t = a.duration / tiles as i64 * i as i64;
+        let img = d.frame_at(t)?;
+        let img = Image::new(img.width, img.height, img.quarter_turns, img.data.clone()).upright();
+        let Some(p) = tiny_skia::PixmapRef::from_bytes(&img.data, img.width, img.height) else { continue };
+        let ts = tiny_skia::Transform::from_scale(w as f32 / img.width as f32, H as f32 / img.height as f32)
+            .post_translate((i * w) as f32, 0.0);
+        let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
+        strip.draw_pixmap(0, 0, p, &paint, ts, None);
+    }
+    let tmp = path.with_extension("png.tmp");
+    std::fs::write(&tmp, strip.encode_png().map_err(err("thumbnail"))?).map_err(err("thumbnail"))?;
+    publish(&tmp, &path)?;
+    Ok(Strip { path, tiles })
+}
+
+/// Loaded PCM by asset, shared by playback and export.
+#[derive(Default, Clone)]
+pub struct Sounds(Arc<Mutex<HashMap<String, Arc<Pcm>>>>);
+impl Sounds {
+    pub fn insert(&self, asset: &str, pcm: Arc<Pcm>) {
+        self.0.lock().unwrap().insert(asset.into(), pcm);
+    }
+    pub fn snapshot(&self) -> HashMap<String, Arc<Pcm>> {
+        self.0.lock().unwrap().clone()
+    }
+}

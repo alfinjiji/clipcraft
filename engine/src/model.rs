@@ -1,0 +1,607 @@
+//! The serialized project: pure data, defaults and validation.
+//!
+//! Times are integer *flicks* (1/705_600_000 s). Every common video frame and audio
+//! sample duration is a whole number of flicks, so edits never accumulate rounding.
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+pub const FLICKS: i64 = 705_600_000;
+pub const VERSION: u32 = 1;
+pub const MAX_TRACKS: usize = 64;
+pub const MAX_CLIPS: usize = 5_000;
+pub const MAX_TIME: i64 = FLICKS * 3600 * 12;
+
+pub type Time = i64;
+
+pub fn seconds(t: Time) -> f64 {
+    t as f64 / FLICKS as f64
+}
+pub fn from_seconds(s: f64) -> Time {
+    (s * FLICKS as f64).round() as Time
+}
+pub fn new_id() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Project {
+    pub version: u32,
+    pub id: String,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps_num: u32,
+    pub fps_den: u32,
+    #[serde(default = "black")]
+    pub background: [f32; 3],
+    #[serde(default)]
+    pub assets: BTreeMap<String, Asset>,
+    /// Bottom-most first. `tracks[0]` is always the main track.
+    pub tracks: Vec<Track>,
+}
+
+fn black() -> [f32; 3] {
+    [0.0; 3]
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum AssetKind {
+    Video,
+    Image,
+    Audio,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Asset {
+    pub id: String,
+    pub path: String,
+    pub name: String,
+    pub kind: AssetKind,
+    pub duration: Time,
+    pub width: u32,
+    pub height: u32,
+    pub has_audio: bool,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    /// Gapless primary storyline.
+    Main,
+    Overlay,
+    Text,
+    Audio,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Track {
+    pub id: String,
+    pub kind: TrackKind,
+    #[serde(default)]
+    pub muted: bool,
+    #[serde(default)]
+    pub hidden: bool,
+    #[serde(default)]
+    pub locked: bool,
+    #[serde(default)]
+    pub clips: Vec<Clip>,
+}
+
+impl Track {
+    pub fn new(kind: TrackKind) -> Self {
+        Track { id: new_id(), kind, muted: false, hidden: false, locked: false, clips: vec![] }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Content {
+    Media {
+        asset: String,
+        #[serde(default)]
+        source_in: Time,
+        #[serde(default = "one")]
+        speed: f64,
+        #[serde(default)]
+        reversed: bool,
+        /// Shows the single frame at `source_in` for the whole clip.
+        #[serde(default)]
+        frozen: bool,
+    },
+    Text(TextStyle),
+    Shape {
+        shape: String,
+        color: [f32; 4],
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct TextStyle {
+    pub text: String,
+    pub font: String,
+    /// Fraction of the canvas' short edge.
+    pub size: f32,
+    pub color: [f32; 4],
+    pub bold: bool,
+    pub italic: bool,
+    pub align: String,
+    pub outline: f32,
+    pub outline_color: [f32; 4],
+    pub shadow: f32,
+    pub background: [f32; 4],
+}
+
+impl Default for TextStyle {
+    fn default() -> Self {
+        TextStyle {
+            text: "Your text".into(),
+            font: "Roboto".into(),
+            size: 0.1,
+            color: [1.0; 4],
+            bold: true,
+            italic: false,
+            align: "center".into(),
+            outline: 0.0,
+            outline_color: [0.0, 0.0, 0.0, 1.0],
+            shadow: 0.0,
+            background: [0.0; 4],
+        }
+    }
+}
+
+/// Everything the inspector can change. Kept flat so a partial JSON object can patch it.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Props {
+    /// Offset of the clip centre from the canvas centre, in canvas widths/heights.
+    pub x: f32,
+    pub y: f32,
+    pub scale: f32,
+    /// Degrees, clockwise.
+    pub rotation: f32,
+    pub opacity: f32,
+    pub flip_h: bool,
+    pub flip_v: bool,
+    /// Fill the canvas instead of fitting inside it.
+    pub fill: bool,
+    /// Left, top, right, bottom fractions removed.
+    pub crop: [f32; 4],
+    pub blend: String,
+
+    pub volume: f32,
+    pub fade_in: Time,
+    pub fade_out: Time,
+
+    pub brightness: f32,
+    pub contrast: f32,
+    pub saturation: f32,
+    pub temperature: f32,
+    pub tint: f32,
+    pub highlights: f32,
+    pub shadows: f32,
+    pub vignette: f32,
+    pub grain: f32,
+    pub filter: String,
+    pub filter_amount: f32,
+
+    pub effect: String,
+    pub effect_amount: f32,
+    pub blur: f32,
+
+    pub mask: String,
+    pub mask_size: f32,
+    pub mask_feather: f32,
+    pub mask_invert: bool,
+
+    pub chroma: bool,
+    pub chroma_color: [f32; 3],
+    pub chroma_range: f32,
+
+    pub anim_in: String,
+    pub anim_in_time: Time,
+    pub anim_out: String,
+    pub anim_out_time: Time,
+}
+
+impl Default for Props {
+    fn default() -> Self {
+        Props {
+            x: 0.0,
+            y: 0.0,
+            scale: 1.0,
+            rotation: 0.0,
+            opacity: 1.0,
+            flip_h: false,
+            flip_v: false,
+            fill: false,
+            crop: [0.0; 4],
+            blend: "normal".into(),
+            volume: 1.0,
+            fade_in: 0,
+            fade_out: 0,
+            brightness: 0.0,
+            contrast: 0.0,
+            saturation: 0.0,
+            temperature: 0.0,
+            tint: 0.0,
+            highlights: 0.0,
+            shadows: 0.0,
+            vignette: 0.0,
+            grain: 0.0,
+            filter: "none".into(),
+            filter_amount: 1.0,
+            effect: "none".into(),
+            effect_amount: 0.5,
+            blur: 0.0,
+            mask: "none".into(),
+            mask_size: 0.5,
+            mask_feather: 0.05,
+            mask_invert: false,
+            chroma: false,
+            chroma_color: [0.0, 1.0, 0.0],
+            chroma_range: 0.3,
+            anim_in: "none".into(),
+            anim_in_time: FLICKS / 2,
+            anim_out: "none".into(),
+            anim_out_time: FLICKS / 2,
+        }
+    }
+}
+
+pub const BLENDS: &[&str] =
+    &["normal", "multiply", "screen", "overlay", "add", "darken", "lighten", "difference"];
+pub const FILTERS: &[&str] =
+    &["none", "ember", "glacier", "noir", "meadow", "dusk", "faded", "punch", "sepia"];
+pub const EFFECTS: &[&str] = &[
+    "none", "pixelate", "rgb_split", "wave", "mirror", "scanlines", "posterize", "invert", "edges",
+    "shake", "pulse", "strobe",
+];
+pub const TRANSITIONS: &[&str] = &[
+    "dissolve", "fade_black", "fade_white", "slide_left", "slide_up", "push", "wipe", "iris",
+    "zoom", "spin",
+];
+pub const MASKS: &[&str] = &["none", "circle", "rectangle", "split", "heart", "star"];
+pub const ANIMS: &[&str] =
+    &["none", "fade", "slide_left", "slide_right", "slide_up", "slide_down", "zoom", "pop", "spin"];
+pub const SHAPES: &[&str] = &[
+    "circle", "square", "triangle", "star", "heart", "arrow", "bubble", "burst", "ring", "line",
+    "check", "cross",
+];
+pub const KEYFRAMED: &[&str] = &["x", "y", "scale", "rotation", "opacity", "volume", "blur"];
+
+impl Props {
+    pub fn validate(&self) -> Result<(), String> {
+        let ranges = [
+            ("x", self.x, -10.0, 10.0),
+            ("y", self.y, -10.0, 10.0),
+            ("scale", self.scale, 0.01, 20.0),
+            ("rotation", self.rotation, -36000.0, 36000.0),
+            ("opacity", self.opacity, 0.0, 1.0),
+            ("volume", self.volume, 0.0, 4.0),
+            ("brightness", self.brightness, -1.0, 1.0),
+            ("contrast", self.contrast, -1.0, 1.0),
+            ("saturation", self.saturation, -1.0, 1.0),
+            ("temperature", self.temperature, -1.0, 1.0),
+            ("tint", self.tint, -1.0, 1.0),
+            ("highlights", self.highlights, -1.0, 1.0),
+            ("shadows", self.shadows, -1.0, 1.0),
+            ("vignette", self.vignette, 0.0, 1.0),
+            ("grain", self.grain, 0.0, 1.0),
+            ("filter_amount", self.filter_amount, 0.0, 1.0),
+            ("effect_amount", self.effect_amount, 0.0, 1.0),
+            ("blur", self.blur, 0.0, 1.0),
+            ("mask_size", self.mask_size, 0.0, 2.0),
+            ("mask_feather", self.mask_feather, 0.0, 1.0),
+            ("chroma_range", self.chroma_range, 0.0, 1.0),
+        ];
+        for (name, v, lo, hi) in ranges {
+            check(name, v, lo, hi)?;
+        }
+        for c in self.crop.iter().chain(&self.chroma_color) {
+            check("crop/colour", *c, 0.0, 1.0)?;
+        }
+        if self.crop[0] + self.crop[2] > 0.98 || self.crop[1] + self.crop[3] > 0.98 {
+            return Err("crop leaves nothing visible".into());
+        }
+        for t in [self.fade_in, self.fade_out, self.anim_in_time, self.anim_out_time] {
+            if !(0..=MAX_TIME).contains(&t) {
+                return Err("time out of range".into());
+            }
+        }
+        for (name, v, set) in [
+            ("blend", &self.blend, BLENDS),
+            ("filter", &self.filter, FILTERS),
+            ("effect", &self.effect, EFFECTS),
+            ("mask", &self.mask, MASKS),
+            ("animation", &self.anim_in, ANIMS),
+            ("animation", &self.anim_out, ANIMS),
+        ] {
+            if !set.contains(&v.as_str()) {
+                return Err(format!("unknown {name} \"{v}\""));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn get(&self, name: &str) -> f32 {
+        match name {
+            "x" => self.x,
+            "y" => self.y,
+            "scale" => self.scale,
+            "rotation" => self.rotation,
+            "opacity" => self.opacity,
+            "volume" => self.volume,
+            "blur" => self.blur,
+            _ => 0.0,
+        }
+    }
+    pub fn set(&mut self, name: &str, v: f32) {
+        match name {
+            "x" => self.x = v,
+            "y" => self.y = v,
+            "scale" => self.scale = v,
+            "rotation" => self.rotation = v,
+            "opacity" => self.opacity = v,
+            "volume" => self.volume = v,
+            "blur" => self.blur = v,
+            _ => {}
+        }
+    }
+}
+
+fn check(name: &str, v: f32, lo: f32, hi: f32) -> Result<(), String> {
+    // Written so NaN fails.
+    if v >= lo && v <= hi { Ok(()) } else { Err(format!("{name} must be between {lo} and {hi}")) }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Key {
+    /// Relative to the clip start.
+    pub t: Time,
+    pub v: f32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Transition {
+    pub kind: String,
+    pub duration: Time,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Clip {
+    pub id: String,
+    pub start: Time,
+    pub duration: Time,
+    pub content: Content,
+    #[serde(default)]
+    pub props: Props,
+    #[serde(default)]
+    pub keys: BTreeMap<String, Vec<Key>>,
+    /// Transition from the clip that ends exactly where this one starts.
+    #[serde(default)]
+    pub transition: Option<Transition>,
+}
+
+fn one() -> f64 {
+    1.0
+}
+
+impl Clip {
+    pub fn end(&self) -> Time {
+        self.start + self.duration
+    }
+
+    /// Source time for timeline time `t`. May lie outside the clip during transitions.
+    pub fn source_time(&self, t: Time) -> Time {
+        match &self.content {
+            Content::Media { source_in, frozen: true, .. } => *source_in,
+            Content::Media { source_in, speed, reversed, .. } => {
+                let offset = if *reversed { self.end() - t } else { t - self.start };
+                source_in + (offset as f64 * speed).round() as Time
+            }
+            _ => 0,
+        }
+    }
+
+    /// Props with keyframes applied at timeline time `t`.
+    pub fn props_at(&self, t: Time) -> Props {
+        let mut p = self.props.clone();
+        for (name, keys) in &self.keys {
+            if let Some(v) = sample_keys(keys, t - self.start) {
+                p.set(name, v);
+            }
+        }
+        p
+    }
+
+    /// Gain including keyframes and fades.
+    pub fn gain_at(&self, t: Time) -> f32 {
+        let rel = t - self.start;
+        if rel < 0 || rel >= self.duration {
+            return 0.0;
+        }
+        let mut g = self
+            .keys
+            .get("volume")
+            .and_then(|k| sample_keys(k, rel))
+            .unwrap_or(self.props.volume);
+        if rel < self.props.fade_in {
+            g *= rel as f32 / self.props.fade_in as f32;
+        }
+        let left = self.duration - rel;
+        if left < self.props.fade_out {
+            g *= left as f32 / self.props.fade_out as f32;
+        }
+        g
+    }
+}
+
+pub fn sample_keys(keys: &[Key], t: Time) -> Option<f32> {
+    let first = keys.first()?;
+    if t <= first.t {
+        return Some(first.v);
+    }
+    for w in keys.windows(2) {
+        if t < w[1].t {
+            let f = (t - w[0].t) as f32 / (w[1].t - w[0].t) as f32;
+            let eased = f * f * (3.0 - 2.0 * f);
+            return Some(w[0].v + (w[1].v - w[0].v) * eased);
+        }
+    }
+    keys.last().map(|k| k.v)
+}
+
+impl Project {
+    pub fn new(name: &str, width: u32, height: u32, fps: u32) -> Self {
+        Project {
+            version: VERSION,
+            id: new_id(),
+            name: name.into(),
+            width,
+            height,
+            fps_num: fps,
+            fps_den: 1,
+            background: black(),
+            assets: BTreeMap::new(),
+            tracks: vec![Track::new(TrackKind::Main)],
+        }
+    }
+
+    pub fn frame(&self) -> Time {
+        FLICKS * self.fps_den as i64 / self.fps_num as i64
+    }
+    /// Nearest frame boundary.
+    pub fn snap(&self, t: Time) -> Time {
+        let f = self.frame();
+        (t + f / 2).div_euclid(f) * f
+    }
+    pub fn duration(&self) -> Time {
+        self.tracks.iter().flat_map(|t| &t.clips).map(Clip::end).max().unwrap_or(0)
+    }
+    pub fn find(&self, id: &str) -> Option<(usize, usize)> {
+        self.tracks
+            .iter()
+            .enumerate()
+            .find_map(|(ti, t)| t.clips.iter().position(|c| c.id == id).map(|ci| (ti, ci)))
+    }
+    pub fn clip(&self, id: &str) -> Option<&Clip> {
+        self.find(id).map(|(t, c)| &self.tracks[t].clips[c])
+    }
+
+    /// Checks everything a project file could get wrong before the engine trusts it.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.version != VERSION {
+            return Err(format!("project version {} is not supported", self.version));
+        }
+        if self.name.len() > 200 {
+            return Err("project name is too long".into());
+        }
+        if !valid_id(&self.id) {
+            return Err("invalid project id".into());
+        }
+        for d in [self.width, self.height] {
+            if !(16..=4096).contains(&d) || d % 2 != 0 {
+                return Err("canvas sides must be even and between 16 and 4096".into());
+            }
+        }
+        if self.fps_den == 0
+            || !(1..=1001).contains(&self.fps_den)
+            || self.fps_num == 0
+            || self.fps_num as f64 / self.fps_den as f64 > 120.0
+            || (self.fps_num as f64 / self.fps_den as f64) < 1.0
+        {
+            return Err("unsupported frame rate".into());
+        }
+        for c in self.background {
+            check("background", c, 0.0, 1.0)?;
+        }
+        if self.tracks.first().map(|t| t.kind) != Some(TrackKind::Main)
+            || self.tracks.iter().skip(1).any(|t| t.kind == TrackKind::Main)
+            || self.tracks.len() > MAX_TRACKS
+        {
+            return Err("invalid track layout".into());
+        }
+        if self.tracks.iter().map(|t| t.clips.len()).sum::<usize>() > MAX_CLIPS {
+            return Err("too many clips".into());
+        }
+        let mut ids = std::collections::HashSet::new();
+        for t in &self.tracks {
+            let mut end = 0;
+            for c in &t.clips {
+                if !ids.insert(&c.id) {
+                    return Err("duplicate clip id".into());
+                }
+                if c.start < end
+                    || c.duration < self.frame()
+                    || c.duration > MAX_TIME
+                    || c.start > MAX_TIME
+                {
+                    return Err("clips overlap or have an invalid time".into());
+                }
+                end = c.end();
+                self.validate_clip(c)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn validate_clip(&self, c: &Clip) -> Result<(), String> {
+        c.props.validate()?;
+        match &c.content {
+            Content::Media { asset, source_in, speed, .. } => {
+                if !self.assets.contains_key(asset) {
+                    return Err("clip refers to unknown media".into());
+                }
+                if !(0.1..=10.0).contains(speed) || !(0..=MAX_TIME).contains(source_in) {
+                    return Err("speed must be between 0.1x and 10x".into());
+                }
+            }
+            Content::Text(s) => {
+                if s.text.len() > 5_000 || s.font.len() > 200 {
+                    return Err("text is too long".into());
+                }
+                check("text size", s.size, 0.01, 1.0)?;
+                check("outline", s.outline, 0.0, 1.0)?;
+                check("shadow", s.shadow, 0.0, 1.0)?;
+                for v in s.color.iter().chain(&s.outline_color).chain(&s.background) {
+                    check("colour", *v, 0.0, 1.0)?;
+                }
+            }
+            Content::Shape { shape, color } => {
+                if !SHAPES.contains(&shape.as_str()) {
+                    return Err("unknown shape".into());
+                }
+                for v in color {
+                    check("colour", *v, 0.0, 1.0)?;
+                }
+            }
+        }
+        for (name, keys) in &c.keys {
+            if !KEYFRAMED.contains(&name.as_str()) || keys.len() > 2_000 {
+                return Err("invalid keyframes".into());
+            }
+            if keys.windows(2).any(|w| w[1].t <= w[0].t) {
+                return Err("keyframes are out of order".into());
+            }
+            for k in keys {
+                let mut p = Props::default();
+                p.set(name, k.v);
+                p.validate()?;
+            }
+        }
+        if let Some(t) = &c.transition
+            && (!TRANSITIONS.contains(&t.kind.as_str()) || !(0..=FLICKS * 5).contains(&t.duration))
+        {
+            return Err("invalid transition".into());
+        }
+        Ok(())
+    }
+}
+
+/// Ids become file names, so only allow what `new_id` produces.
+pub fn valid_id(id: &str) -> bool {
+    id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())
+}
