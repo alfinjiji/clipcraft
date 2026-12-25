@@ -98,80 +98,71 @@ fn hash(p: vec2f) -> f32 {
   return fract((q.x + q.y) * q.z);
 }
 
-fn effect_sample(uv0: vec2f) -> vec4f {
-  let fx = i32(u.flip.z);
-  let a = u.flip.w;
-  let t = u.canvas.z;
-  let aspect = u.rect.z / max(u.rect.w, 1.0);
-  var uv = uv0;
+// How often an effect looks at the picture.
+fn looks(fx: i32) -> i32 {
+  switch fx {
+    case 4, 15, 27 { return 2; }
+    case 2, 16 { return 3; }
+    case 8, 23, 28 { return 5; }
+    case 12, 29 { return 25; }
+    case 13 { return 16; }
+    default { return 1; }
+  }
+}
+
+// Video tape: lines tremble, a band of noise wanders. The new x, and how much noise there is.
+fn tape(uv: vec2f, a: f32, t: f32) -> vec2f {
+  let band = 1.0 - smoothstep(0.0, 0.05, abs(uv.y - fract(1.0 - t * 0.13)));
+  return vec2f(uv.x + (hash(vec2f(floor(uv.y * 240.0), floor(t * 24.0))) - 0.5) * (0.004 + 0.05 * band) * a, band);
+}
+
+// Where an effect looks for the `i`th time.
+fn look_at(fx: i32, i: i32, uv: vec2f, aspect: f32, a: f32, t: f32) -> vec2f {
+  let side = f32(i) - 1.0;
   switch fx {
     case 1 { // pixelate
       let n = vec2f(mix(160.0, 10.0, sqrt(a)) * vec2f(aspect, 1.0));
-      return fetch((floor(uv * n) + 0.5) / n);
+      return (floor(uv * n) + 0.5) / n;
     }
-    case 2 { // rgb split
-      let d = vec2f(0.03 * a * (0.7 + 0.3 * sin(t * 9.0)), 0.0);
-      let l = fetch(uv - d); let m = fetch(uv); let r = fetch(uv + d);
-      return vec4f(l.r, m.g, r.b, max(m.a, max(l.a, r.a)));
-    }
-    case 3 { uv.x += sin(uv.y * 24.0 + t * 5.0) * 0.04 * a; return fetch(uv); }
-    case 4 { return mix(fetch(uv), fetch(vec2f(0.5 - abs(uv.x - 0.5), uv.y)), step(0.001, a)); }
-    case 8, 28 { // edges, and lines of light
+    case 2 { return uv + vec2f(0.03 * a * (0.7 + 0.3 * sin(t * 9.0)), 0.0) * side; } // rgb split
+    case 3 { return vec2f(uv.x + sin(uv.y * 24.0 + t * 5.0) * 0.04 * a, uv.y); }
+    case 4 { return select(uv, vec2f(0.5 - abs(uv.x - 0.5), uv.y), i == 1); }
+    case 8, 28 { // edges, and lines of light: right, left, down, up
       let e = vec2f(1.0) / max(u.rect.zw * 2.0, vec2f(1.0));
-      let gx = dot(fetch(uv + vec2f(e.x, 0.0)).rgb - fetch(uv - vec2f(e.x, 0.0)).rgb, LUMA);
-      let gy = dot(fetch(uv + vec2f(0.0, e.y)).rgb - fetch(uv - vec2f(0.0, e.y)).rgb, LUMA);
-      let c = fetch(uv);
-      if (fx == 28) {
-        let k = clamp(length(vec2f(gx, gy)) * 5.0, 0.0, 1.0);
-        let tone = 0.5 + 0.5 * cos(6.28318 * (vec3f(0.0, 0.33, 0.67) + uv.x * 0.6 + uv.y * 0.4 + t * 0.15));
-        return vec4f(mix(c.rgb, c.rgb * 0.18 + mix(tone, vec3f(1.0), k * k * 0.5) * k * c.a, a), c.a);
-      }
-      return vec4f(mix(c.rgb, vec3f(clamp(length(vec2f(gx, gy)) * 4.0, 0.0, 1.0)) * c.a, a), c.a);
+      let way = select(1.0, -1.0, i % 2 == 0);
+      return uv + e * way * vec2f(f32(i == 1 || i == 2), f32(i > 2));
     }
-    case 12 { // glow
-      let base = fetch(uv);
-      var soft = vec3f(0.0);
-      for (var i = 0; i < 24; i++) {
-        let an = f32(i) * 2.39996;
-        let r = 0.05 * sqrt((f32(i) + 0.5) / 24.0);
-        let s = fetch(uv + vec2f(cos(an) / aspect, sin(an)) * r).rgb;
-        soft += max(s - 0.45, vec3f(0.0)) * 1.8 / 24.0;
-      }
-      return vec4f(max(base.rgb, min(1.0 - (1.0 - base.rgb) * (1.0 - soft * a * 1.6 * base.a), vec3f(base.a))), base.a);
+    case 12, 29 { // glow, soft focus: a spiral around the point
+      if (i == 0) { return uv; }
+      let an = side * 2.39996;
+      return uv + vec2f(cos(an) / aspect, sin(an)) * select(0.035, 0.05, fx == 12) * sqrt((side + 0.5) / 24.0);
     }
-    case 13 { // zoom blur
-      var sum = vec4f(0.0);
-      for (var i = 0; i < 16; i++) { sum += fetch((uv - 0.5) * (1.0 - a * 0.35 * f32(i) / 16.0) + 0.5); }
-      return sum / 16.0;
-    }
+    case 13 { return (uv - 0.5) * (1.0 - a * 0.35 * f32(i) / 16.0) + 0.5; } // zoom blur
     case 14 { // fisheye
       let q = (uv - 0.5) * 2.0;
       let r = length(q) / 1.41421;
-      return fetch(q * mix(1.0, 0.45 + 0.55 * r * r, a) * 0.5 + 0.5);
+      return q * mix(1.0, 0.45 + 0.55 * r * r, a) * 0.5 + 0.5;
     }
     case 15 { // kaleidoscope
+      if (i == 0) { return uv; }
       let q = (uv - 0.5) * vec2f(aspect, 1.0);
       let part = 6.28318 / (4.0 + 2.0 * floor(a * 4.0));
       let an = abs(fract(atan2(q.y, q.x) / part + 0.25) - 0.5) * part;
-      let c = fetch(vec2f(cos(an), sin(an)) * length(q) / vec2f(aspect, 1.0) + 0.5);
-      return mix(fetch(uv), c, step(0.001, a));
+      return vec2f(cos(an), sin(an)) * length(q) / vec2f(aspect, 1.0) + 0.5;
     }
     case 16 { // glitch: strips jump sideways a few times a second
       let beat = floor(t * 7.0);
       let strip = floor(uv.y * 18.0);
       let on = step(1.0 - 0.45 * a, hash(vec2f(strip, beat)));
-      let d = vec2f((hash(vec2f(strip + 7.0, beat)) - 0.5) * 0.25 * a * on, 0.0);
-      let e = vec2f(0.012 * a * (0.4 + on), 0.0);
-      let l = fetch(uv + d - e); let m = fetch(uv + d); let r = fetch(uv + d + e);
-      return vec4f(l.r, m.g, r.b, max(m.a, max(l.a, r.a)));
+      return uv + vec2f((hash(vec2f(strip + 7.0, beat)) - 0.5) * 0.25 * a * on + 0.012 * a * (0.4 + on) * side, 0.0);
     }
     case 17 { // old film: the frame trembles
       let n = floor(t * 12.0);
-      return fetch(uv + (vec2f(hash(vec2f(n, 1.0)), hash(vec2f(n, 2.0))) - 0.5) * vec2f(0.004, 0.014) * a);
+      return uv + (vec2f(hash(vec2f(n, 1.0)), hash(vec2f(n, 2.0))) - 0.5) * vec2f(0.004, 0.014) * a;
     }
     case 20 { // magnify, about the middle of the mask
       let c = u.place.xy / 2.0 + 0.5;
-      return fetch(c + (uv - c) / (1.0 + 3.0 * a));
+      return c + (uv - c) / (1.0 + 3.0 * a);
     }
     case 21 { // hexagons
       let size = mix(0.008, 0.07, sqrt(a));
@@ -180,45 +171,73 @@ fn effect_sample(uv0: vec2f) -> vec4f {
       let one = (floor(q / s) + 0.5) * s;
       let two = (floor(q / s - 0.5) + 1.0) * s;
       let near = select(two, one, distance(q, one) < distance(q, two));
-      return fetch(near * size / vec2f(aspect, 1.0));
+      return near * size / vec2f(aspect, 1.0);
     }
-    case 23 { // video tape: colours run, lines tremble, a band of noise wanders
-      let line = floor(uv.y * 240.0);
-      let n = floor(t * 24.0);
-      let band = 1.0 - smoothstep(0.0, 0.05, abs(uv.y - fract(1.0 - t * 0.13)));
-      uv.x += (hash(vec2f(line, n)) - 0.5) * (0.004 + 0.05 * band) * a;
-      let e = vec2f(0.007 * a, 0.0);
-      let c = fetch(uv);
-      let l = dot(c.rgb, LUMA);
-      let soft = (fetch(uv - e * 2.0) + fetch(uv - e) + fetch(uv + e) + fetch(uv + e * 2.0)) / 4.0;
-      let run = soft.rgb - dot(soft.rgb, LUMA) + l;
-      let lines = 1.0 - 0.18 * a * step(0.5, fract(uv.y * 240.0));
-      let noise = band * a * 0.5 * step(0.7, hash(vec2f(floor(uv.x * 200.0), line + n)));
-      return vec4f(clamp(mix(c.rgb, run, a) * lines + noise * c.a, vec3f(0.0), vec3f(max(c.a, l))), c.a);
+    case 23 { // video tape: around the point from left to right
+      let x = select(f32(i) - select(3.0, 2.0, i > 2), 0.0, i == 0);
+      return vec2f(tape(uv, a, t).x + 0.007 * a * x, uv.y);
     }
     case 25 { // swirl
       let q = (uv - 0.5) * vec2f(aspect, 1.0);
       let k = max(1.0 - length(q) * 2.0, 0.0);
       let an = k * k * a * 7.0;
-      return fetch(vec2f(q.x * cos(an) - q.y * sin(an), q.x * sin(an) + q.y * cos(an)) / vec2f(aspect, 1.0) + 0.5);
+      return vec2f(q.x * cos(an) - q.y * sin(an), q.x * sin(an) + q.y * cos(an)) / vec2f(aspect, 1.0) + 0.5;
     }
     case 26 { // ripples
       let q = (uv - 0.5) * vec2f(aspect, 1.0);
       let r = length(q);
-      return fetch(uv + q / max(r, 0.001) * sin(r * 45.0 - t * 7.0) * 0.02 * a / vec2f(aspect, 1.0));
+      return uv + q / max(r, 0.001) * sin(r * 45.0 - t * 7.0) * 0.02 * a / vec2f(aspect, 1.0);
     }
-    case 27 { return mix(fetch(uv), fetch(fract(uv * 2.0)), step(0.001, a)); }
-    case 29 { // soft focus
-      let c = fetch(uv);
-      var sum = vec4f(0.0);
-      for (var i = 0; i < 24; i++) {
-        let an = f32(i) * 2.39996;
-        sum += fetch(uv + vec2f(cos(an) / aspect, sin(an)) * 0.035 * sqrt((f32(i) + 0.5) / 24.0));
+    case 27 { return select(uv, fract(uv * 2.0), i == 1); }
+    default { return uv; }
+  }
+}
+
+// `fetch` is large, and the compiler of Windows copies it to every place that calls it, which
+// once took it four times as long, for every preview and every export. So all effects share one call: where to look, then what to make of it.
+fn effect_sample(uv: vec2f) -> vec4f {
+  let fx = i32(u.flip.z);
+  let a = u.flip.w;
+  let t = u.canvas.z;
+  let aspect = u.rect.z / max(u.rect.w, 1.0);
+  var k: array<vec4f, 5>;
+  var sum = vec4f(0.0); // of all but the first, which is the point itself
+  let n = looks(fx);
+  for (var i = 0; i < n; i++) {
+    var s = fetch(look_at(fx, i, uv, aspect, a, t));
+    if (i < 5) { k[i] = s; }
+    if (fx == 12) { s = vec4f(max(s.rgb - 0.45, vec3f(0.0)) * 1.8 / 24.0, 0.0); }
+    if (i > 0) { sum += s; }
+  }
+  let c = k[0];
+  switch fx {
+    case 2, 16 { return vec4f(c.r, k[1].g, k[2].b, max(k[1].a, max(c.a, k[2].a))); }
+    case 4, 15, 27 { return mix(c, k[1], step(0.001, a)); }
+    case 8, 28 {
+      let g = length(vec2f(dot(k[1].rgb - k[2].rgb, LUMA), dot(k[3].rgb - k[4].rgb, LUMA)));
+      if (fx == 28) {
+        let k = clamp(g * 5.0, 0.0, 1.0);
+        let tone = 0.5 + 0.5 * cos(6.28318 * (vec3f(0.0, 0.33, 0.67) + uv.x * 0.6 + uv.y * 0.4 + t * 0.15));
+        return vec4f(mix(c.rgb, c.rgb * 0.18 + mix(tone, vec3f(1.0), k * k * 0.5) * k * c.a, a), c.a);
       }
+      return vec4f(mix(c.rgb, vec3f(clamp(g * 4.0, 0.0, 1.0)) * c.a, a), c.a);
+    }
+    case 12 { return vec4f(max(c.rgb, min(1.0 - (1.0 - c.rgb) * (1.0 - sum.rgb * a * 1.6 * c.a), vec3f(c.a))), c.a); }
+    case 13 { return (c + sum) / 16.0; }
+    case 23 { // colours run
+      let now = tape(uv, a, t);
+      let l = dot(c.rgb, LUMA);
+      let soft = sum / 4.0;
+      let run = soft.rgb - dot(soft.rgb, LUMA) + l;
+      let lines = 1.0 - 0.18 * a * step(0.5, fract(uv.y * 240.0));
+      let noise = now.y * a * 0.5 * step(0.7, hash(vec2f(floor(now.x * 200.0), floor(uv.y * 240.0) + floor(t * 24.0))));
+      return vec4f(clamp(mix(c.rgb, run, a) * lines + noise * c.a, vec3f(0.0), vec3f(max(c.a, l))), c.a);
+    }
+    case 29 {
       let s = sum / 24.0;
       return vec4f(mix(c.rgb, c.rgb + s.rgb - c.rgb * s.rgb / max(c.a, 0.0001), a * 0.45) * 0.9 + s.rgb * 0.1, c.a);
     }
-    default { return fetch(uv); }
+    default { return c; }
   }
 }
 
@@ -410,7 +429,10 @@ fn mask_alpha(uv: vec2f) -> f32 {
   if (u.more.x > 0.0) {
     // A fixed part of the picture, so preview and export agree.
     let e = vec2f(min(u.canvas.x, u.canvas.y) / 900.0) / (u.rect.zw * 2.0);
-    let near = fetch(uv + vec2f(e.x, 0.0)) + fetch(uv - vec2f(e.x, 0.0)) + fetch(uv + vec2f(0.0, e.y)) + fetch(uv - vec2f(0.0, e.y));
+    var near = vec4f(0.0);
+    for (var i = 0; i < 4; i++) {
+      near += fetch(uv + e * select(1.0, -1.0, i % 2 == 1) * vec2f(f32(i < 2), f32(i > 1)));
+    }
     s = vec4f(clamp(s.rgb + (s.rgb - near.rgb / 4.0) * u.more.x * 2.5, vec3f(0.0), vec3f(s.a * select(1.0, 2.06, DEEP))), s.a);
   }
   var a = s.a;

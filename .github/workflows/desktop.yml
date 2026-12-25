@@ -62,7 +62,8 @@ jobs:
           ./journeys.exe --test-threads 2 &
           tests=$!
           # If they get stuck, says where.
-          ( sleep 900 > /dev/null 2>&1; /c/mingw64/bin/gdb.exe -batch -p "$(cat /proc/$tests/winpid)" -ex "thread apply all bt 25"; kill -9 $tests ) &
+          echo 'thread apply all bt 25' > stuck.gdb
+          ( sleep 900 > /dev/null 2>&1; /c/mingw64/bin/gdb.exe -batch -x stuck.gdb -p "$(cat /proc/$tests/winpid)"; kill -9 $tests ) &
           guard=$!
           wait $tests || code=$?
           kill $guard || true
