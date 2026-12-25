@@ -40,6 +40,8 @@ const icons = <String, String>{
   'anim': 'M4 18c6 0 4-12 10-12M14 6h6M14 12h6M14 18h6',
   'check': 'M5 12l5 5 9-10',
   'folder': 'M3 6h6l2 3h10v10H3z',
+  'person': 'M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4 21c0-5 3.5-7 8-7s8 2 8 7',
+  'gear': 'M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0zM12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3',
   'mask': 'M4 4h16v16H4zM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0z',
   'bg': 'M4 4h16v16H4zM4 14L14 4M4 20L20 4M10 20L20 10',
   'down': 'M6 9l6 6 6-6',

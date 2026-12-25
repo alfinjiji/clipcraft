@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -15,6 +17,7 @@ import 'ui.dart';
 /// Files given on the command line open in a new project.
 Future<void> main(List<String> files) async {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(_licences);
   Session? session;
   String? problem;
   try {
@@ -43,6 +46,18 @@ Future<void> main(List<String> files) async {
     if (session.create(name, 1920, 1080)) {
       session.import(paths, addToTimeline: true);
     }
+  }
+}
+
+/// Licences of the engine's parts, written by `engine/licences.py`.
+Stream<LicenseEntry> _licences() async* {
+  final text = await rootBundle.loadString('assets/licences.txt');
+  for (final part in text.split('\n=====\n')) {
+    final (names, body) = switch (part.indexOf('\n')) {
+      final i when i > 0 => (part.substring(0, i), part.substring(i + 1)),
+      _ => (part, ''),
+    };
+    yield LicenseEntryWithLineBreaks(names.split(', '), body);
   }
 }
 

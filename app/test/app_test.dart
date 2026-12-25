@@ -266,6 +266,94 @@ void main() {
     await until(t, () => !s.findingBeats.value);
   });
 
+  testWidgets('phone: stickers move, sounds and people tools work', (t) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Stickers'));
+    await tapOn(t, find.text('Emoji'));
+    await tapOn(t, find.byTooltip('Movement'));
+    await tapOn(t, find.text('Swing').last);
+    await tapOn(t, find.text('😀'));
+    expect(s.clip!.text!['text'], '😀');
+    expect(s.clip!.props['anim_loop'], 'swing');
+    await tapOn(t, tip('Done'));
+
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Audio'));
+    await tapOn(t, find.text('Effects').last);
+    final before = s.clips.length;
+    await tapOn(t, tip('Add Whoosh'));
+    await until(t, () => s.clips.length > before);
+    expect(isSound(s, s.clip!), isTrue);
+    await tapOn(t, tip('Done'));
+
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Background'));
+    await tapOn(
+      t,
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Keep only people'),
+          matching: find.byType(Row),
+        ),
+        matching: find.byType(Switch),
+      ),
+    );
+    expect(s.clip!.props['cutout'], isTrue);
+    await tapOn(t, tip('Done'));
+    await tapOn(t, find.text('Picture'));
+    await tapOn(t, find.text('Keep the person in view'));
+    await until(t, () => !s.findingSubject.value);
+    // The test pictures hold nobody, so nothing was changed.
+    expect(s.clip!.keys('x'), isEmpty);
+  });
+
+  testWidgets('templates, settings and recently deleted', (t) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Quick cuts'));
+    expect(find.text('Choose files').last, findsOneWidget);
+    await tapOn(t, find.text('Cancel'));
+    final all = s.run('templates') as List;
+    s.useTemplate(all.first['id'], 'Mine', ['${dir.path}/one.mp4']);
+    await until(t, () => s.isOpen);
+    expect(s.name, 'Mine');
+    expect(s.tracks.first.clips.length, 8);
+    s.run('save_template', {'name': 'My look'});
+    await tapOn(t, tip('Back to projects'));
+    await tapOn(t, find.text('My look'));
+    await tapOn(t, find.text('Cancel'));
+    await tapOn(t, tip('Delete My look'));
+    await tapOn(t, find.text('Delete template'));
+    expect(find.text('My look'), findsNothing);
+
+    await tapOn(t, tip('Settings'));
+    await tapOn(t, find.text('360p'));
+    expect(s.previewQuality.value, 360);
+    await tapOn(t, find.text('Clear previews and light copies'));
+    await tapOn(t, find.text('Close'));
+    s.setQuality(0);
+
+    await tapOn(t, tip('Delete Mine'));
+    await tapOn(t, find.text('Delete project'));
+    expect(find.text('Mine'), findsNothing);
+    await tapOn(t, find.text('Recently deleted'));
+    await tapOn(t, find.text('Restore'));
+    await tapOn(t, find.text('Close'));
+    expect(find.text('Mine'), findsOneWidget);
+    await tapOn(t, tip('Delete Mine'));
+    await tapOn(t, find.text('Delete project'));
+    await tapOn(t, find.text('Recently deleted'));
+    await tapOn(t, find.text('Delete for good'));
+    await tapOn(t, find.text('Really delete?'));
+    expect(s.run('deleted'), isEmpty);
+    await tapOn(t, find.text('Close'));
+  });
+
   testWidgets('a project reopens as it was and can be deleted', (t) async {
     await start(t, const Size(1440, 900));
     await tapOn(t, find.text('Start empty'));

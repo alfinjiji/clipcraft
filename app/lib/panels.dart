@@ -10,9 +10,13 @@ import 'session.dart';
 import 'ui.dart';
 
 /// The files the user picked; says so if they could not be fetched.
-Future<List<String>> chooseMedia(Session s, {bool soundOnly = false}) async {
+Future<List<String>> chooseMedia(
+  Session s, {
+  bool soundOnly = false,
+  bool picturesOnly = false,
+}) async {
   try {
-    return await pickMedia(soundOnly: soundOnly);
+    return await pickMedia(soundOnly: soundOnly, picturesOnly: picturesOnly);
   } on FileSystemException catch (e) {
     s.say(e.message);
     return [];
@@ -167,7 +171,7 @@ class MediaPanel extends StatefulWidget {
 
 class _MediaPanelState extends State<MediaPanel> {
   String kind = 'all', query = '';
-  bool hear = false;
+  bool hear = false, effects = false;
 
   Future<void> _record() async {
     if (await widget.s.record(silent: !hear) && mounted) {
@@ -198,7 +202,9 @@ class _MediaPanelState extends State<MediaPanel> {
           (kind == 'all' || a.kind == kind) &&
           a.name.toLowerCase().contains(query.toLowerCase()),
     );
+    if (widget.soundOnly && effects) return column([_which(), _effects()]);
     return column([
+      if (widget.soundOnly) _which(),
       Btn(
         widget.soundOnly ? 'Import sound' : 'Import',
         icon: 'plus',
@@ -249,6 +255,17 @@ class _MediaPanelState extends State<MediaPanel> {
     ]);
   }
 
+  Widget _which() => Seg(
+    const {false: 'Your sounds', true: 'Effects'},
+    effects,
+    (v) => setState(() => effects = v),
+  );
+
+  Widget _effects() => column([
+    for (final x in (widget.s.options['sounds'] as List).cast<String>())
+      _row(title(x), null, () => widget.s.addSound(x), sound: x),
+  ]);
+
   Widget _tile(Asset a) {
     final s = widget.s;
     final gone = s.missing.contains(a.id);
@@ -298,33 +315,54 @@ class _MediaPanelState extends State<MediaPanel> {
     );
   }
 
-  Widget _sound(Asset a) => Container(
-    padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
+  Widget _sound(Asset a) =>
+      _row(a.name, short(a.duration), () => widget.s.addMedia(a), asset: a.id);
+
+  /// A sound to listen to or add.
+  Widget _row(
+    String name,
+    String? length,
+    VoidCallback add, {
+    String? asset,
+    String? sound,
+  }) => Container(
+    padding: const EdgeInsets.all(4),
     decoration: BoxDecoration(
       color: C.raised,
       borderRadius: BorderRadius.circular(10),
     ),
     child: Row(
       children: [
-        const Ico('audio', color: C.quiet),
-        const SizedBox(width: 10),
+        ValueListenableBuilder(
+          valueListenable: widget.s.trial,
+          builder: (_, now, _) {
+            final on = now != null && now == (asset ?? sound);
+            return IconBtn(
+              on ? 'pause' : 'play',
+              on ? 'Stop $name' : 'Listen to $name',
+              color: on ? C.accent : C.text,
+              onTap: () => widget.s.tryOut(asset: asset, sound: sound),
+            );
+          },
+        ),
+        const SizedBox(width: 6),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                a.name,
+                name,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 13,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              Text(short(a.duration), style: small),
+              if (length != null) Text(length, style: small),
             ],
           ),
         ),
-        IconBtn('plus', 'Add ${a.name}', onTap: () => widget.s.addMedia(a)),
+        IconBtn('plus', 'Add $name', onTap: add),
       ],
     ),
   );
@@ -491,9 +529,83 @@ class TextPanel extends StatelessWidget {
   }
 }
 
+/// Languages for writing captions and reading aloud, by two-letter code.
+const languages = {
+  '': 'Automatic',
+  'ar': 'Arabic',
+  'bn': 'Bengali',
+  'zh': 'Chinese',
+  'en': 'English',
+  'fr': 'French',
+  'de': 'German',
+  'hi': 'Hindi',
+  'id': 'Indonesian',
+  'it': 'Italian',
+  'ja': 'Japanese',
+  'kn': 'Kannada',
+  'ko': 'Korean',
+  'ml': 'Malayalam',
+  'mr': 'Marathi',
+  'pt': 'Portuguese',
+  'ru': 'Russian',
+  'es': 'Spanish',
+  'ta': 'Tamil',
+  'te': 'Telugu',
+  'tr': 'Turkish',
+  'ur': 'Urdu',
+};
+
+/// The language last chosen, shared by captions and reading aloud.
+final language = ValueNotifier('');
+
+Widget _language(String label) => ValueListenableBuilder(
+  valueListenable: language,
+  builder: (_, now, _) => Pick(
+    label,
+    languages.values.toList(),
+    languages[now]!,
+    (v) => language.value = languages.keys.firstWhere((k) => languages[k] == v),
+  ),
+);
+
+String? get _chosen => language.value.isEmpty ? null : language.value;
+
 class CaptionsPanel extends StatelessWidget {
   const CaptionsPanel(this.s, {super.key});
   final Session s;
+
+  Widget _write() => ValueListenableBuilder(
+    valueListenable: s.transcribing,
+    builder: (_, done, _) {
+      if (done != null) {
+        return column([
+          Text('Listening… ${percent(done)}', style: small),
+          LinearProgressIndicator(
+            value: done == 0 ? null : done,
+            minHeight: 6,
+            color: C.accent,
+            backgroundColor: C.raised,
+            borderRadius: BorderRadius.circular(3),
+          ),
+          Btn('Stop', icon: 'x', onTap: () => s.run('stop_transcribing')),
+        ]);
+      }
+      final c = s.clip;
+      final one = c != null && hasSound(s, c);
+      return column([
+        Btn(
+          one ? 'Write captions for this clip' : 'Write captions from speech',
+          icon: 'mic',
+          primary: true,
+          onTap: s.isEmpty ? null : () => s.transcribe(one ? c : null, _chosen),
+        ),
+        _language('Spoken language'),
+        const Empty(
+          'Made on this device. Works best with clear speech; check names and numbers afterwards.',
+        ),
+      ]);
+    },
+  );
 
   /// Captions are the text clips low in the frame that share a track.
   Track? get track {
@@ -507,11 +619,6 @@ class CaptionsPanel extends StatelessWidget {
         );
   }
 
-  static const style = {
-    'size': 0.06,
-    'background': [0.07, 0.07, 0.09, 0.8],
-  };
-
   Future<void> _import() async {
     try {
       final text = await pickCaptions();
@@ -522,7 +629,7 @@ class CaptionsPanel extends StatelessWidget {
           for (final c in cues)
             {'start': c.start, 'end': c.end, 'text': c.text},
         ],
-        'style': style,
+        'style': captionStyle,
       });
     } on Exception {
       s.say('That caption file could not be read');
@@ -547,13 +654,14 @@ class CaptionsPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = track;
     return column([
+      if (s.options['speech'] == true) _write(),
       Btn(
         'Add a caption here',
         icon: 'plus',
-        primary: true,
+        primary: s.options['speech'] != true,
         onTap: () => s.edit('add_text', {
           'at': s.playhead.value,
-          'style': {...style, 'text': 'Caption'},
+          'style': {...captionStyle, 'text': 'Caption'},
           'props': {'y': 0.36},
         }),
       ),
@@ -598,25 +706,69 @@ class CaptionsPanel extends StatelessWidget {
   }
 }
 
-class StickerPanel extends StatelessWidget {
+const _emoji =
+    '😀 😂 🤣 😊 😍 🥰 😘 😎 🤩 🥳 😜 🤔 😮 😱 😢 😭 😡 🤯 😴 🙄 😇 🤗 🤫 🥺 '
+    '👍 👎 👏 🙌 🙏 💪 👋 👉 👆 👇 ✌️ 🤞 👀 🧠 ❤️ 🧡 💛 💚 💙 💜 💔 💯 💥 💫 '
+    '🔥 ✨ ⭐ 🌈 ☀️ 🌙 ⚡ ❄️ 🌊 🌸 🌴 🎉 🎁 🎂 🎵 🎬 📸 🏆 🎯 🚀 ✈️ 🚗 🏠 💡 '
+    '💰 ⏰ 📍 ✅ ❌ ❓ ❗ ➡️ 🐶 🐱 🦋 🍕 🍔 ☕ 🍎 ⚽';
+
+class StickerPanel extends StatefulWidget {
   const StickerPanel(this.s, {super.key});
   final Session s;
   @override
-  Widget build(BuildContext context) => TileGrid(width: 84, [
-    for (final x in (s.options['shapes'] as List).cast<String>())
-      Tile(
-        label: title(x),
-        aspect: 1,
-        onTap: () => s.edit('add_shape', {
-          'at': s.playhead.value,
-          'shape': x,
-          'color': rgba(C.accent),
-        }),
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: look('shape_$x'),
-        ),
-      ),
+  State<StickerPanel> createState() => _StickerPanelState();
+}
+
+class _StickerPanelState extends State<StickerPanel> {
+  bool emoji = false;
+  String moves = 'none';
+
+  void _add(String op, Map<String, dynamic> what) => widget.s.edit(op, {
+    'at': widget.s.playhead.value,
+    ...what,
+    'props': {'anim_loop': moves},
+  });
+
+  @override
+  Widget build(BuildContext context) => column([
+    Seg(
+      const {false: 'Shapes', true: 'Emoji'},
+      emoji,
+      (v) => setState(() => emoji = v),
+    ),
+    Pick(
+      'Movement',
+      (widget.s.options['loops'] as List).cast(),
+      moves,
+      (v) => setState(() => moves = v),
+    ),
+    if (emoji)
+      TileGrid(width: 58, most: 12, [
+        for (final x in _emoji.split(' '))
+          Tile(
+            label: x,
+            named: false,
+            aspect: 1,
+            onTap: () => _add('add_text', {
+              'style': {'text': x, 'size': 0.3, 'bold': false},
+            }),
+            child: Center(child: Text(x, style: const TextStyle(fontSize: 26))),
+          ),
+      ])
+    else
+      TileGrid(width: 84, [
+        for (final x in (widget.s.options['shapes'] as List).cast<String>())
+          Tile(
+            label: title(x),
+            aspect: 1,
+            onTap: () =>
+                _add('add_shape', {'shape': x, 'color': rgba(C.accent)}),
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: look('shape_$x'),
+            ),
+          ),
+      ]),
   ]);
 }
 
@@ -1102,12 +1254,25 @@ class Section extends StatelessWidget {
     dial(s, c, 'y', 'Down', -1, 1, percent, 0),
     dial(s, c, 'rotation', 'Rotation', -180, 180, (v) => '${v.round()}°', 0),
     dial(s, c, 'opacity', 'Opacity', 0, 1, percent, 1),
-    if (c.media != null)
+    if (c.media != null) ...[
       Seg(
         const {false: 'Fit frame', true: 'Fill frame'},
         c.props['fill'] as bool,
         (v) => _patch({'fill': v}),
       ),
+      if (hasSpeed(s, c)) ...[
+        ValueListenableBuilder(
+          valueListenable: s.findingSubject,
+          builder: (_, busy, _) => Btn(
+            busy ? 'Looking for the person…' : 'Keep the person in view',
+            icon: 'person',
+            onTap: busy ? null : () => s.follow(c),
+          ),
+        ),
+        _plain('stabilise', 'Steady the camera', 0, 1, 0),
+      ],
+      _studyNote(),
+    ],
     Row(
       children: [
         Expanded(
@@ -1182,6 +1347,8 @@ class Section extends StatelessWidget {
   ];
 
   List<Widget> _chroma() => [
+    _toggle('Keep only people', 'cutout'),
+    if (c.props['cutout'] == true) _studyNote(),
     _toggle('Remove one colour', 'chroma'),
     if (c.props['chroma'] == true) ...[
       Seg(
@@ -1219,6 +1386,14 @@ class Section extends StatelessWidget {
 
   Widget _toggle(String label, String prop) =>
       toggle(label, c.props[prop] as bool, (v) => _patch({prop: v}));
+
+  /// Says so while the preview still shows the plain picture.
+  Widget _studyNote() => ValueListenableBuilder(
+    valueListenable: s.studying,
+    builder: (_, done, _) => done == null
+        ? const SizedBox.shrink()
+        : Text('Studying the picture… ${percent(done)}', style: small),
+  );
 
   /// Says so while the preview still plays the plain sound.
   Widget _soundNote() => ValueListenableBuilder(
@@ -1348,6 +1523,15 @@ class Section extends StatelessWidget {
           secondsOf(c.duration).clamp(0.1, 3.0),
         ),
     ],
+    Pick(
+      'All the time',
+      (s.options['loops'] as List).cast(),
+      c.props['anim_loop'],
+      (v) {
+        _patch({'anim_loop': v});
+        if (v != 'none' && !s.playing.value) s.togglePlay();
+      },
+    ),
     const Empty(
       'For your own movement, press the diamond beside Scale, Across, Down, Rotation or Opacity, move the playhead, then change the value.',
     ),
@@ -1369,6 +1553,17 @@ class Section extends StatelessWidget {
         lines: 2,
         onChanged: (v) => _style({'text': v}, typing),
       ),
+      ValueListenableBuilder(
+        valueListenable: s.speaking,
+        builder: (_, busy, _) => Btn(
+          busy ? 'Reading…' : 'Read it aloud',
+          icon: 'vol',
+          onTap: busy || (t['text'] as String).trim().isEmpty
+              ? null
+              : () => s.readAloud(c, _chosen),
+        ),
+      ),
+      _language('Voice'),
       Pick(
         'Font',
         (s.options['fonts'] as List).cast(),
@@ -1490,7 +1685,7 @@ Map<String, String> sectionsFor(Session s, Clip c) => {
   if (c.media != null && !isSound(s, c)) ...{
     'crop': 'Crop',
     'mask': 'Mask',
-    'chroma': 'Key colour',
+    'chroma': 'Background',
   },
 };
 
@@ -1533,18 +1728,47 @@ class ProjectPanel extends StatelessWidget {
       fromRgba(s.project!['background']),
       (v) => s.edit('background', {'color': rgba(v).take(3).toList()}),
     ),
-    const Label('Preview quality'),
-    ListenableBuilder(
-      listenable: s.previewQuality,
-      builder: (context, _) => Seg(
-        const {0: 'Auto', 360: '360p', 720: '720p', 1080: '1080p'},
-        s.previewQuality.value,
-        (v) {
-          s.previewQuality.value = v;
-          s.run('quality', {'short': v});
-        },
-      ),
+    ...previewSettings(s),
+    Btn(
+      'Save as a template',
+      icon: 'copy',
+      onTap: s.isEmpty
+          ? null
+          : () async {
+              final name = await askName(
+                context,
+                'Save as a template',
+                action: 'Save',
+                label: 'Template name',
+                name: s.name,
+              );
+              if (name != null &&
+                  s.run('save_template', {'name': name}, true) != null) {
+                s.say('Saved. Find “$name” on the start page.');
+              }
+            },
     ),
-    const Empty('Exports always use full quality.'),
   ]);
 }
+
+/// How the preview is shown. Also part of the settings on the start page.
+List<Widget> previewSettings(Session s) => [
+  const Label('Preview quality'),
+  ValueListenableBuilder(
+    valueListenable: s.previewQuality,
+    builder: (_, now, _) => Seg(
+      const {0: 'Auto', 360: '360p', 720: '720p', 1080: '1080p'},
+      now,
+      s.setQuality,
+    ),
+  ),
+  ValueListenableBuilder(
+    valueListenable: s.lightCopies,
+    builder: (_, on, _) => toggle(
+      'Make light copies of videos above 1080p, for a smooth preview',
+      on,
+      s.setLightCopies,
+    ),
+  ),
+  const Empty('Exports always use the originals at full quality.'),
+];

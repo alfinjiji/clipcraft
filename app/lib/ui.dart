@@ -381,7 +381,11 @@ class Tile extends StatelessWidget {
     required this.onTap,
     this.selected = false,
     this.aspect = 1.6,
+    this.named = true,
   });
+
+  /// Whether the label is also written below.
+  final bool named;
   final String label;
   final Widget child;
   final VoidCallback? onTap;
@@ -419,17 +423,19 @@ class Tile extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w500,
-              color: selected ? C.text : C.quiet,
+          if (named) ...[
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: selected ? C.text : C.quiet,
+              ),
             ),
-          ),
+          ],
         ],
       ),
     ),
@@ -437,13 +443,14 @@ class Tile extends StatelessWidget {
 }
 
 class TileGrid extends StatelessWidget {
-  const TileGrid(this.children, {super.key, this.width = 118});
+  const TileGrid(this.children, {super.key, this.width = 118, this.most = 8});
   final List<Widget> children;
+  final int most;
   final double width;
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, box) {
-      final n = (box.maxWidth / width).round().clamp(2, 8);
+      final n = (box.maxWidth / width).round().clamp(2, most);
       final w = (box.maxWidth - 12 * (n - 1)) / n;
       return Wrap(
         spacing: 12,
@@ -680,6 +687,7 @@ String title(String id) => switch (id) {
   'scanlines' => 'Scan lines',
   'posterize' => 'Posterise',
   'edges' => 'Outline',
+  'none' => 'None',
   _ when id.isEmpty => id,
   _ => id[0].toUpperCase() + id.substring(1).replaceAll('_', ' '),
 };
@@ -709,6 +717,32 @@ bool get isTyping =>
 bool get primaryModifier =>
     HardwareKeyboard.instance.isControlPressed ||
     HardwareKeyboard.instance.isMetaPressed;
+
+/// Asks for a name. Null if the user changed their mind.
+Future<String?> askName(
+  BuildContext context,
+  String title, {
+  required String action,
+  required String label,
+  String name = '',
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title, style: heading),
+      content: SizedBox(
+        width: 320,
+        child: Field(name, (_) {}, label: label, onChanged: (v) => name = v),
+      ),
+      actions: [
+        Btn('Cancel', onTap: () => Navigator.pop(context, false)),
+        Btn(action, primary: true, onTap: () => Navigator.pop(context, true)),
+      ],
+    ),
+  );
+  name = name.trim();
+  return ok == true && name.isNotEmpty ? name : null;
+}
 
 /// A labelled switch.
 Widget toggle(String label, bool value, ValueChanged<bool> onChanged) =>

@@ -146,6 +146,12 @@ class Status {
   final List<String> errors;
 }
 
+/// How captions look until they are restyled.
+const captionStyle = {
+  'size': 0.06,
+  'background': [0.07, 0.07, 0.09, 0.8],
+};
+
 enum ExportPhase { idle, running, done, failed }
 
 /// The one open project, as the interface sees it. The engine owns the truth; every
@@ -153,6 +159,9 @@ enum ExportPhase { idle, running, done, failed }
 class Session extends ChangeNotifier {
   Session(this.engine) {
     options = (engine.call('options') as Map).cast();
+    final chosen = engine.call('settings') as Map;
+    previewQuality = ValueNotifier(chosen['quality']);
+    lightCopies = ValueNotifier(chosen['proxies']);
     _timer = Timer.periodic(const Duration(milliseconds: 120), (_) => poll());
   }
 
@@ -171,7 +180,10 @@ class Session extends ChangeNotifier {
   final playing = ValueNotifier<bool>(false);
   final bounds = ValueNotifier<List<Map<String, dynamic>>>(const []);
   final status = ValueNotifier<Status>(const Status());
-  final previewQuality = ValueNotifier<int>(0);
+
+  /// Settings, kept by the engine.
+  late final ValueNotifier<int> previewQuality;
+  late final ValueNotifier<bool> lightCopies;
   final exportPhase = ValueNotifier(ExportPhase.idle);
   final exportProgress = ValueNotifier<double>(0);
   String exportNote = '';
@@ -182,6 +194,20 @@ class Session extends ChangeNotifier {
   /// Whether better sound is still being worked out for the preview.
   final preparing = ValueNotifier<bool>(false);
   final findingBeats = ValueNotifier<bool>(false);
+
+  /// The sound being tried out: a file's id or the name of an effect.
+  final trial = ValueNotifier<String?>(null);
+
+  /// How far looking through the pictures is, 0..1, while it runs.
+  final studying = ValueNotifier<double?>(null);
+  final findingSubject = ValueNotifier<bool>(false);
+
+  /// How far writing captions is, 0..1, while it runs.
+  final transcribing = ValueNotifier<double?>(null);
+  final speaking = ValueNotifier<bool>(false);
+
+  /// Whether a template is being filled.
+  final making = ValueNotifier<bool>(false);
 
   final thumbs = <String, Strip>{};
   final peaks = <String, Uint8List>{};
@@ -367,6 +393,10 @@ class Session extends ChangeNotifier {
     missing.clear();
     recording.value = null;
     findingBeats.value = false;
+    findingSubject.value = false;
+    trial.value = null;
+    studying.value = null;
+    transcribing.value = null;
     _selected = null;
     playhead.value = 0;
     saved = true;
@@ -390,9 +420,13 @@ class Session extends ChangeNotifier {
   }
 
   bool _addWhenReady = false;
-  void import(List<String> paths, {bool addToTimeline = false}) {
+  int? _addAt;
+
+  /// With [at], sound goes there on the timeline.
+  void import(List<String> paths, {bool addToTimeline = false, int? at}) {
     if (paths.isEmpty) return;
-    _addWhenReady = addToTimeline;
+    _addWhenReady = addToTimeline || at != null;
+    _addAt = at;
     run('import', {'paths': paths});
   }
 
@@ -459,6 +493,64 @@ class Session extends ChangeNotifier {
     }
   }
 
+  /// Reframes [c] so that the person in it stays in view.
+  void follow(Clip c) {
+    if (run('find_subject', {'clip': c.id}, true) != null) {
+      findingSubject.value = true;
+    }
+  }
+
+  /// Starts or stops playing one sound by itself.
+  void tryOut({String? asset, String? sound}) {
+    final id = asset ?? sound;
+    if (trial.value == id) {
+      run('stop_trial');
+    } else if (run('try_out', {'asset': asset, 'sound': sound}, true) != null) {
+      trial.value = id;
+    }
+  }
+
+  void addSound(String sound) {
+    run('stop_trial');
+    saved = false;
+    _apply(run('add_sound', {'sound': sound, 'at': playhead.value}));
+  }
+
+  /// Writes captions for the selected clip, or for the whole film.
+  void transcribe(Clip? c, String? language) {
+    final args = {'clip': c?.id, 'language': language};
+    if (run('transcribe', args, true) != null) transcribing.value = 0;
+  }
+
+  /// Has a text clip read aloud and puts the voice under it.
+  Future<void> readAloud(Clip c, String? language) async {
+    final id = project?['id'], at = c.start;
+    speaking.value = true;
+    try {
+      final path = await speak(c.text!['text'], language);
+      if (project?['id'] == id) import([path], at: at);
+    } on FileSystemException catch (e) {
+      say(e.message);
+    } finally {
+      speaking.value = false;
+    }
+  }
+
+  void setQuality(int short) {
+    if (run('settings', {'quality': short}) != null) {
+      previewQuality.value = short;
+    }
+  }
+
+  void setLightCopies(bool on) {
+    if (run('settings', {'proxies': on}) != null) lightCopies.value = on;
+  }
+
+  void useTemplate(String id, String name, List<String> paths) {
+    final args = {'id': id, 'name': name, 'paths': paths};
+    if (run('use_template', args, true) != null) making.value = true;
+  }
+
   void step(int frames) {
     if (playing.value) run('pause');
     seek((playhead.value ~/ frame + frames) * frame);
@@ -466,7 +558,11 @@ class Session extends ChangeNotifier {
 
   /// Reads the engine's clock and events. Called every display frame while playing.
   void poll() {
-    if (project == null && exportPhase.value != ExportPhase.running) return;
+    if (project == null &&
+        exportPhase.value != ExportPhase.running &&
+        !making.value) {
+      return;
+    }
     final s = engine.call('poll') as Map;
     if (project != null) {
       playing.value = s['playing'];
@@ -474,6 +570,9 @@ class Session extends ChangeNotifier {
       final b = (s['bounds'] as List).cast<Map<String, dynamic>>();
       if (!_sameBounds(b, bounds.value)) bounds.value = b;
       preparing.value = s['preparing'] == true;
+      trial.value = s['trial'];
+      studying.value = (s['studying'] as num?)?.toDouble();
+      transcribing.value = (s['transcribing'] as num?)?.toDouble();
       if (recording.value != null) {
         if (s['recording'] case [
           final num at,
@@ -524,7 +623,7 @@ class Session extends ChangeNotifier {
         if (_addWhenReady && a != null) {
           edit('add_media', {
             'asset': a.id,
-            'at': a.kind == 'audio' ? 0 : duration,
+            'at': a.kind == 'audio' ? _addAt ?? 0 : duration,
           });
         }
       case 'import_failed':
@@ -549,6 +648,24 @@ class Session extends ChangeNotifier {
           return say('No steady beat was found in this sound');
         }
         edit('beats', {'clip': e['clip'], 'beats': e['beats']});
+      case 'subject':
+        findingSubject.value = false;
+        if (find(e['clip']) == null) return;
+        if (e['error'] case final String m) return say(_sentence(m));
+        if ((e['points'] as List).isEmpty) {
+          return say('No person was found in this clip');
+        }
+        edit('follow', {'clip': e['clip'], 'points': e['points']});
+      case 'speech':
+        transcribing.value = null;
+        if (project == null) return;
+        if (e['error'] case final String m) return say(_sentence(m));
+        if ((e['lines'] as List).isEmpty) return say('No speech was heard');
+        edit('add_captions', {'items': e['lines'], 'style': captionStyle});
+      case 'made':
+        making.value = false;
+        if (e['error'] case final String m) return say(_sentence(m));
+        if (project == null) open(e['project']);
       case 'notice':
         say(_sentence(e['error']));
       case 'exported':

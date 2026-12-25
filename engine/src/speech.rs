@@ -28,9 +28,9 @@ pub struct Line {
 
 pub fn available() -> bool {
     // The model code is built for processors of the last ten years or so.
-    #[cfg(target_arch = "x86_64")]
-    let fast = is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c");
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+    let fast = is_x86_feature_detected!("bmi2") && is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") && is_x86_feature_detected!("f16c");
+    #[cfg(not(all(target_arch = "x86_64", target_os = "linux")))]
     let fast = true;
     fast && !MODEL.is_empty()
 }

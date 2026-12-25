@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/services.dart';
@@ -81,9 +82,15 @@ List<String> _anyCase(List<String> x) => [
 ];
 
 /// Phones copy what is chosen into the app, because the original may be moved or deleted.
-Future<List<String>> pickMedia({bool soundOnly = false}) async {
+Future<List<String>> pickMedia({
+  bool soundOnly = false,
+  bool picturesOnly = false,
+}) async {
   if (Platform.isAndroid) {
-    final kinds = soundOnly ? ['audio/*'] : ['video/*', 'image/*', 'audio/*'];
+    final kinds = [
+      if (!soundOnly) ...['video/*', 'image/*'],
+      if (!picturesOnly) 'audio/*',
+    ];
     return (await _ask<List<Object?>>('pick', kinds))?.cast<String>() ?? [];
   }
   final files = await openFiles(
@@ -91,12 +98,57 @@ Future<List<String>> pickMedia({bool soundOnly = false}) async {
       if (!soundOnly)
         XTypeGroup(
           label: 'Media',
-          extensions: _anyCase([...videoTypes, ...imageTypes, ...soundTypes]),
+          extensions: _anyCase([
+            ...videoTypes,
+            ...imageTypes,
+            if (!picturesOnly) ...soundTypes,
+          ]),
         ),
-      XTypeGroup(label: 'Sound', extensions: _anyCase(soundTypes)),
+      if (!picturesOnly)
+        XTypeGroup(label: 'Sound', extensions: _anyCase(soundTypes)),
     ],
   );
   return [for (final f in files) f.path];
+}
+
+/// Reads [text] aloud into a sound file, on this device. [language] is a two-letter code.
+Future<String> speak(String text, String? language) async {
+  final random = Random.secure();
+  final id = [
+    for (var i = 0; i < 16; i++)
+      random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+  ].join();
+  // `media` is where the engine clears out files no project uses.
+  final dir = Directory(p.join((await folders()).$1, 'media', id));
+  await dir.create(recursive: true);
+  final to = p.join(dir.path, 'Reading.wav');
+  try {
+    if (Platform.isAndroid) {
+      await _ask<void>('speak', [text, language, to]);
+    } else {
+      final Process run;
+      try {
+        run = await Process.start('espeak-ng', [
+          if (language != null) ...['-v', language],
+          '-w', to, '--stdin', //
+        ]);
+      } on ProcessException {
+        throw const FileSystemException(
+          'Reading aloud needs a voice: sudo apt install espeak-ng',
+        );
+      }
+      run.stdin.write(text);
+      await run.stdin.close();
+      await run.stderr.drain<void>();
+      if (await run.exitCode != 0) {
+        throw const FileSystemException('There is no voice for that language');
+      }
+    }
+    return to;
+  } catch (_) {
+    await dir.delete(recursive: true);
+    rethrow;
+  }
 }
 
 /// The text of a caption file, or null if none was chosen.

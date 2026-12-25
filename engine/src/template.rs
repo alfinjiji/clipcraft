@@ -111,11 +111,9 @@ impl Plan {
     /// Place `i` on the main track.
     fn shot(&mut self, i: usize, length: f64, mut props: Value, join: Option<(&str, f64)>) -> &mut Clip {
         props["fill"] = json!(true);
-        let at = seconds(self.0.duration());
         let content = self.media(i);
         let mut c = Self::clip(content, 0.0, length, props);
         c.start = self.0.tracks[0].clips.last().map_or(0, Clip::end);
-        debug_assert!(at >= 0.0);
         c.transition = join.filter(|_| c.start > 0).map(|(k, d)| Transition { kind: k.into(), duration: from_seconds(d) });
         let clips = &mut self.0.tracks[0].clips;
         clips.push(c);

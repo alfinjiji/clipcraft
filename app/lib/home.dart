@@ -33,28 +33,91 @@ class _HomeState extends State<Home> {
     }
   }
 
-  Future<void> _delete(Map<String, dynamic> p) async {
+  late List<Map<String, dynamic>> templates = _templates();
+  List<Map<String, dynamic>> _templates() =>
+      ((widget.s.run('templates') as List?) ?? const []).cast();
+
+  void _refresh() {
+    if (!mounted) return;
+    setState(() {
+      projects = widget.s.projects();
+      templates = _templates();
+    });
+  }
+
+  Future<void> _fromTemplate(Map<String, dynamic> t) async {
+    final n = t['places'] as int;
     final yes = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text('Delete “${p['name']}”?', style: heading),
-        content: const Text(
-          'The project is removed for good. Your videos, photos and exported files stay where they are.',
-          style: TextStyle(fontSize: 13, height: 1.5),
+        title: Text(t['name'], style: heading),
+        content: Text(
+          'Choose up to $n ${n == 1 ? 'video or photo' : 'videos or photos'}. With fewer, they repeat. Everything can be changed afterwards.',
+          style: const TextStyle(fontSize: 13, height: 1.5),
         ),
         actions: [
           Btn('Cancel', onTap: () => Navigator.pop(context, false)),
           Btn(
-            'Delete project',
+            'Choose files',
             primary: true,
+            icon: 'folder',
             onTap: () => Navigator.pop(context, true),
           ),
         ],
       ),
     );
     if (yes != true) return;
+    final files = await chooseMedia(widget.s, picturesOnly: true);
+    if (files.isEmpty) return;
+    widget.s.useTemplate(t['id'], t['name'], files);
+  }
+
+  Future<bool> _sure(String title, String text, String action) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(title, style: heading),
+          content: Text(
+            text,
+            style: const TextStyle(fontSize: 13, height: 1.5),
+          ),
+          actions: [
+            Btn('Cancel', onTap: () => Navigator.pop(context, false)),
+            Btn(
+              action,
+              primary: true,
+              onTap: () => Navigator.pop(context, true),
+            ),
+          ],
+        ),
+      ) ==
+      true;
+
+  Future<void> _delete(Map<String, dynamic> p) async {
+    final yes = await _sure(
+      'Delete “${p['name']}”?',
+      'It stays in Recently deleted for 30 days. Your videos, photos and exported files stay where they are.',
+      'Delete project',
+    );
+    if (!yes) return;
     widget.s.run('delete_project', {'id': p['id']});
-    if (mounted) setState(() => projects = widget.s.projects());
+    _refresh();
+  }
+
+  Future<void> _deleteTemplate(Map<String, dynamic> t) async {
+    final yes = await _sure(
+      'Delete the template “${t['name']}”?',
+      'Videos already made with it are not affected.',
+      'Delete template',
+    );
+    if (!yes) return;
+    widget.s.run('delete_template', {'id': t['id']});
+    _refresh();
+  }
+
+  Future<void> _dialog(Widget child) async {
+    await showDialog<void>(context: context, builder: (_) => child);
+    _refresh();
   }
 
   @override
@@ -87,10 +150,41 @@ class _HomeState extends State<Home> {
                           'ClipCraft',
                           style: heading.copyWith(fontSize: 18),
                         ),
+                        const Spacer(),
+                        IconBtn(
+                          'gear',
+                          'Settings',
+                          onTap: () => _dialog(Settings(widget.s)),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 28),
                     _start(phone),
+                    const SizedBox(height: 36),
+                    ValueListenableBuilder(
+                      valueListenable: widget.s.making,
+                      builder: (_, busy, _) => Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            busy ? 'Making your video…' : 'Templates',
+                            style: heading.copyWith(fontSize: 20),
+                          ),
+                          const SizedBox(height: 16),
+                          SizedBox(
+                            height: phone ? 200 : 230,
+                            child: ListView.separated(
+                              scrollDirection: Axis.horizontal,
+                              itemCount: templates.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(width: 12),
+                              itemBuilder: (_, i) =>
+                                  _template(templates[i], phone ? 170 : 200),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                     const SizedBox(height: 36),
                     Row(
                       children: [
@@ -122,6 +216,15 @@ class _HomeState extends State<Home> {
                       TileGrid(width: phone ? 170 : 270, [
                         for (final p in shown) _project(p),
                       ]),
+                    const SizedBox(height: 24),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Btn(
+                        'Recently deleted',
+                        icon: 'trash',
+                        onTap: () => _dialog(Deleted(widget.s)),
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -238,6 +341,57 @@ class _HomeState extends State<Home> {
     );
   }
 
+  Widget _template(Map<String, dynamic> t, double height) {
+    final cover = t['cover'] as String?, name = t['name'] as String;
+    final aspect = (t['width'] as int) / (t['height'] as int);
+    final own = t['own'] == true;
+    return SizedBox(
+      width: height * aspect.clamp(0.6, 1.8),
+      child: Stack(
+        children: [
+          Tile(
+            label: name,
+            aspect: aspect.clamp(0.6, 1.8),
+            onTap: widget.s.making.value ? null : () => _fromTemplate(t),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (cover != null)
+                  Image.file(File(cover), fit: BoxFit.contain)
+                else if (!own)
+                  Image.asset(
+                    'assets/looks/template_${name.toLowerCase().replaceAll(' ', '_')}.png',
+                    fit: BoxFit.cover,
+                  )
+                else
+                  const Center(child: Ico('media', size: 28, color: C.quiet)),
+                Positioned(
+                  left: 6,
+                  bottom: 6,
+                  child: badge('${t['places']} · ${short(t['duration'])}'),
+                ),
+              ],
+            ),
+          ),
+          if (own)
+            Positioned(
+              right: 4,
+              top: 4,
+              child: _bin('Delete $name', () => _deleteTemplate(t)),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bin(String label, VoidCallback onTap) => Container(
+    decoration: BoxDecoration(
+      color: C.ink.withValues(alpha: 0.7),
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: IconBtn('trash', label, size: 32, iconSize: 16, onTap: onTap),
+  );
+
   Widget _project(Map<String, dynamic> p) {
     final cover = p['cover'] as String?;
     return Stack(
@@ -268,23 +422,138 @@ class _HomeState extends State<Home> {
         Positioned(
           right: 4,
           top: 4,
-          child: Container(
-            decoration: BoxDecoration(
-              color: C.ink.withValues(alpha: 0.7),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: IconBtn(
-              'trash',
-              'Delete ${p['name']}',
-              size: 32,
-              iconSize: 16,
-              onTap: () => _delete(p),
-            ),
-          ),
+          child: _bin('Delete ${p['name']}', () => _delete(p)),
         ),
       ],
     );
   }
+}
+
+/// Projects deleted in the last 30 days.
+class Deleted extends StatefulWidget {
+  const Deleted(this.s, {super.key});
+  final Session s;
+  @override
+  State<Deleted> createState() => _DeletedState();
+}
+
+class _DeletedState extends State<Deleted> {
+  late List<Map<String, dynamic>> gone = _load();
+  String? sure;
+  List<Map<String, dynamic>> _load() =>
+      ((widget.s.run('deleted') as List?) ?? const []).cast();
+
+  void _do(String cmd, String id) {
+    widget.s.run(cmd, {'id': id});
+    setState(() {
+      gone = _load();
+      sure = null;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Recently deleted', style: heading),
+    content: SizedBox(
+      width: 420,
+      child: gone.isEmpty
+          ? const Empty('Deleted projects stay here for 30 days.')
+          : ListView(
+              shrinkWrap: true,
+              children: [
+                for (final p in gone)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SizedBox(
+                          width: 150,
+                          child: Text(
+                            p['name'],
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        Btn('Restore', onTap: () => _do('restore', p['id'])),
+                        Btn(
+                          sure == p['id']
+                              ? 'Really delete?'
+                              : 'Delete for good',
+                          onTap: () => sure == p['id']
+                              ? _do('erase', p['id'])
+                              : setState(() => sure = p['id']),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+    ),
+    actions: [Btn('Close', onTap: () => Navigator.pop(context))],
+  );
+}
+
+/// The version, given by the release build.
+const version = String.fromEnvironment('VERSION', defaultValue: 'development');
+
+class Settings extends StatefulWidget {
+  const Settings(this.s, {super.key});
+  final Session s;
+  @override
+  State<Settings> createState() => _SettingsState();
+}
+
+class _SettingsState extends State<Settings> {
+  late Map used = widget.s.run('storage') ?? const {'cache': 0, 'media': 0};
+
+  static String _size(int bytes) => bytes < 1 << 30
+      ? '${(bytes / (1 << 20)).toStringAsFixed(bytes < 10 << 20 ? 1 : 0)} MB'
+      : '${(bytes / (1 << 30)).toStringAsFixed(1)} GB';
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Settings', style: heading),
+    content: SizedBox(
+      width: 420,
+      child: SingleChildScrollView(
+        child: column([
+          ...previewSettings(widget.s),
+          const Label('Storage'),
+          Text(
+            'Media copied into ClipCraft: ${_size(used['media'])}\nPreviews and light copies: ${_size(used['cache'])}',
+            style: const TextStyle(fontSize: 13, height: 1.6),
+          ),
+          Btn(
+            'Clear previews and light copies',
+            icon: 'trash',
+            onTap: used['cache'] == 0
+                ? null
+                : () {
+                    widget.s.run('clear_cache');
+                    setState(() => used = widget.s.run('storage') ?? used);
+                  },
+          ),
+          const Empty('They are made again when a project needs them.'),
+          const Label('About'),
+          const Text(
+            'ClipCraft $version. Everything happens on this device.',
+            style: TextStyle(fontSize: 13),
+          ),
+          Btn(
+            'Licences',
+            onTap: () => showLicensePage(
+              context: context,
+              applicationName: 'ClipCraft',
+              applicationVersion: version,
+            ),
+          ),
+        ]),
+      ),
+    ),
+    actions: [Btn('Close', onTap: () => Navigator.pop(context))],
+  );
 }
 
 class LogoPainter extends CustomPainter {

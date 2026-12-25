@@ -1,4 +1,4 @@
-//! Draws the preview pictures for filters, effects, transitions and animations with the
+//! Draws the preview pictures for filters, effects, transitions, animations and templates with the
 //! real renderer: `cargo run --example looks -- first.png second.png ../app/assets/looks`
 
 use clipcraft_engine::edit::{Edit, Editor};
@@ -53,6 +53,22 @@ fn main() -> Result<(), String> {
         shot(format!("transition_{x}"), t, &|c| {
             c[1].transition = Some(Transition { kind: x.to_string(), duration: FLICKS });
         })?;
+    }
+    let photos: Vec<Asset> = ed.project.assets.values().cloned().collect();
+    for t in clipcraft_engine::template::built_in() {
+        let p = clipcraft_engine::template::fill(&t, &photos, "x")?;
+        let size = if p.width > p.height { (320, 180) } else { (180, 320) };
+        // A moment with writing on it, if there is one.
+        let words = p.tracks.iter().flat_map(|t| &t.clips).find(|c| matches!(c.content, Content::Text(_)));
+        let at = words.map_or(p.duration() / 3, |c| c.start + c.duration * 3 / 5);
+        let (f, e) = Renderer::new()?.render(&p, at, size, &mut FramePool::new(size), 0)?;
+        if let Some(e) = e.first() {
+            return Err(e.clone());
+        }
+        let size = tiny_skia::IntSize::from_wh(f.width, f.height).ok_or("size")?;
+        let png = tiny_skia::Pixmap::from_vec(f.data, size).ok_or("picture")?;
+        let name = t.name.to_lowercase().replace(' ', "_");
+        png.save_png(Path::new(out).join(format!("template_{name}.png"))).map_err(|e| e.to_string())?;
     }
     let mut raster = clipcraft_engine::raster::Raster::default();
     for x in SHAPES {

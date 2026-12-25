@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds FFmpeg (LGPL parts only, shared) and the engine for Android, and puts the
 # libraries where Gradle packs them. Usage: engine/android.sh [arm64-v8a|x86_64]...
-# Needs ANDROID_HOME with NDK 28.2, make, curl and the matching Rust targets.
+# Needs ANDROID_HOME with NDK 28.2, make, curl, cmake, ninja and the matching Rust targets.
 set -euo pipefail
 cd "$(dirname "$0")"
 VERSION=6.1.7 # Take the newest 6.1 patch release: it reads untrusted files.
@@ -43,13 +43,18 @@ for abi in "${@:-arm64-v8a}"; do
     cd - > /dev/null
   fi
   up=$(echo "$triple" | tr 'a-z-' 'A-Z_') low=${triple//-/_}
+  mkdir -p "$out/cmake" # The speech code is built by CMake, which has to be told the same.
+  printf 'set(ANDROID_ABI %s)\nset(ANDROID_PLATFORM %s)\ninclude("%s")\n' \
+    "$abi" "$API" "$NDK/build/cmake/android.toolchain.cmake" > "$out/cmake/android.toolchain.cmake"
   env "CARGO_TARGET_${up}_LINKER=$BIN/$triple$API-clang" \
     "CC_$low=$BIN/$triple$API-clang" "CXX_$low=$BIN/$triple$API-clang++" "AR_$low=$BIN/llvm-ar" \
+    CMAKE_TOOLCHAIN_FILE="$out/cmake/android.toolchain.cmake" CMAKE_GENERATOR=Ninja \
     FFMPEG_DIR="$out" ANDROID_NDK_HOME="$NDK" \
     BINDGEN_EXTRA_CLANG_ARGS="--target=$triple$API --sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" \
     cargo build --release --locked --lib --target "$triple"
   mkdir -p "$JNI/$abi"
   for l in $LIBS; do cp "$out/lib/lib$l.so" "$JNI/$abi/"; done
+  cp "$BIN/../sysroot/usr/lib/$triple/libc++_shared.so" "$JNI/$abi/"
   cp "target/$triple/release/libclipcraft_engine.so" "$JNI/$abi/"
   "$BIN/llvm-strip" --strip-unneeded "$JNI/$abi/"*.so
   ls -la "$JNI/$abi"

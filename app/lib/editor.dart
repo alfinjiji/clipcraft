@@ -233,33 +233,14 @@ class _EditorPageState extends State<EditorPage>
   );
 
   Future<void> _rename() async {
-    var name = s.name;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rename project', style: heading),
-        content: SizedBox(
-          width: 320,
-          child: Field(
-            name,
-            (_) {},
-            label: 'Project name',
-            onChanged: (v) => name = v,
-          ),
-        ),
-        actions: [
-          Btn('Cancel', onTap: () => Navigator.pop(context, false)),
-          Btn(
-            'Rename',
-            primary: true,
-            onTap: () => Navigator.pop(context, true),
-          ),
-        ],
-      ),
+    final name = await askName(
+      context,
+      'Rename project',
+      action: 'Rename',
+      label: 'Project name',
+      name: s.name,
     );
-    if (ok == true && name.trim().isNotEmpty) {
-      s.edit('rename', {'name': name.trim()});
-    }
+    if (name != null) s.edit('rename', {'name': name});
   }
 
   Widget _clock() => ListenableBuilder(

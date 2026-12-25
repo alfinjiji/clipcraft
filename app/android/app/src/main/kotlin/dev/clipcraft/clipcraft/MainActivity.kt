@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -17,6 +19,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.Locale
 import java.util.UUID
 import kotlin.concurrent.thread
 
@@ -54,6 +57,10 @@ class MainActivity : FlutterActivity() {
                         type = "application/x-subrip"
                         putExtra(Intent.EXTRA_TITLE, (call.arguments as List<*>)[0] as String)
                     }) { write(it.first(), (call.arguments as List<*>)[1] as ByteArray, result) }
+                    "speak" -> {
+                        val (text, language, to) = (call.arguments as List<*>).map { it as String? }
+                        speak(text!!, language, File(to!!), result)
+                    }
                     "publish" -> publish(File(call.arguments as String), result)
                     else -> result.notImplemented()
                 }
@@ -147,6 +154,43 @@ class MainActivity : FlutterActivity() {
             if (it.moveToFirst()) it.getString(0) else null
         }.orEmpty()
         return name.replace(Regex("[\\p{Cntrl}/\\\\]"), " ").trim(' ', '.').takeLast(80).ifEmpty { "media" }
+    }
+
+    /** Reads text aloud into a sound file with the phone's own voices. */
+    private fun speak(text: String, language: String?, to: File, result: MethodChannel.Result) {
+        var voice: TextToSpeech? = null
+        var open = true
+        fun finish(error: String?) = runOnUiThread {
+            if (!open) return@runOnUiThread
+            open = false
+            voice?.shutdown()
+            if (error == null) result.success(null) else result.error("speak", error, null)
+        }
+        voice = TextToSpeech(this) { status ->
+            // The voice is assigned by the time a posted task runs.
+            runOnUiThread {
+                val v = voice
+                val spoken = if (language == null) Locale.getDefault() else Locale.forLanguageTag(language)
+                if (status != TextToSpeech.SUCCESS || v == null) {
+                    finish("This phone has no voice for reading aloud")
+                } else if (v.setLanguage(spoken) < TextToSpeech.LANG_AVAILABLE) {
+                    finish("There is no voice for that language. Add one in the phone's text-to-speech settings")
+                } else {
+                    v.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(id: String?) {}
+                        override fun onDone(id: String?) = finish(null)
+                        @Deprecated("Older phones still call it")
+                        override fun onError(id: String?) = finish("The text could not be read aloud")
+                        override fun onError(id: String?, code: Int) = finish("The text could not be read aloud")
+                    })
+                    if (text.length > TextToSpeech.getMaxSpeechInputLength()) {
+                        finish("That text is too long to read aloud")
+                    } else if (v.synthesizeToFile(text, null, to, "reading") != TextToSpeech.SUCCESS) {
+                        finish("The text could not be read aloud")
+                    }
+                }
+            }
+        }
     }
 
     private fun read(uri: Uri, limit: Int, result: MethodChannel.Result) = answer(result) {
