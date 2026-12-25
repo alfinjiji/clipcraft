@@ -309,6 +309,7 @@ dependencies = [
  "ndk-context",
  "nnnoiseless",
  "pollster",
+ "rustfft",
  "serde",
  "serde_json",
  "sha2",

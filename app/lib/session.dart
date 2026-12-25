@@ -82,6 +82,9 @@ extension type Clip(Map<String, dynamic> j) {
   /// Whether this changes the film beneath it instead of showing something itself.
   bool get isLayer => content['type'] == 'layer';
 
+  /// Whether this is made of other clips.
+  bool get isFilm => content['type'] == 'film';
+
   /// Shared by clips that are selected and moved together.
   String? get group => j['group'];
   double get speed => (media?['speed'] as num?)?.toDouble() ?? 1;
@@ -108,6 +111,11 @@ extension type Clip(Map<String, dynamic> j) {
     }
     return last;
   }
+
+  /// The cameras this moment was filmed with, if there are several.
+  List<String> get cameras => [
+    for (final a in j['angles'] as List? ?? const []) a['asset'] as String,
+  ];
 
   List<int> get beats => (j['beats'] as List? ?? const []).cast();
   List<Map<String, dynamic>> keys(String prop) =>
@@ -379,6 +387,12 @@ class Session extends ChangeNotifier {
   void part() => edit('ungroup', {
     'clips': [for (final c in selection) c.id],
   });
+
+  /// Makes one clip of all that are selected, and the other way round.
+  void combine() => edit('wrap', {
+    'clips': [for (final c in selection) c.id],
+  });
+  void takeApart(Clip c) => edit('unwrap', {'clip': c.id});
 
   /// Clips selected besides [selected].
   final _others = <String>{};
@@ -978,6 +992,33 @@ class Session extends ChangeNotifier {
     }
   }
 
+  /// Makes the selected videos the cameras of one clip.
+  void joinCameras() {
+    final ids = [for (final c in selection) c.id];
+    if (run('line_up', {'clips': ids}, true) != null) findingKeys.value = true;
+  }
+
+  /// The clip with several cameras that plays at [t]; the selected one's track comes first.
+  Clip? filmedAt(int t) {
+    final own = clip == null ? null : trackOf(clip!).id;
+    Clip? found;
+    for (final track in project == null ? const <Track>[] : tracks) {
+      for (final c in track.clips) {
+        if (c.cameras.isEmpty || t < c.start || t >= c.end) continue;
+        if (track.id == own) return c;
+        found ??= c;
+      }
+    }
+    return found;
+  }
+
+  /// Shows another camera from the playhead on.
+  void showCamera(int i) {
+    final c = filmedAt(playhead.value);
+    if (c == null || i >= c.cameras.length) return;
+    edit('angle', {'clip': c.id, 'at': playhead.value, 'angle': i});
+  }
+
   /// Cuts out where nobody speaks for at least [least] seconds.
   void cutPauses(Clip c, double least) =>
       _find('find_pauses', c, {'least': timeOf(least)});
@@ -1239,6 +1280,17 @@ class Session extends ChangeNotifier {
         if (e['error'] case final String m) return say(_sentence(m));
         if (e['keys'] case final Map keys) {
           edit('set_keys', {'clip': e['clip'], 'keys': keys});
+        }
+      case 'aligned':
+        findingKeys.value = false;
+        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['clip'] == null || find(e['clip']) == null) return;
+        if (edit('cameras', {
+          'clip': e['clip'],
+          'angles': e['angles'],
+          'remove': e['remove'],
+        })) {
+          say('The cameras play together. Choose one in “Cameras”');
         }
       case 'found':
         findingKeys.value = false;

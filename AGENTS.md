@@ -8,7 +8,7 @@ Scope and status: `docs/flutter/PLAN.md`.
 - `engine/`: Rust. `model` and `edit` are pure and hold all editing rules. `media`, `render`,
   `player`, `record` and `export` own native resources. `sound` prepares cleaned and stretched
   sound ahead of playback, `voice` changes voices and lowers music, `study` finds people and
-  measures camera motion, `flow` works out moments between frames, `scopes` measures colours for charts, `follow` follows objects, `face` finds and reshapes faces, `find` finds pauses, new shots and loudness,
+  measures camera motion, `flow` works out moments between frames, `scopes` measures colours for charts, `follow` follows objects, `face` finds, reshapes and makes up faces, `align` lines up cameras by their sound, `find` finds pauses, new shots and loudness,
   `music` composes tunes, `lut` keeps colour looks from files, `speech` writes captions, `proxy`
   makes light copies for the preview. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through

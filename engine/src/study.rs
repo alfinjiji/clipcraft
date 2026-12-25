@@ -49,7 +49,7 @@ pub enum Kind {
 }
 
 pub fn wants_faces(c: &Clip) -> bool {
-    c.props.face != [0.0; 5]
+    c.props.face != [0.0; 5] || c.props.makeup != [0.0; 4]
 }
 
 /// What a clip asks to be found out.
@@ -73,9 +73,8 @@ pub fn wants_steady(p: &Project, c: &Clip) -> bool {
 
 /// Which studies a project asks for. While this stays the same, work under way is useful.
 pub fn wanted(p: &Project) -> HashSet<(String, Kind)> {
-    p.tracks
-        .iter()
-        .flat_map(|t| &t.clips)
+    p.every_clip()
+        .map(|c| c.0)
         .filter_map(|c| Some((asset_of(p, c)?.id.clone(), c)))
         .flat_map(|(id, c)| kinds(p, c).map(move |k| (id.clone(), k)))
         .collect()
@@ -161,7 +160,7 @@ impl Studies {
         // Preview and export may both ask; they must not write the same file at once.
         static ONE: Mutex<()> = Mutex::new(());
         let _turn = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let clips = || p.tracks.iter().filter(|t| t.kind != TrackKind::Audio).flat_map(|t| &t.clips);
+        let clips = || p.every_clip().filter(|c| c.1).map(|c| c.0);
         let mut jobs: Vec<(&Asset, i64, Kind)> = vec![];
         for c in clips() {
             let Some(a) = asset_of(p, c).filter(|a| Path::new(&a.path).is_file()) else { continue };
@@ -377,7 +376,7 @@ fn masks(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dy
 }
 
 fn faces(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dyn Fn(f32)) -> Res<Option<Faces>> {
-    let path = file(cache, a, n, "face");
+    let path = file(cache, a, n, "faces");
     if let Some(f) = fetch(&path) {
         return Ok(Some(f));
     }

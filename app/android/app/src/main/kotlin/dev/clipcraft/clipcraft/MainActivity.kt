@@ -2,6 +2,7 @@ package dev.clipcraft.clipcraft
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -19,6 +20,8 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.concurrent.thread
@@ -48,6 +51,7 @@ class MainActivity : FlutterActivity() {
                         putExtra(Intent.EXTRA_MIME_TYPES, (call.arguments as List<*>).filterIsInstance<String>().toTypedArray())
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                     }) { copyIn(it, result) }
+                    "film" -> film(result)
                     "read" -> choose(result, READ, Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*" // Few phones know a type for captions.
@@ -108,8 +112,49 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private var filmed: Pair<MethodChannel.Result, Uri>? = null
+
+    /** Lets the phone's own camera write into a video of ours, which needs no permission. It stays in the gallery. */
+    private fun film(result: MethodChannel.Result) {
+        filmed?.first?.success(null)
+        filmed = null
+        val name = "Film " + SimpleDateFormat("yyyy-MM-dd HH-mm-ss", Locale.ROOT).format(Date()) + ".mp4"
+        val to = try {
+            contentResolver.insert(
+                MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                ContentValues().apply {
+                    put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+                    put(MediaStore.MediaColumns.MIME_TYPE, "video/mp4")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/ClipCraft")
+                },
+            )
+        } catch (e: Exception) {
+            null
+        } ?: return result.error("film", "The gallery cannot take a video", null)
+        filmed = result to to
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent(MediaStore.ACTION_VIDEO_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, to)
+                clipData = ClipData.newRawUri(null, to)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+            }, FILM)
+        } catch (e: ActivityNotFoundException) {
+            filmed = null
+            contentResolver.delete(to, null, null)
+            result.error("film", "This phone has no camera app", null)
+        }
+    }
+
     @Deprecated("FlutterActivity is a plain activity, so this is the available way")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == FILM) {
+            val (result, uri) = filmed ?: return
+            filmed = null
+            if (resultCode == RESULT_OK) return copyIn(listOf(uri), result)
+            contentResolver.delete(uri, null, null)
+            return result.success(null)
+        }
         if (requestCode !in listOf(PICK, READ, WRITE)) {
             @Suppress("DEPRECATION")
             return super.onActivityResult(requestCode, resultCode, data)
@@ -259,6 +304,7 @@ class MainActivity : FlutterActivity() {
     private companion object {
         const val PICK = 71
         const val READ = 72
+        const val FILM = 75
         const val WRITE = 73
         const val MICROPHONE = 74
     }

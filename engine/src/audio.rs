@@ -33,6 +33,10 @@ fn gain(c: &Clip, t: Time, (from, to, lead, tail): (Time, Time, Time, Time)) -> 
 /// blocks begin. Its slowest part forgets everything within a fraction of it.
 const SETTLE: usize = 1024;
 
+/// Joined clips are mixed at most this many samples at a time, so that the audio callback needs
+/// no memory from the system.
+const LONGEST: usize = 2048;
+
 /// Splits sound into bass, middle and treble and sets how loud each is.
 struct Tone {
     gain: [f32; 3],
@@ -61,21 +65,41 @@ impl Tone {
 /// Adds nothing outside clips: `out` is interleaved stereo, overwritten.
 pub fn mix(p: &Project, sounds: &Bank, first: i64, out: &mut [f32]) {
     out.fill(0.0);
+    if p.tracks.iter().flat_map(|t| &t.clips).any(|c| matches!(c.content, Content::Film { .. })) {
+        for (i, part) in out.chunks_mut(LONGEST * 2).enumerate() {
+            add(&p.tracks, sounds, first + (i * LONGEST) as i64, part);
+        }
+    } else {
+        add(&p.tracks, sounds, first, out);
+    }
+    out.iter_mut().for_each(|s| *s = limit(*s));
+}
+
+fn add(tracks: &[Track], sounds: &Bank, first: i64, out: &mut [f32]) {
     let frames = out.len() / 2;
     let (t0, t1) = (first * SAMPLE, (first + frames as i64) * SAMPLE);
-    for track in p.tracks.iter().filter(|t| !t.muted) {
+    for track in tracks.iter().filter(|t| !t.muted) {
         for (i, c) in track.clips.iter().enumerate() {
             let range = audible(track, i);
             if range.1 <= t0 || range.0 >= t1 {
                 continue;
             }
-            let Content::Media { speed, curve, reversed, .. } = &c.content else { continue };
-            let Some((pcm, _)) = sounds.source(c) else { continue };
-            let src = pcm.samples();
-            let step = if *reversed { -*speed } else { *speed };
-            let table = stretched(c).then(|| sounds.warp.get(&warp_key(c)));
             let mut tone = Tone::new(c.props.eq);
             let before = if tone.is_some() { SETTLE } else { 0 };
+            let mut inner: Option<[f32; (LONGEST + SETTLE) * 2]> = None;
+            let (src, steady, step, table) = match &c.content {
+                Content::Media { speed, curve, reversed, .. } => {
+                    let Some((pcm, _)) = sounds.source(c) else { continue };
+                    let table = stretched(c).then(|| sounds.warp.get(&warp_key(c)));
+                    (pcm.samples(), curve.is_empty(), if *reversed { -*speed } else { *speed }, table)
+                }
+                Content::Film { tracks, .. } => {
+                    let part = &mut inner.insert([0.0; _])[..(frames + before) * 2];
+                    add(tracks, sounds, c.source_time(t0).div_euclid(SAMPLE) - before as i64, part);
+                    (&[][..], true, 1.0, None)
+                }
+                _ => continue,
+            };
             for b in (0..frames + before).step_by(BLOCK) {
                 let n = BLOCK.min(frames + before - b);
                 let t = t0 + (b as i64 - before as i64) * SAMPLE;
@@ -86,10 +110,12 @@ pub fn mix(p: &Project, sounds: &Bank, first: i64, out: &mut [f32]) {
                 let mut part = [0f32; BLOCK * 2];
                 let part = &mut part[..n * 2];
                 let slope = (g1 - g0) / n as f32;
-                if let Some(table) = table {
+                if let Some(inner) = &inner {
+                    part.copy_from_slice(&inner[b * 2..(b + n) * 2]);
+                } else if let Some(table) = table {
                     grains(c, src, table, (t - c.start) / SAMPLE, part);
                 } else {
-                    plain(c, src, t, n, step, curve.is_empty(), part);
+                    plain(c, src, t, n, step, steady, part);
                 }
                 if let Some(tone) = &mut tone {
                     tone.run(part);
@@ -105,7 +131,6 @@ pub fn mix(p: &Project, sounds: &Bank, first: i64, out: &mut [f32]) {
             }
         }
     }
-    out.iter_mut().for_each(|s| *s = limit(*s));
 }
 
 /// Reads the source at the clip's speed.
@@ -215,6 +240,39 @@ mod tests {
             }
             assert!(v.iter().zip(&pieces).all(|(a, b)| (a - b).abs() < 1e-4));
         }
+    }
+
+    #[test]
+    fn joined_clips_sound_like_before() {
+        let (mut e, id, s) = setup("film");
+        e.add_asset(Asset {
+            id: "i".into(), path: "".into(), name: "i".into(), kind: AssetKind::Image,
+            duration: 0, width: 4, height: 4, has_audio: false,
+        });
+        let picture = go(&mut e, json!({"op":"add_media","asset":"i","at":0}));
+        go(&mut e, json!({"op":"trim","clip":id,"start":FLICKS*3/2}));
+        go(&mut e, json!({"op":"props","clip":id,"patch":{"fade_in":FLICKS/4,"eq":[0.5,0.0,-0.5]}}));
+        let whole = |e: &Editor| {
+            let mut v = vec![0.0; RATE as usize * 6];
+            mix(&e.project, &s, 0, &mut v);
+            v
+        };
+        // The very end fades out against clicks, now in both the clip and the whole.
+        let same = |a: &[f32], b: &[f32]| {
+            let far: Vec<(usize, f32, f32)> = a.iter().zip(b).enumerate().filter(|(i, (a, b))| (*a - *b).abs() > 1e-3 && !(RATE as usize * 3 - BLOCK..RATE as usize * 3).contains(&(i / 2))).map(|(i, (a, b))| (i / 2, *a, *b)).collect();
+            assert!(far.is_empty(), "{} from {:?}", far.len(), far[0]);
+        };
+        let before = whole(&e);
+        let film = go(&mut e, json!({"op":"wrap","clips":[picture, id]}));
+        assert_eq!(e.project.tracks.len(), 1);
+        same(&whole(&e), &before);
+        // Its second half begins where the first ends.
+        let right = go(&mut e, json!({"op":"split","clip":film,"at":2*FLICKS}));
+        same(&whole(&e), &before);
+        go(&mut e, json!({"op":"props","clip":right,"patch":{"volume":0.5}}));
+        let half = whole(&e);
+        let at = RATE as usize * 5;
+        assert!((half[at] - before[at] * 0.5).abs() < 1e-3 && before[at].abs() > 0.01);
     }
 
     #[test]

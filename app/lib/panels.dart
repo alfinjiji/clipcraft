@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:material_ui/material_ui.dart' hide Clip;
 
 import 'captions.dart';
@@ -69,7 +70,7 @@ class _RecorderState extends State<_Recorder> {
       insetPadding: const EdgeInsets.all(16),
       child: SizedBox(
         width: 420,
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(16),
           child: ValueListenableBuilder(
             valueListenable: widget.s.recording,
@@ -87,6 +88,8 @@ class _RecorderState extends State<_Recorder> {
                   Text(short(timeOf(now?.$1 ?? 0)), style: digits),
                 ],
               ),
+              if (widget.s.project?['script'] case final String text)
+                if (text.trim().isNotEmpty) Prompter(text),
               LinearProgressIndicator(
                 value: math.sqrt(now?.$2 ?? 0),
                 minHeight: 6,
@@ -123,12 +126,82 @@ class _RecorderState extends State<_Recorder> {
   );
 }
 
+/// Text that moves past at the speed of speech. It can also be moved by hand.
+class Prompter extends StatefulWidget {
+  const Prompter(this.text, {super.key});
+  final String text;
+
+  /// Words a minute, kept for the next recording.
+  static int speed = 130;
+  @override
+  State<Prompter> createState() => _PrompterState();
+}
+
+class _PrompterState extends State<Prompter>
+    with SingleTickerProviderStateMixin {
+  static const height = 170.0;
+  final _at = ScrollController();
+  late final Ticker _ticker;
+  late final _words = RegExp(r'\S+').allMatches(widget.text).length;
+  Duration _last = Duration.zero;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_move)..start();
+  }
+
+  void _move(Duration now) {
+    final by = (now - _last).inMicroseconds / 1e6;
+    _last = now;
+    if (!_at.hasClients || _at.position.isScrollingNotifier.value) return;
+    final end = _at.position.maxScrollExtent;
+    final seconds = _words / Prompter.speed * 60;
+    _at.jumpTo((_at.offset + end * by / seconds).clamp(0, end));
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _at.dispose();
+    super.dispose();
+  }
+
+  void _faster(int by) =>
+      setState(() => Prompter.speed = (Prompter.speed + by).clamp(60, 300));
+
+  @override
+  Widget build(BuildContext context) => column([
+    SizedBox(
+      height: height,
+      child: SingleChildScrollView(
+        controller: _at,
+        // Begins and ends in the middle.
+        padding: const EdgeInsets.symmetric(vertical: height / 2 - 16),
+        child: Text(
+          widget.text,
+          style: const TextStyle(fontSize: 22, height: 1.4),
+        ),
+      ),
+    ),
+    Row(
+      children: [
+        Expanded(child: Text('${Prompter.speed} words a minute', style: small)),
+        Btn('Slower', onTap: () => _faster(-10)),
+        const SizedBox(width: 8),
+        Btn('Faster', onTap: () => _faster(10)),
+      ],
+    ),
+  ]);
+}
+
 /// Which property editors make sense for a clip.
 bool isSound(Session s, Clip c) => s.trackOf(c).kind == 'audio';
 bool hasSound(Session s, Clip c) =>
+    c.isFilm ||
     c.media != null &&
-    c.media!['frozen'] != true &&
-    (s.assetOf(c)?.hasAudio ?? false);
+        c.media!['frozen'] != true &&
+        (s.assetOf(c)?.hasAudio ?? false);
 bool hasSpeed(Session s, Clip c) =>
     c.media != null &&
     c.media!['frozen'] != true &&
@@ -177,8 +250,19 @@ class _MediaPanelState extends State<MediaPanel> {
   String from = 'own';
 
   Future<void> _record() async {
+    // Keeps a script that is still being written.
+    FocusManager.instance.primaryFocus?.unfocus();
+    await Future<void>.delayed(Duration.zero);
     if (await widget.s.record(silent: !hear) && mounted) {
       await showRecorder(context, widget.s);
+    }
+  }
+
+  Future<void> _film() async {
+    try {
+      widget.s.import(await film());
+    } on FileSystemException catch (e) {
+      widget.s.say(e.message);
     }
   }
 
@@ -216,7 +300,16 @@ class _MediaPanelState extends State<MediaPanel> {
         primary: true,
         onTap: _import,
       ),
+      if (!widget.soundOnly && Platform.isAndroid)
+        Btn('Film with the camera', icon: 'media', onTap: _film),
       if (widget.soundOnly) ...[
+        Field(
+          s.project!['script'] ?? '',
+          (v) => s.edit('script', {'text': v}),
+          label: 'Text to read out',
+          hint: 'Text to read out while recording. It moves past as you speak.',
+          lines: 3,
+        ),
         Btn('Record voice', icon: 'mic', onTap: _record),
         if (!s.isEmpty)
           toggle(
@@ -1256,6 +1349,23 @@ class ManyPanel extends StatelessWidget {
         onTap: list.isEmpty ? null : s.pasteLook,
       ),
     ),
+    if (s.selection.every(
+      (c) => c.media != null && hasSound(s, c) && !isSound(s, c),
+    )) ...[
+      ValueListenableBuilder(
+        valueListenable: s.findingKeys,
+        builder: (_, busy, _) => Btn(
+          busy ? 'Listening… Stop' : 'Use as several cameras',
+          icon: busy ? 'x' : 'media',
+          onTap: busy ? () => s.run('stop_finding') : s.joinCameras,
+        ),
+      ),
+      const Empty(
+        'For videos of the same moment. They are lined up by their sound and become one clip in which you switch between them.',
+      ),
+    ],
+    if (!s.selection.every((c) => isSound(s, c)))
+      Btn('Combine into one clip', icon: 'copy', onTap: s.combine),
     Btn('Delete', icon: 'trash', onTap: s.deleteSelected),
     if (s.joined)
       Btn('Part them', icon: 'x', onTap: s.part)
@@ -1299,7 +1409,7 @@ class _FilterPanelState extends State<FilterPanel> {
   ]);
 }
 
-/// Reshapes the faces in a video or photo.
+/// Reshapes and makes up the faces in a video or photo.
 class FacePanel extends StatelessWidget {
   const FacePanel(this.s, {super.key});
   final Session s;
@@ -1310,6 +1420,7 @@ class FacePanel extends StatelessWidget {
     'Shorter chin',
     'Smile',
   ];
+  static const _paints = ['Lipstick', 'Blush', 'Eye shadow', 'Whiter teeth'];
   @override
   Widget build(BuildContext context) {
     final c = s.target;
@@ -1320,6 +1431,10 @@ class FacePanel extends StatelessWidget {
     final face = [
       for (final v in c.props['face'] as List) (v as num).toDouble(),
     ];
+    final paint = [
+      for (final v in c.props['makeup'] as List) (v as num).toDouble(),
+    ];
+    final colors = c.props['makeup_colors'] as List;
     return column([
       for (final (i, n) in _names.indexed)
         Dial(
@@ -1332,7 +1447,31 @@ class FacePanel extends StatelessWidget {
           group: s.group,
           onChanged: (v, g) => s.setPropRaw(c, 'face', [...face]..[i] = v, g),
         ),
-      if (face.any((v) => v != 0)) ...[
+      const Label('Make-up'),
+      for (final (i, n) in _paints.indexed) ...[
+        Dial(
+          n,
+          value: paint[i],
+          min: 0,
+          max: 1,
+          reset: 0,
+          show: percent,
+          group: s.group,
+          onChanged: (v, g) =>
+              s.setPropRaw(c, 'makeup', [...paint]..[i] = v, g),
+        ),
+        if (i < 3 && paint[i] > 0)
+          ColorRow(
+            '$n colour',
+            fromRgba(colors[i]),
+            (v) => s.setPropRaw(
+              c,
+              'makeup_colors',
+              [...colors]..[i] = rgba(v).take(3).toList(),
+            ),
+          ),
+      ],
+      if (face.any((v) => v != 0) || paint.any((v) => v != 0)) ...[
         ValueListenableBuilder(
           valueListenable: s.studying,
           builder: (_, done, _) => done == null
@@ -1342,7 +1481,13 @@ class FacePanel extends StatelessWidget {
         Btn(
           'Reset',
           icon: 'undo',
-          onTap: () => s.setPropRaw(c, 'face', List.filled(5, 0.0)),
+          onTap: () => s.edit('props', {
+            'clip': c.id,
+            'patch': {
+              'face': List.filled(5, 0.0),
+              'makeup': List.filled(4, 0.0),
+            },
+          }),
         ),
       ],
       const Empty('Works for up to three faces that look at the camera.'),
@@ -2254,6 +2399,40 @@ class _CurvePainter extends CustomPainter {
   bool shouldRepaint(_CurvePainter old) => true;
 }
 
+/// The cameras of the clip that plays. A tap switches from the playhead on, also while
+/// playing.
+class CamerasView extends StatelessWidget {
+  const CamerasView(this.s, {super.key});
+  final Session s;
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: s.playhead,
+    builder: (_, t, _) {
+      final c = s.filmedAt(t);
+      if (c == null) {
+        return const Empty('Move the playhead to a clip with several cameras.');
+      }
+      return column([
+        TileGrid([
+          for (final (i, id) in c.cameras.indexed)
+            Tile(
+              label: '${i + 1}. ${s.assets[id]?.name ?? 'Camera'}',
+              selected: c.media?['asset'] == id,
+              onTap: () => s.showCamera(i),
+              child: switch (s.thumbs[id]) {
+                final Strip strip => CustomPaint(painter: _ThumbPainter(strip)),
+                _ => const Center(child: Ico('media', color: C.quiet)),
+              },
+            ),
+        ]),
+        const Empty(
+          'Tap one to switch to it from the playhead on, also while playing. The sound stays that of the first.',
+        ),
+      ]);
+    },
+  );
+}
+
 /// Sections by name. The desktop inspector and the phone sheets share them.
 class Section extends StatelessWidget {
   const Section(this.s, this.c, this.name, {super.key});
@@ -2271,8 +2450,9 @@ class Section extends StatelessWidget {
     'crop' => _crop(),
     'mask' => _mask(),
     'chroma' => _chroma(),
-    'sound' => _sound(),
+    'sound' => c.isFilm ? _level() : [..._level(), ..._sound()],
     'speed' => _speed(),
+    'cameras' => [CamerasView(s)],
     _ => _motion(),
   });
 
@@ -2301,6 +2481,12 @@ class Section extends StatelessWidget {
   );
 
   List<Widget> _place() => [
+    if (c.isFilm) ...[
+      Btn('Take it apart', icon: 'many', onTap: () => s.takeApart(c)),
+      const Empty(
+        'Brings the clips it is made of back to the timeline, to change them. Looks and movement of the whole are lost.',
+      ),
+    ],
     dial(s, c, 'scale', 'Scale', 0.05, 4, percent, 1),
     dial(s, c, 'x', 'Across', -1, 1, percent, 0),
     dial(s, c, 'y', 'Down', -1, 1, percent, 0),
@@ -2599,7 +2785,7 @@ class Section extends StatelessWidget {
         : const SizedBox.shrink(),
   );
 
-  List<Widget> _sound() {
+  List<Widget> _level() {
     final half = (secondsOf(c.duration) / 2).clamp(0.1, 10.0);
     final eq = [for (final v in c.props['eq'] as List) (v as num).toDouble()];
     return [
@@ -2620,74 +2806,76 @@ class Section extends StatelessWidget {
             'eq': [...eq]..[i] = v,
           }, g),
         ),
-      _toggle('Remove background noise', 'denoise'),
-      Pick(
-        'Voice',
-        (s.options['voices'] as List).cast(),
-        c.props['voice'],
-        (v) => _patch({'voice': v}),
-      ),
-      if (c.props['denoise'] == true || c.props['voice'] != 'none')
-        _soundNote(),
-      if (c.media!['frozen'] != true) ...[
-        if (c.keys('volume').isEmpty)
-          _search('Even out the loudness', 'vol', () => s.matchLevel(c)),
-        if (s.trackOf(c).clips.length > 1)
-          _search(
-            'Even out the whole track',
-            'vol',
-            () => s.matchLevel(c, all: true),
-          ),
-        ValueListenableBuilder(
-          valueListenable: pause,
-          builder: (_, least, _) => column([
-            _search(
-              'Cut out pauses in speech',
-              'split',
-              () => s.cutPauses(c, least),
-            ),
-            Seg(
-              {0.3: 'Over 0.3 s', 0.6: '0.6 s', 1.2: '1.2 s'},
-              least,
-              (v) => pause.value = v,
-            ),
-          ]),
-        ),
-        if ((s.options['speech'] as List).isNotEmpty) _words(),
-      ],
-      _search('Lower while others sound', 'vol', () => s.makeWay(c)),
-      _searching('Listening'),
-      if (c.keys('volume').isNotEmpty)
-        Btn(
-          'Same volume all the time',
-          icon: 'x',
-          onTap: () => s.clearKeys(c, ['volume']),
-        ),
-      if (c.beats.isNotEmpty && isSound(s, c)) ..._toBeat(),
-      if (c.beats.isEmpty)
-        ValueListenableBuilder(
-          valueListenable: s.findingBeats,
-          builder: (_, busy, _) => Btn(
-            busy ? 'Listening for beats…' : 'Mark beats',
-            icon: 'audio',
-            onTap: busy ? null : () => s.findBeats(c),
-          ),
-        )
-      else
-        Btn(
-          'Remove beat marks',
-          icon: 'x',
-          onTap: () => s.edit('beats', {'clip': c.id, 'beats': <int>[]}),
-        ),
-      if (isSound(s, c)) _replace(),
-      if (!isSound(s, c))
-        Btn(
-          'Move sound to its own track',
-          icon: 'link',
-          onTap: () => s.edit('detach_audio', {'clip': c.id}),
-        ),
     ];
   }
+
+  List<Widget> _sound() => [
+    _toggle('Remove background noise', 'denoise'),
+    Pick(
+      'Voice',
+      (s.options['voices'] as List).cast(),
+      c.props['voice'],
+      (v) => _patch({'voice': v}),
+    ),
+    if (c.props['denoise'] == true || c.props['voice'] != 'none') _soundNote(),
+    if (c.media!['frozen'] != true) ...[
+      if (c.keys('volume').isEmpty)
+        _search('Even out the loudness', 'vol', () => s.matchLevel(c)),
+      if (s.trackOf(c).clips.length > 1)
+        _search(
+          'Even out the whole track',
+          'vol',
+          () => s.matchLevel(c, all: true),
+        ),
+      ValueListenableBuilder(
+        valueListenable: pause,
+        builder: (_, least, _) => column([
+          _search(
+            'Cut out pauses in speech',
+            'split',
+            () => s.cutPauses(c, least),
+          ),
+          Seg(
+            {0.3: 'Over 0.3 s', 0.6: '0.6 s', 1.2: '1.2 s'},
+            least,
+            (v) => pause.value = v,
+          ),
+        ]),
+      ),
+      if ((s.options['speech'] as List).isNotEmpty) _words(),
+    ],
+    _search('Lower while others sound', 'vol', () => s.makeWay(c)),
+    _searching('Listening'),
+    if (c.keys('volume').isNotEmpty)
+      Btn(
+        'Same volume all the time',
+        icon: 'x',
+        onTap: () => s.clearKeys(c, ['volume']),
+      ),
+    if (c.beats.isNotEmpty && isSound(s, c)) ..._toBeat(),
+    if (c.beats.isEmpty)
+      ValueListenableBuilder(
+        valueListenable: s.findingBeats,
+        builder: (_, busy, _) => Btn(
+          busy ? 'Listening for beats…' : 'Mark beats',
+          icon: 'audio',
+          onTap: busy ? null : () => s.findBeats(c),
+        ),
+      )
+    else
+      Btn(
+        'Remove beat marks',
+        icon: 'x',
+        onTap: () => s.edit('beats', {'clip': c.id, 'beats': <int>[]}),
+      ),
+    if (isSound(s, c)) _replace(),
+    if (!isSound(s, c))
+      Btn(
+        'Move sound to its own track',
+        icon: 'link',
+        onTap: () => s.edit('detach_audio', {'clip': c.id}),
+      ),
+  ];
 
   /// Cuts by reading instead of listening.
   Widget _words() => ValueListenableBuilder(
@@ -3101,6 +3289,7 @@ class Section extends StatelessWidget {
 
 /// Sections offered for a clip, in order, with their labels.
 Map<String, String> sectionsFor(Session s, Clip c) => {
+  if (c.cameras.isNotEmpty) 'cameras': 'Cameras',
   if (c.text != null) 'style': 'Text',
   if (c.shape != null) 'style': 'Colour',
   if (!isSound(s, c)) 'picture': c.isLayer ? 'Layer' : 'Picture',
@@ -3108,6 +3297,7 @@ Map<String, String> sectionsFor(Session s, Clip c) => {
   if (hasSound(s, c)) 'sound': 'Sound',
   if (hasSpeed(s, c)) 'speed': 'Speed',
   if (!isSound(s, c)) 'motion': 'Motion',
+  if (c.isFilm) ...{'crop': 'Crop', 'mask': 'Mask'},
   if (c.media != null && !isSound(s, c)) ...{
     'crop': 'Crop',
     'mask': 'Mask',

@@ -207,7 +207,7 @@ pub fn pack(p: &Project, looks: &Path, to: &Path, stop: &dyn Fn() -> bool, progr
         let part = |f: &mut dyn Write, d: &[u8]| f.write_all(&(d.len() as u64).to_le_bytes()).and_then(|_| f.write_all(d)).map_err(full);
         f.write_all(MARK).map_err(full)?;
         part(&mut f, &serde_json::to_vec(p).map_err(|x| x.to_string())?)?;
-        let mut used: Vec<&String> = p.tracks.iter().flat_map(|t| &t.clips).map(|c| &c.props.lut).filter(|l| valid_id(l)).collect();
+        let mut used: Vec<&String> = p.every_clip().map(|c| &c.0.props.lut).filter(|l| valid_id(l)).collect();
         used.sort_unstable();
         used.dedup();
         let found: Vec<(&String, Vec<u8>)> = used.into_iter().filter_map(|l| Some((l, crate::lut::read(looks, l)?))).collect();
