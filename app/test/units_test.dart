@@ -3,6 +3,7 @@ import 'package:clipcraft/export.dart';
 import 'package:clipcraft/icons.dart';
 import 'package:clipcraft/session.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   test('captions survive a round trip and bad blocks are skipped', () {
@@ -72,7 +73,7 @@ void main() {
     expect(safeName(' .hidden. '), 'hidden');
     expect(safeName('///'), 'Video');
     expect(safeName('യാത്ര 1'), 'യാത്ര 1');
-    expect(freePath('/nowhere', 'a', 'gif'), '/nowhere/a.gif');
+    expect(freePath('/nowhere', 'a', 'gif'), p.join('/nowhere', 'a.gif'));
   });
 
   test('clock counts frames', () {

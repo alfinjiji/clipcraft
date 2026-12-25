@@ -1,5 +1,6 @@
 // Drives the real interface and the real engine together.
 // Build the engine first: cargo build --release --lib (in ../engine).
+import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 
 import 'package:clipcraft/engine.dart';
@@ -70,6 +71,28 @@ void main() {
         '${dir.path}/$name.mp4',
       ]);
       expect(r.exitCode, 0, reason: '${r.stderr}');
+    }
+    if (Platform.isWindows) {
+      // The app has these beside its program, where Windows looks. The test program is
+      // elsewhere, so they are loaded first, each after those it needs.
+      final files = [
+        for (final f in Directory(r'windows\engine').absolute.listSync())
+          f.path,
+      ];
+      for (final part in [
+        'libwinpthread',
+        'libgcc_s',
+        'libstdc++',
+        'avutil',
+        'swresample',
+        'swscale',
+        'avcodec',
+        'avformat',
+      ]) {
+        DynamicLibrary.open(
+          files.firstWhere((f) => f.split(r'\').last.startsWith(part)),
+        );
+      }
     }
     s = Session(
       NativeEngine(
