@@ -39,5 +39,5 @@ runs:
       shell: bash
       run: |
         command -v ninja || sudo apt-get install -y ninja-build
-        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+        { yes || true; } 2> /dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
         echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
