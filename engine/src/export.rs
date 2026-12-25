@@ -260,18 +260,25 @@ pub fn system(name: &str) -> bool {
     ["_mediacodec", "_videotoolbox", "_mf"].iter().any(|e| name.ends_with(e))
 }
 
+const HEVC: &[&str] = &["hevc_nvenc", "hevc_mediacodec", "hevc_videotoolbox", "hevc_mf", "libx265"];
+
+/// Whether an encoder is there that may take ten bits. The one of Windows never does.
+pub fn hdr() -> bool {
+    HEVC.iter().any(|n| !n.ends_with("_mf") && ff::encoder::find_by_name(n).is_some())
+}
+
 fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
     let hdr = s.codec == "hdr";
     let hevc = s.codec == "hevc" || hdr;
     // Hardware first; each candidate must really open before it is used.
     let names: &[&str] = if hevc {
-        &["hevc_nvenc", "hevc_mediacodec", "hevc_videotoolbox", "hevc_mf", "libx265"]
+        HEVC
     } else {
         &["h264_nvenc", "h264_mediacodec", "h264_videotoolbox", "h264_mf", "libx264", "libopenh264"]
     };
     let mut last = "no video encoder is installed".to_string();
     for name in names {
-        let Some(codec) = ff::encoder::find_by_name(name) else { continue };
+        let Some(codec) = ff::encoder::find_by_name(name).filter(|_| !(hdr && name.ends_with("_mf"))) else { continue };
         // The encoders of phones, Macs and Windows reliably take only interleaved chroma.
         use ff::format::Pixel;
         let pixels = match (system(name), hdr) {

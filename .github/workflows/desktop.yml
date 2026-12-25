@@ -57,10 +57,12 @@ jobs:
           export PATH="$PWD/app/windows/engine:$PATH"
           ./unit.exe
           export PATH="$PATH:/c/Program Files/eSpeak NG"
-          ./journeys.exe && exit 0
-          # A crash in FFmpeg or a driver says nothing by itself.
+          code=0
+          ./journeys.exe || code=$?
+          # A failed test says why; a crash in FFmpeg or a driver says nothing by itself.
+          if [ $code -lt 128 ]; then exit $code; fi
           /c/mingw64/bin/gdb.exe -batch -ex run -ex bt --args ./journeys.exe --test-threads 1 2>&1 | tail -150
-          exit 1
+          exit $code
       - name: Build and test the app
         working-directory: app
         run: |

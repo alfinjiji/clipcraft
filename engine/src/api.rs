@@ -891,7 +891,8 @@ impl Engine {
                 Value::Null
             }
             Command::StopTranscribing => {
-                if let Some(t) = &inner.transcript {
+                // The model ends its current step first, unseen; see `listen`.
+                if let Some(t) = inner.transcript.take() {
                     t.stop.store(true, SeqCst);
                 }
                 Value::Null
@@ -951,7 +952,7 @@ impl Engine {
                     "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
                     "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "voices": VOICES, "music": crate::music::names(), "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
                     "speech": speech, "more_speech": more, "added_speech": crate::speech::added(&self.data.join("speech")), "fonts": crate::raster::font_families(),
-                    "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(),
+                    "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(), "hdr": export::hdr(),
                 })
             }
         })

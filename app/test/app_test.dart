@@ -43,7 +43,7 @@ Future<void> start(WidgetTester t, Size size) async {
 /// Waits, in real time, for background work in the engine.
 Future<void> until(WidgetTester t, bool Function() done) async {
   for (var i = 0; !done(); i++) {
-    expect(i < 300, isTrue, reason: 'the engine did not answer');
+    expect(i < 1200, isTrue, reason: 'the engine did not answer');
     await t.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
     await pump(t);
   }

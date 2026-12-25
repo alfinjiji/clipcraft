@@ -35,7 +35,7 @@ Flutter interface, Rust engine.
   equally loud, 13 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed,
   listening before adding.
 - **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second, or in HDR (HLG, ten bits)
-  on devices that can make it. Also a GIF, only the
+  on devices that can make it, which Windows cannot. Also a GIF, only the
   sound (M4A), or one picture (PNG).
 
 Captions can be written from speech in Chinese, Dutch, English, French, German, Indonesian, Italian,

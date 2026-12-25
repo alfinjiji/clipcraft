@@ -228,6 +228,12 @@ pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<Atomi
     if sound.iter().all(|v| v.abs() < 1e-3) {
         return Ok(vec![]);
     }
+    // One that was stopped may still be at work for some seconds. Two at once take too much memory.
+    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if stop.load(SeqCst) {
+        return Err(crate::export::CANCELLED.into());
+    }
     whisper_rs::install_logging_hooks(); // Nothing listens, so it stays quiet.
     let context = match &own {
         Some(path) => WhisperContext::new_with_params(path, WhisperContextParameters::default()),
@@ -316,7 +322,7 @@ pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<Atomi
     done.map_err(e)?;
     let spoken = whisper_rs::get_lang_str(state.full_lang_id_from_state()).unwrap_or_default();
     if language.is_none() && extra(dir, spoken).is_some() {
-        drop((state, context));
+        drop((state, context, one));
         return listen(sound, Some(spoken), dir, stop, progress);
     }
     if language.is_none() && EXTRA.iter().any(|e| e.language == spoken) {

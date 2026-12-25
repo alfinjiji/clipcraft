@@ -160,7 +160,11 @@ class _ExportViewState extends State<ExportView> {
       row(
         'Format',
         Seg(
-          {for (final e in _formats.entries) e.key: e.value.$1},
+          {
+            for (final e in _formats.entries)
+              if (e.key != 'hdr' || widget.s.options['hdr'] == true)
+                e.key: e.value.$1,
+          },
           codec,
           (v) => setState(() => codec = v),
         ),

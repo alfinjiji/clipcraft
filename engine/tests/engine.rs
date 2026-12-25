@@ -39,7 +39,7 @@ fn media() -> PathBuf {
             "select=eq(n\\,0),loop=119:1:0,setpts=N/30/TB,crop=640:360:x='130+7*sin(n*1.9)+5*cos(n*3.1)':y='120+6*sin(n*2.3)+5*cos(n*1.3)'",
             "-r", "30", "-frames:v", "120", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "12"]);
         // Light at 5, 50, 203 and 1000 nits in four strips, as phones record it.
-        make("hdr.mkv", &["-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=1,format=yuv420p10le,geq=lum='64+876*if(lt(X,160),0.2587,if(lt(X,320),0.4403,if(lt(X,480),0.5807,0.7518)))':cb=512:cr=512",
+        make("hdr.mkv", &["-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=1,format=yuv420p10le,geq=lum='64+876*if(lt(X,160),0.2587,if(lt(X,320),0.4403,if(lt(X,480),0.5807,0.7518)))':cb=512:cr=512,setparams=range=tv:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc",
             "-c:v", "ffv1", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_range", "tv"]);
         make("large.mp4", &["-f", "lavfi", "-i", "color=black:s=2560x1440:r=30:d=1,geq=lum='20+N*7':cb=128:cr=128",
             "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-g", "50"]);
@@ -147,10 +147,14 @@ impl App {
         self.call(json!({ "cmd": "edit", "edit": e }))
     }
     fn wait(&self, kind: &str, n: usize) -> Vec<Value> {
-        let (began, mut got) = (Instant::now(), vec![]);
+        let (mut began, mut got, mut done) = (Instant::now(), vec![], Value::Null);
         while got.len() < n {
-            assert!(began.elapsed() < Duration::from_secs(120), "no {kind} event");
+            assert!(began.elapsed() < Duration::from_secs(120), "no {kind} event; export at {done}");
             let mut p = self.call(json!({ "cmd": "poll" }));
+            // A processor that draws like a graphics card is slow, which is not the same as stuck.
+            if p["export"] != done {
+                (began, done) = (Instant::now(), p["export"].clone());
+            }
             for e in p["events"].as_array_mut().unwrap() {
                 assert!(e["type"] == kind || !e["type"].as_str().unwrap().contains("failed"), "{e}");
                 if e["type"] == kind {
@@ -437,7 +441,7 @@ fn speech_becomes_captions_at_the_right_time() {
     app.call(json!({ "cmd": "stop_transcribing" }));
     let began = Instant::now();
     while !app.call(json!({ "cmd": "poll" }))["transcribing"].is_null() {
-        assert!(began.elapsed() < Duration::from_secs(20), "it did not stop");
+        assert!(began.elapsed() < Duration::from_secs(1), "it did not stop");
         std::thread::sleep(Duration::from_millis(50));
     }
     assert!(app.raw(json!({ "cmd": "transcribe", "language": "ml" })).get("ok").is_some());
@@ -1048,6 +1052,13 @@ fn hdr_exports_keep_bright_light() {
     app.edit(json!({ "clip": square, "end": FLICKS }), "trim");
     let to = app.1.join("out.mp4");
     app.call(json!({ "cmd": "export", "settings": { "path": to, "short": 360, "fps": 30, "quality": "best", "codec": "hdr" } }));
+    // Windows has no encoder for it: the app must not offer it, and trying says why.
+    let can = app.call(json!({ "cmd": "options" }))["hdr"].as_bool().unwrap();
+    assert_eq!(can, !cfg!(windows));
+    if !can {
+        assert!(app.poll_failed().contains("cannot make HDR"));
+        return assert!(!to.exists());
+    }
     app.wait("exported", 1);
     let probe = std::process::Command::new("ffprobe")
         .args(["-v", "error", "-select_streams", "v", "-show_entries", "stream=pix_fmt,color_transfer,color_primaries,color_space,codec_tag_string", "-of", "json"])
