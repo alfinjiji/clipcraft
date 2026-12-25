@@ -590,7 +590,7 @@ class CaptionsPanel extends StatelessWidget {
         return column([
           Text('Listening… ${percent(done)}', style: small),
           LinearProgressIndicator(
-            value: done == 0 ? null : done,
+            value: done,
             minHeight: 6,
             color: C.accent,
             backgroundColor: C.raised,
