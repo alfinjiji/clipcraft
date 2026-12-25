@@ -204,6 +204,11 @@ pub struct Props {
     pub mask_feather: f32,
     pub mask_invert: bool,
 
+    /// Leaves only the people in the picture.
+    pub cutout: bool,
+    /// How strongly to smooth the camera, 0 = off.
+    pub stabilise: f32,
+
     pub chroma: bool,
     pub chroma_color: [f32; 3],
     pub chroma_range: f32,
@@ -212,6 +217,8 @@ pub struct Props {
     pub anim_in_time: Time,
     pub anim_out: String,
     pub anim_out_time: Time,
+    /// Movement that repeats for as long as the clip lasts.
+    pub anim_loop: String,
 }
 
 impl Default for Props {
@@ -250,6 +257,8 @@ impl Default for Props {
             mask_size: 0.5,
             mask_feather: 0.05,
             mask_invert: false,
+            cutout: false,
+            stabilise: 0.0,
             chroma: false,
             chroma_color: [0.0, 1.0, 0.0],
             chroma_range: 0.3,
@@ -257,6 +266,7 @@ impl Default for Props {
             anim_in_time: FLICKS / 2,
             anim_out: "none".into(),
             anim_out_time: FLICKS / 2,
+            anim_loop: "none".into(),
         }
     }
 }
@@ -276,6 +286,7 @@ pub const TRANSITIONS: &[&str] = &[
 pub const MASKS: &[&str] = &["none", "circle", "rectangle", "split", "heart", "star"];
 pub const ANIMS: &[&str] =
     &["none", "fade", "slide_left", "slide_right", "slide_up", "slide_down", "zoom", "pop", "spin"];
+pub const LOOPS: &[&str] = &["none", "breathe", "bounce", "float", "wiggle", "swing", "spin"];
 pub const SHAPES: &[&str] = &[
     "circle", "square", "triangle", "star", "heart", "arrow", "bubble", "burst", "ring", "line",
     "check", "cross",
@@ -305,6 +316,7 @@ impl Props {
             ("blur", self.blur, 0.0, 1.0),
             ("mask_size", self.mask_size, 0.0, 2.0),
             ("mask_feather", self.mask_feather, 0.0, 1.0),
+            ("stabilise", self.stabilise, 0.0, 1.0),
             ("chroma_range", self.chroma_range, 0.0, 1.0),
         ];
         for (name, v, lo, hi) in ranges {
@@ -328,6 +340,7 @@ impl Props {
             ("mask", &self.mask, MASKS),
             ("animation", &self.anim_in, ANIMS),
             ("animation", &self.anim_out, ANIMS),
+            ("animation", &self.anim_loop, LOOPS),
         ] {
             if !set.contains(&v.as_str()) {
                 return Err(format!("unknown {name} \"{v}\""));

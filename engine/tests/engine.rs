@@ -33,8 +33,56 @@ fn media() -> PathBuf {
             "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:v", "libx264", "-crf", "8"]);
         make("still.png", &["-f", "lavfi", "-i", "mandelbrot=s=900x600", "-frames:v", "1"]);
         make("tone.mp3", &["-f", "lavfi", "-i", "sine=880:r=44100:d=5", "-c:a", "libmp3lame"]);
+        // Hand-held: a still picture seen through a trembling frame.
+        make("shaky.mp4", &["-f", "lavfi", "-i", "mandelbrot=s=900x600", "-vf",
+            "select=eq(n\\,0),loop=119:1:0,setpts=N/30/TB,crop=640:360:x='130+7*sin(n*1.9)+5*cos(n*3.1)':y='120+6*sin(n*2.3)+5*cos(n*1.3)'",
+            "-r", "30", "-frames:v", "120", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-crf", "12"]);
+        // Light at 5, 50, 203 and 1000 nits in four strips, as phones record it.
+        make("hdr.mkv", &["-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=1,format=yuv420p10le,geq=lum='64+876*if(lt(X,160),0.2587,if(lt(X,320),0.4403,if(lt(X,480),0.5807,0.7518)))':cb=512:cr=512",
+            "-c:v", "ffv1", "-color_trc", "smpte2084", "-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_range", "tv"]);
+        make("large.mp4", &["-f", "lavfi", "-i", "color=black:s=2560x1440:r=30:d=1,geq=lum='20+N*7':cb=128:cr=128",
+            "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", "-g", "50"]);
+        if !dir.join("person.mp4").exists() {
+            person(&dir.join("person.mp4"));
+        }
     });
     dir
+}
+
+/// A drawn figure who stands on the left, then walks to the right.
+fn person(to: &Path) {
+    use std::io::Write;
+    use tiny_skia::*;
+    let mut ff = Command::new("ffmpeg")
+        .args(["-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", "640x360", "-r", "30", "-i", "-", "-pix_fmt", "yuv420p", "-c:v", "libx264"])
+        .arg(to)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut pipe = ff.stdin.take().unwrap();
+    for i in 0..120 {
+        let cx = 130.0 + 380.0 * ((i as f32 - 45.0) / 30.0).clamp(0.0, 1.0);
+        let mut p = Pixmap::new(640, 360).unwrap();
+        p.fill(Color::from_rgba8(110, 140, 120, 255));
+        let mut oval = |x0: f32, y0: f32, x1: f32, y1: f32, c: [u8; 3]| {
+            let mut paint = Paint { anti_alias: true, ..Default::default() };
+            paint.set_color_rgba8(c[0], c[1], c[2], 255);
+            let path = PathBuilder::from_oval(Rect::from_ltrb(cx + x0, y0, cx + x1, y1).unwrap()).unwrap();
+            p.fill_path(&path, &paint, FillRule::Winding, Transform::identity(), None);
+        };
+        oval(-95.0, 235.0, 95.0, 520.0, [40, 60, 120]);
+        oval(-22.0, 180.0, 22.0, 260.0, [205, 150, 120]);
+        oval(-58.0, 60.0, 58.0, 200.0, [50, 35, 28]);
+        oval(-45.0, 80.0, 45.0, 205.0, [222, 170, 140]);
+        for e in [-18.0, 18.0] {
+            oval(e - 8.0, 125.0, e + 8.0, 135.0, [250, 250, 250]);
+            oval(e - 4.0, 125.0, e + 4.0, 135.0, [40, 30, 30]);
+        }
+        oval(-16.0, 172.0, 16.0, 181.0, [170, 70, 70]);
+        pipe.write_all(p.data()).unwrap();
+    }
+    drop(pipe);
+    assert!(ff.wait().unwrap().success());
 }
 
 struct App(Arc<Engine>, PathBuf);
@@ -232,7 +280,7 @@ fn whole_journey() {
     assert_eq!(end, 7 * FLICKS);
 
     // Playback advances in step with the wall clock.
-    app.call(json!({ "cmd": "quality", "short": 240 }));
+    app.call(json!({ "cmd": "settings", "quality": 240 }));
     app.call(json!({ "cmd": "seek", "t": FLICKS }));
     // The first frame waits for the graphics device; playback is judged after that.
     let shown = |more_than: u64| {
@@ -300,6 +348,160 @@ fn bad_input_is_refused_and_leaves_the_project_alone() {
     assert_eq!(app.call(json!({ "cmd": "state" })), before);
 }
 
+fn project(state: &Value) -> Project {
+    serde_json::from_value(state["project"].clone()).unwrap()
+}
+
+#[test]
+fn people_are_cut_out_and_followed() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "p", "width": 720, "height": 1280, "fps": 30 }));
+    let a = app.import(&["person.mp4"]);
+    let clip = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].clone();
+    app.call(json!({ "cmd": "find_subject", "clip": clip }));
+    let e = app.wait("subject", 1).remove(0);
+    assert!(e["points"].as_array().unwrap().len() > 35, "{e}");
+    let s = app.edit(json!({ "clip": clip, "points": e["points"] }), "follow");
+    app.edit(json!({ "clip": clip, "patch": { "cutout": true } }), "props");
+    app.edit(json!({ "color": [1.0, 0.0, 0.0] }), "background");
+    let p = project(&app.call(json!({ "cmd": "state" })));
+    let c = p.clip(clip.as_str().unwrap()).unwrap();
+    // One pan, not a trail of small corrections.
+    let keys = &c.keys["x"];
+    assert!((2..=8).contains(&keys.len()) && c.props.fill, "{keys:?}");
+    assert!(keys[0].v > keys.last().unwrap().v + 0.8, "{keys:?}");
+    assert!(s["undo"].as_bool().unwrap());
+
+    let studies = clipcraft_engine::study::Studies::default();
+    let cache = app.1.join("cache");
+    assert!(studies.prepare(&p, &cache, &|| false, &|_| {}).unwrap());
+    assert!(!studies.prepare(&p, &cache, &|| false, &|_| {}).unwrap(), "nothing left to do");
+    let mut pool = FramePool::new((360, 640));
+    pool.studies = studies;
+    let mut r = Renderer::new().unwrap();
+    for t in [FLICKS / 2, FLICKS * 7 / 2] {
+        let (f, e) = r.render(&p, t, (360, 640), &mut pool, 0).unwrap();
+        assert!(e.is_empty(), "{e:?}");
+        // The face is in the middle and the field behind it is gone.
+        assert!(close(pixel(&f, 0.5, 0.42), [222, 170, 140], 40), "{:?}", pixel(&f, 0.5, 0.42));
+        assert!(close(pixel(&f, 0.05, 0.05), [255, 0, 0], 12), "{:?}", pixel(&f, 0.05, 0.05));
+    }
+    // A picture without people is refused, and asking for the impossible changes nothing.
+    let still = app.import(&["ramp.mp4"]);
+    let other = app.edit(json!({ "asset": still[0], "at": 9 * FLICKS }), "add_media")["select"].clone();
+    app.call(json!({ "cmd": "find_subject", "clip": other }));
+    let e = app.wait("subject", 1).remove(0);
+    let r = app.raw(json!({ "cmd": "edit", "edit": { "op": "follow", "clip": other, "points": e["points"] } }));
+    assert!(r["error"].as_str().unwrap().contains("no person"), "{r}");
+}
+
+#[test]
+fn trembling_footage_becomes_steady() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "s", "width": 640, "height": 360, "fps": 30 }));
+    let a = app.import(&["shaky.mp4"]);
+    let clip = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].clone();
+    let p = project(&app.edit(json!({ "clip": clip, "patch": { "stabilise": 0.5 } }), "props"));
+    let mut r = Renderer::new().unwrap();
+    let mut shake = |pool: &mut FramePool| -> f64 {
+        let mut last: Option<Vec<u8>> = None;
+        let mut sum = 0.0;
+        for i in 30..60 {
+            let (f, e) = r.render(&p, i * FLICKS / 30, (640, 360), pool, 0).unwrap();
+            assert!(e.is_empty(), "{e:?}");
+            if let Some(l) = last.replace(f.data.clone()) {
+                sum += l.iter().zip(&f.data).map(|(a, b)| a.abs_diff(*b) as f64).sum::<f64>() / f.data.len() as f64;
+            }
+        }
+        sum / 29.0
+    };
+    let before = shake(&mut FramePool::new((640, 360)));
+    let mut pool = FramePool::new((640, 360));
+    pool.studies.prepare(&p, &app.1.join("cache"), &|| false, &|_| {}).unwrap();
+    let after = shake(&mut pool);
+    assert!(after < before * 0.35, "{before} {after}");
+}
+
+#[test]
+fn hdr_and_large_videos() {
+    // Shadows and skin keep their place, white is near white, and highlights stay below it.
+    let mut d = VideoDecoder::open(media().join("hdr.mkv").to_str().unwrap(), 640, 360).unwrap();
+    let f = d.frame_at(0).unwrap();
+    let v: Vec<u8> = [80, 240, 400, 560].iter().map(|x| f.data[(180 * 640 + x) * 4]).collect();
+    assert!((35..60).contains(&v[0]) && (115..150).contains(&v[1]) && (220..240).contains(&v[2]) && v[3] > v[2] + 8, "{v:?}");
+    let mid = &f.data[(180 * 640 + 240) * 4..][..4];
+    assert!(mid[0].abs_diff(mid[1]) < 3 && mid[1].abs_diff(mid[2]) < 3, "{mid:?}");
+
+    // The light copy shows the same frame at every moment, in a smaller picture.
+    let mut a = clipcraft_engine::media::probe(media().join("large.mp4").to_str().unwrap()).unwrap();
+    let dir = std::env::temp_dir().join(format!("clipcraft-proxy-{}", new_id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert!(clipcraft_engine::proxy::wanted(&a));
+    assert!(!clipcraft_engine::proxy::make(&a, &dir, &|| true).unwrap(), "stopped");
+    assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    assert!(clipcraft_engine::proxy::make(&a, &dir, &|| false).unwrap());
+    let light = clipcraft_engine::proxy::path(&dir, &a.id);
+    let (mut x, mut y) = (VideoDecoder::open(&a.path, 640, 360).unwrap(), VideoDecoder::open(light.to_str().unwrap(), 640, 360).unwrap());
+    assert_eq!(y.source, (1280, 720));
+    for i in [0, 1, 7, 21, 20, 29, 12] {
+        let t = i * FLICKS / 30 + 5;
+        let (p, q) = (x.frame_at(t).unwrap().data[4000], y.frame_at(t).unwrap().data[4000]);
+        assert!(p.abs_diff(q) <= 3, "frame {i}: {p} {q}");
+    }
+    // Previews use the copy even when the original is gone; exports never do.
+    a.path = "/nowhere.mp4".into();
+    let mut pool = FramePool::new((640, 360));
+    assert!(pool.request("c", &a, 0, 0).wait().is_err());
+    pool.proxies = Some(dir.clone());
+    assert!(pool.request("c", &a, 0, 0).wait().is_ok());
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn templates_effects_settings_and_deleted_projects() {
+    let app = App::new();
+    let list = app.call(json!({ "cmd": "templates" }));
+    assert_eq!(list.as_array().unwrap().len(), 8);
+    let files: Vec<_> = ["bars.mp4", "still.png"].iter().map(|n| media().join(n)).collect();
+    app.call(json!({ "cmd": "use_template", "id": list[0]["id"], "name": "Made", "paths": files }));
+    let e = app.wait("made", 1).remove(0);
+    let s = app.call(json!({ "cmd": "open", "id": e["project"] }));
+    let p = project(&s);
+    assert_eq!((p.name.as_str(), p.assets.len(), p.tracks[0].clips.len()), ("Made", 2, 8));
+    // Sound effects are files of their own, made once.
+    let s = app.call(json!({ "cmd": "add_sound", "sound": "whoosh", "at": 0 }));
+    let s2 = app.call(json!({ "cmd": "add_sound", "sound": "whoosh", "at": 2 * FLICKS }));
+    assert_eq!((project(&s).assets.len(), project(&s2).assets.len()), (3, 3));
+    assert!(app.raw(json!({ "cmd": "add_sound", "sound": "é", "at": 0 })).get("error").is_some());
+    app.call(json!({ "cmd": "save_template", "name": "Mine" }));
+    let list = app.call(json!({ "cmd": "templates" }));
+    assert_eq!((&list[0]["name"], &list[0]["own"], &list[0]["places"]), (&json!("Mine"), &json!(true), &json!(2)));
+    // Trying a sound out works with a speaker and is refused politely without one.
+    let r = app.raw(json!({ "cmd": "try_out", "sound": "ding" }));
+    assert!(r.get("ok").is_some() || r["error"] == "no speaker was found", "{r}");
+    app.call(json!({ "cmd": "stop_trial" }));
+
+    assert!(app.raw(json!({ "cmd": "clear_cache" })).get("error").is_some(), "a project is open");
+    app.call(json!({ "cmd": "close" }));
+    app.call(json!({ "cmd": "clear_cache" }));
+    app.call(json!({ "cmd": "settings", "quality": 360, "proxies": false }));
+    assert!(app.raw(json!({ "cmd": "settings", "quality": 5 })).get("error").is_some());
+    let again = Engine::new(app.1.join("data"), app.1.join("cache")).unwrap();
+    assert!(again.call(r#"{"cmd":"settings"}"#).contains(r#""quality":360"#));
+
+    app.call(json!({ "cmd": "delete_template", "id": list[0]["id"] }));
+    app.call(json!({ "cmd": "delete_project", "id": e["project"] }));
+    assert_eq!(app.call(json!({ "cmd": "projects" })).as_array().unwrap().len(), 0);
+    assert_eq!(app.call(json!({ "cmd": "deleted" }))[0]["name"], "Made");
+    app.call(json!({ "cmd": "restore", "id": e["project"] }));
+    assert_eq!(app.call(json!({ "cmd": "projects" }))[0]["name"], "Made");
+    app.call(json!({ "cmd": "delete_project", "id": e["project"] }));
+    app.call(json!({ "cmd": "erase", "id": e["project"] }));
+    assert_eq!(app.call(json!({ "cmd": "deleted" })).as_array().unwrap().len(), 0);
+    let r = app.raw(json!({ "cmd": "transcribe" }));
+    assert!(r.get("error").is_some(), "nothing is open");
+}
+
 /// Every look must draw without errors and visibly differ from the plain picture.
 #[test]
 fn every_look_changes_the_picture() {
@@ -353,6 +555,11 @@ fn every_look_changes_the_picture() {
         });
         check(differs(&draw(format!("anim {x}"), &p, FLICKS / 5), &plain), format!("anim {x}"));
     }
+    for x in &LOOPS[1..] {
+        let p = with(&|c| c.props.anim_loop = x.to_string());
+        let seen = differs(&draw(format!("loop {x}"), &p, t1), &plain) || differs(&draw(format!("loop {x} later"), &p, t1 + FLICKS / 5), &plain);
+        check(seen, format!("loop {x}"));
+    }
     type Tweak = (&'static str, fn(&mut Props));
     let tweaks: [Tweak; 14] = [
         ("brightness", |p| p.brightness = 0.4), ("contrast", |p| p.contrast = 0.6), ("saturation", |p| p.saturation = -0.8),
@@ -379,6 +586,7 @@ fn every_look_changes_the_picture() {
         json!({ "text": "Plain title" }), json!({ "text": "Outline", "outline": 0.1, "outline_color": [0, 0, 0, 1], "color": [1, 0.9, 0.2, 1] }),
         json!({ "text": "Boxed", "background": [0.84, 0.93, 0.3, 1], "color": [0.1, 0.1, 0.1, 1] }),
         json!({ "text": "Two lines\nin italics", "italic": true, "bold": true, "shadow": 0.8 }), json!({ "text": "മലയാളം नमस्ते عربى" }),
+        json!({ "text": "😀🎉", "size": 0.3 }),
     ].iter().enumerate() {
         let s = app.edit(json!({ "at": i as i64 * 4 * FLICKS / 8, "style": style, "duration": FLICKS / 3 }), "add_text");
         let p: Project = serde_json::from_value(s["project"].clone()).unwrap();

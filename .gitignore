@@ -7,3 +7,5 @@
 /engine/target/
 /engine/tests/media/
 build/
+/engine/models/speech.bin
+/dist/

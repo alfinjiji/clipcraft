@@ -4,6 +4,7 @@
 use crate::audio;
 use crate::media::{FramePool, RATE, SAMPLE, Sounds};
 use crate::model::*;
+use crate::study::Studies;
 use crate::render::{Frame, Renderer, fit_size};
 use ffmpeg_next as ff;
 use ff::ffi;
@@ -39,7 +40,7 @@ pub struct Progress {
 
 pub const CANCELLED: &str = "cancelled";
 
-pub fn export(p: Arc<Project>, sounds: &Sounds, s: &Settings, progress: Arc<Progress>) -> Res<String> {
+pub fn export(p: Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progress: Arc<Progress>) -> Res<String> {
     if p.duration() == 0 {
         return Err("add a clip before exporting".into());
     }
@@ -55,7 +56,7 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, s: &Settings, progress: Arc<Prog
     }
     let name = s.path.file_name().ok_or("choose a file name")?.to_string_lossy().into_owned();
     let tmp = s.path.with_file_name(format!(".{name}.{}.part", std::process::id()));
-    let result = run(&p, sounds, s, &progress, &tmp)
+    let result = run(&p, sounds, studies, s, &progress, &tmp)
         .and_then(|enc| std::fs::rename(&tmp, &s.path).map_err(err("cannot save the video")).map(|_| enc));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
@@ -63,13 +64,14 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, s: &Settings, progress: Arc<Prog
     result
 }
 
-fn run(p: &Arc<Project>, sounds: &Sounds, s: &Settings, progress: &Arc<Progress>, tmp: &Path) -> Res<String> {
+fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progress: &Arc<Progress>, tmp: &Path) -> Res<String> {
     let size = fit_size(p, s.short);
     let step = FLICKS / s.fps as i64;
     let frames = (p.duration() + step - 1) / step;
     progress.total.store(frames as u64, SeqCst);
     let mut renderer = Renderer::new()?;
     let mut pool = FramePool::new(size);
+    pool.studies = studies.clone();
     let (tx, rx) = sync_channel::<Frame>(3);
     let (p2, sounds2, s2, tmp2, prog2) = (p.clone(), sounds.clone(), s.clone(), tmp.to_path_buf(), progress.clone());
     let encoder = std::thread::Builder::new()

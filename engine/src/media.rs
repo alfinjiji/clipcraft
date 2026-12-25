@@ -182,6 +182,7 @@ pub struct VideoDecoder {
     pub source: (u32, u32),
     bound: (u32, u32),
     scaler: Option<(ff::software::scaling::Context, ff::format::Pixel, u32, u32)>,
+    hdr: Option<Hdr>,
     /// Decoded but not yet displayed frame (the first one after the current time).
     next: Option<(Time, ff::frame::Video)>,
     current: Option<(Time, Arc<Image>)>,
@@ -216,7 +217,7 @@ impl VideoDecoder {
         Ok(VideoDecoder {
             input, stream, base, start, decoder, turns, source,
             bound: (max_w.max(2), max_h.max(2)),
-            scaler: None, next: None, current: None, draining: false, ended: false,
+            scaler: None, hdr: None, next: None, current: None, draining: false, ended: false,
             back: VecDeque::new(),
         })
     }
@@ -326,6 +327,12 @@ impl VideoDecoder {
         self.current.as_ref().map(|c| c.1.clone()).ok_or_else(|| "no picture could be decoded".into())
     }
 
+    /// The next frame in the file, whatever was asked for before.
+    fn step(&mut self) -> Res<Option<(Time, Image)>> {
+        let Some((t, f)) = self.pull()? else { return Ok(None) };
+        Ok(Some((t, self.convert(&f)?)))
+    }
+
     fn convert(&mut self, f: &ff::frame::Video) -> Res<Image> {
         use ff::format::Pixel;
         use ff::software::scaling::{Context, Flags};
@@ -340,7 +347,9 @@ impl VideoDecoder {
             let k = (bw as f64 / w as f64).max(bh as f64 / h as f64).min(1.0);
             let even = |v: u32| (((v as f64 * k) / 2.0).round() as u32 * 2).max(2);
             let (ow, oh) = if k >= 1.0 { (w, h) } else { (even(w), even(h)) };
-            let mut ctx = Context::get(fmt, w, h, Pixel::RGBA, ow, oh, Flags::BILINEAR | Flags::ACCURATE_RND)
+            let hdr = Hdr::of(f);
+            let to = if hdr.is_some() { Pixel::RGB48LE } else { Pixel::RGBA };
+            let mut ctx = Context::get(fmt, w, h, to, ow, oh, Flags::BILINEAR | Flags::ACCURATE_RND)
                 .map_err(err("cannot convert this picture format"))?;
             unsafe {
                 use ffi::AVColorSpace::*;
@@ -357,19 +366,102 @@ impl VideoDecoder {
                 ffi::sws_setColorspaceDetails(ctx.as_mut_ptr(), c, full as i32, c, 1, 0, 1 << 16, 1 << 16);
             }
             self.scaler = Some((ctx, fmt, w, h));
+            self.hdr = hdr;
         }
         let mut out = ff::frame::Video::empty();
         self.scaler.as_mut().unwrap().0.run(f, &mut out).map_err(err("cannot convert the picture"))?;
         let (ow, oh, stride) = (out.width() as usize, out.height() as usize, out.stride(0));
         let mut data = Vec::with_capacity(ow * oh * 4);
         for row in out.data(0).chunks(stride).take(oh) {
-            data.extend_from_slice(&row[..ow * 4]);
+            match &self.hdr {
+                Some(hdr) => hdr.map(&row[..ow * 6], &mut data),
+                None => data.extend_from_slice(&row[..ow * 4]),
+            }
         }
         if has_alpha(fmt) {
             premultiply(&mut data);
         }
         Ok(Image::new(ow as u32, oh as u32, turns, data))
     }
+}
+
+/// Brings high dynamic range pictures (PQ or HLG) into the ordinary range. White in the
+/// scene stays white; brighter light is compressed instead of cut off.
+struct Hdr {
+    /// Light for each encoded level, 1 being ordinary white.
+    light: Vec<f32>,
+    hlg: bool,
+    encode: Vec<u8>,
+}
+
+impl Hdr {
+    const WHITE: f32 = 203.0; // nits, ITU-R BT.2408
+
+    fn of(f: &ff::frame::Video) -> Option<Hdr> {
+        use ffi::AVColorTransferCharacteristic::*;
+        let hlg = match unsafe { (*f.as_ptr()).color_trc } {
+            AVCOL_TRC_SMPTE2084 => false,
+            AVCOL_TRC_ARIB_STD_B67 => true,
+            _ => return None,
+        };
+        let light = (0..4096)
+            .map(|i| {
+                let e = i as f32 / 4095.0;
+                if hlg {
+                    if e <= 0.5 { e * e / 3.0 } else { (((e - 0.559_910_7) / 0.178_832_77).exp() + 0.284_668_92) / 12.0 }
+                } else {
+                    let p = e.powf(1.0 / 78.84375);
+                    ((p - 0.8359375).max(0.0) / (18.851_562 - 18.6875 * p)).powf(1.0 / 0.159_301_76) * 10_000.0 / Self::WHITE
+                }
+            })
+            .collect();
+        let encode = (0..4096).map(|i| ((i as f32 / 4095.0).powf(2.0 / 2.2) * 255.0).round() as u8).collect();
+        Some(Hdr { light, hlg, encode })
+    }
+
+    fn map(&self, row: &[u8], out: &mut Vec<u8>) {
+        for p in row.chunks_exact(6) {
+            let v = |i: usize| self.light[u16::from_le_bytes([p[i * 2], p[i * 2 + 1]]) as usize >> 4];
+            let (mut r, mut g, mut b) = (v(0), v(1), v(2));
+            if self.hlg {
+                // From scene light to a 1000 nit display.
+                let k = (0.2627 * r + 0.678 * g + 0.0593 * b).powf(0.2) * 1000.0 / Self::WHITE;
+                (r, g, b) = (r * k, g * k, b * k);
+            }
+            // BT.2020 to BT.709 colours.
+            let c = [
+                1.6605 * r - 0.5876 * g - 0.0728 * b,
+                -0.1246 * r + 1.1329 * g - 0.0083 * b,
+                -0.0182 * r - 0.1006 * g + 1.1187 * b,
+            ];
+            let top = c[0].max(c[1]).max(c[2]);
+            const KNEE: f32 = 0.7;
+            let k = if top > KNEE { (KNEE + (1.0 - KNEE) * (1.0 - (-(top - KNEE) / (1.0 - KNEE) * 0.5).exp())) / top } else { 1.0 };
+            out.extend(c.map(|x| self.encode[((x * k).clamp(0.0, 1.0).sqrt() * 4095.0) as usize]));
+            out.push(255);
+        }
+    }
+}
+
+/// Decodes from `from` up to `to`, in order. `see` returns whether to go on; so does this.
+pub fn frames(path: &str, bound: (u32, u32), from: Time, to: Time, see: &mut dyn FnMut(Time, Image) -> Res<bool>) -> Res<bool> {
+    let mut d = VideoDecoder::open(path, bound.0, bound.1)?;
+    if from > 0 {
+        d.seek(from)?;
+    }
+    while let Some((t, img)) = d.step()? {
+        if t >= to {
+            break;
+        }
+        if t >= from && !see(t, img)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+pub fn still(a: &Asset, bound: (u32, u32)) -> Res<Image> {
+    VideoDecoder::open(&a.path, bound.0, bound.1)?.step()?.map(|x| x.1).ok_or_else(|| "no picture could be decoded".into())
 }
 
 // ---------------------------------------------------------------- decoder threads
@@ -389,6 +481,9 @@ struct Worker {
 
 pub struct FramePool {
     workers: HashMap<(String, String), Worker>,
+    pub studies: crate::study::Studies,
+    /// Folder of light stand-ins for heavy files. Never set for exports.
+    pub proxies: Option<PathBuf>,
     stills: HashMap<String, (u64, Arc<Image>)>,
     bound: (u32, u32),
     tick: u64,
@@ -426,21 +521,29 @@ fn worker(path: String, bound: (u32, u32), rx: Receiver<Request>) {
 
 impl FramePool {
     pub fn new(bound: (u32, u32)) -> Self {
-        FramePool { workers: HashMap::new(), stills: HashMap::new(), bound, tick: 0 }
+        FramePool { workers: HashMap::new(), studies: Default::default(), proxies: None, stills: HashMap::new(), bound, tick: 0 }
     }
     pub fn set_bound(&mut self, bound: (u32, u32)) {
         if bound != self.bound {
-            *self = FramePool::new(bound);
+            self.workers.clear();
+            self.stills.clear();
+            self.bound = bound;
         }
+    }
+
+    fn path(&self, a: &Asset) -> String {
+        let small = self.bound.0.min(self.bound.1) <= crate::proxy::SHORT;
+        let proxy = self.proxies.as_ref().filter(|_| small && crate::proxy::wanted(a)).map(|d| crate::proxy::path(d, &a.id));
+        proxy.filter(|p| p.exists()).map_or(a.path.clone(), |p| p.to_string_lossy().into_owned())
     }
 
     fn send(&mut self, clip: &str, a: &Asset, rq: Request) {
         self.tick += 1;
-        let key = (clip.to_string(), a.id.clone());
+        let path = self.path(a);
+        let key = (clip.to_string(), path.clone());
         let bound = self.bound;
         let w = self.workers.entry(key).or_insert_with(|| {
             let (tx, rx) = channel();
-            let path = a.path.clone();
             std::thread::Builder::new().name("decode".into()).spawn(move || worker(path, bound, rx)).ok();
             Worker { tx, used: 0 }
         });
@@ -477,7 +580,7 @@ impl FramePool {
 
     /// Prepares a clip that is about to appear.
     pub fn warm(&mut self, clip: &str, a: &Asset, t: Time) {
-        if a.kind == AssetKind::Video && !self.workers.contains_key(&(clip.to_string(), a.id.clone())) {
+        if a.kind == AssetKind::Video && !self.workers.contains_key(&(clip.to_string(), self.path(a))) {
             self.send(clip, a, Request { t, step: 0, reply: None });
         }
     }
@@ -501,24 +604,29 @@ impl Pending {
 /// Whole-file 48 kHz stereo PCM, memory-mapped from the cache directory.
 pub struct Pcm {
     map: Option<memmap2::Mmap>,
+    /// Sound that was made rather than read.
+    made: Vec<[i16; 2]>,
 }
 impl Pcm {
     pub fn load(path: &Path) -> Res<Pcm> {
         let f = File::open(path).map_err(err("audio cache"))?;
         let len = f.metadata().map_err(err("audio cache"))?.len();
         if len < 4 {
-            return Ok(Pcm { map: None });
+            return Ok(Pcm { map: None, made: vec![] });
         }
         // Safety: cache files are private to the app and only ever replaced by rename.
         let map = unsafe { memmap2::Mmap::map(&f) }.map_err(err("audio cache"))?;
-        Ok(Pcm { map: Some(map) })
+        Ok(Pcm { map: Some(map), made: vec![] })
+    }
+    pub fn made(made: Vec<[i16; 2]>) -> Pcm {
+        Pcm { map: None, made }
     }
     pub fn from_samples(s: &[[i16; 2]], path: &Path) -> Res<Pcm> {
         std::fs::write(path, bytemuck::cast_slice::<_, u8>(s)).map_err(err("audio cache"))?;
         Pcm::load(path)
     }
     pub fn samples(&self) -> &[[i16; 2]] {
-        self.map.as_ref().map_or(&[], |m| bytemuck::cast_slice(&m[..m.len() / 4 * 4]))
+        self.map.as_ref().map_or(&self.made, |m| bytemuck::cast_slice(&m[..m.len() / 4 * 4]))
     }
 }
 
@@ -659,6 +767,9 @@ pub struct Sounds(Arc<Mutex<Bank>>);
 impl Sounds {
     pub fn insert(&self, asset: &str, pcm: Arc<Pcm>) {
         self.0.lock().unwrap().pcm.insert(asset.into(), pcm);
+    }
+    pub fn clear(&self) {
+        *self.0.lock().unwrap() = Default::default();
     }
     pub fn forget(&self, asset: &str) {
         let mut b = self.0.lock().unwrap();

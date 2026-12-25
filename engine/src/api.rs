@@ -6,10 +6,11 @@ use crate::media::{self, Sounds};
 use crate::model::*;
 use crate::player::Player;
 use crate::record::{Recorder, Recording};
-use crate::store::Store;
-use serde::Deserialize;
+use crate::store::Shelves;
+use crate::study::{self, Studies};
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -21,7 +22,20 @@ enum Command {
     Create { name: String, width: u32, height: u32, fps: u32 },
     Open { id: String },
     Close,
+    /// Moves a project to the recently deleted ones.
     DeleteProject { id: String },
+    Deleted,
+    Restore { id: String },
+    /// Deletes a recently deleted project for good.
+    Erase { id: String },
+    Templates,
+    /// Makes a project from a template; answers with a `made` event.
+    UseTemplate { id: String, name: String, paths: Vec<String> },
+    SaveTemplate { name: String },
+    DeleteTemplate { id: String },
+    Settings { #[serde(default)] quality: Option<u32>, #[serde(default)] proxies: Option<bool> },
+    Storage,
+    ClearCache,
     State,
     Edit { edit: Edit, #[serde(default)] group: String },
     Undo,
@@ -31,12 +45,20 @@ enum Command {
     Play,
     Pause,
     Seek { t: Time },
-    Quality { short: u32 },
     Poll,
     Export { settings: Settings },
     CancelExport,
     Options,
     FindBeats { clip: String },
+    /// Looks for people in a clip; answers with a `subject` event.
+    FindSubject { clip: String },
+    /// Plays a sound file of the project, or a sound effect, on its own.
+    TryOut { #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String> },
+    StopTrial,
+    AddSound { sound: String, at: Time },
+    /// Writes captions for one clip, or for everything; answers with a `speech` event.
+    Transcribe { #[serde(default)] clip: Option<String>, #[serde(default)] language: Option<String> },
+    StopTranscribing,
     /// Starts the microphone and, if there is something to play, playback.
     Record { silent: bool },
     StopRecording { #[serde(default)] discard: bool },
@@ -50,7 +72,13 @@ pub struct Engine {
     sounds: Sounds,
     events: Events,
     cache: PathBuf,
-    store: Arc<Store>,
+    shelves: Arc<Shelves>,
+    studies: Studies,
+    study: Sender<()>,
+    /// How far the current study of the pictures is, 0..1.
+    studying: Mutex<Option<f32>>,
+    /// Wakes the thread that makes light copies.
+    lighten: Sender<()>,
     saver: Sender<Save>,
     data: PathBuf,
     recorder: Recorder,
@@ -68,6 +96,30 @@ enum Save {
 struct Inner {
     editor: Option<Editor>,
     export: Option<Arc<Progress>>,
+    prefs: Prefs,
+    /// What is being tried out.
+    trial: Option<String>,
+    transcript: Option<Arc<Transcript>>,
+}
+
+/// What the user chose in the settings; kept in `settings.json`.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct Prefs {
+    /// Preview short edge, 0 to adapt.
+    quality: u32,
+    proxies: bool,
+}
+impl Default for Prefs {
+    fn default() -> Self {
+        Prefs { quality: 0, proxies: true }
+    }
+}
+
+#[derive(Default)]
+struct Transcript {
+    stop: Arc<AtomicBool>,
+    progress: Mutex<f32>,
 }
 
 impl Engine {
@@ -75,11 +127,13 @@ impl Engine {
         ffmpeg_next::init().map_err(|e| e.to_string())?;
         ffmpeg_next::log::set_level(ffmpeg_next::log::Level::Fatal);
         std::fs::create_dir_all(&cache).map_err(|e| format!("cannot create the cache folder: {e}"))?;
-        let store = Arc::new(Store::new(&data)?);
+        let shelves = Arc::new(Shelves::new(&data)?);
+        let prefs: Prefs = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let sounds = Sounds::default();
+        let studies = Studies::default();
         let events: Events = Default::default();
         let (saver, rx) = channel::<Save>();
-        let (st, ev) = (store.clone(), events.clone());
+        let (st, ev) = (shelves.clone(), events.clone());
         std::thread::spawn(move || {
             while let Ok(first) = rx.recv() {
                 let (mut latest, mut acks) = (None, vec![]);
@@ -110,22 +164,73 @@ impl Engine {
             }
         });
         let (prepare, work) = channel();
+        let (study, look) = channel();
+        let (lighten, heavy) = channel();
         let engine = Arc::new(Engine {
             inner: Default::default(),
-            player: Player::new(sounds.clone()),
-            sounds, events, cache, store, saver, data, prepare,
+            player: Player::new(sounds.clone(), studies.clone()),
+            sounds, events, cache, shelves, studies, saver, data, prepare, study, lighten,
+            studying: Default::default(),
             recorder: Default::default(),
             preparing: Default::default(),
         });
-        let me = Arc::downgrade(&engine);
-        std::thread::spawn(move || {
-            while work.recv().is_ok() {
-                while work.try_recv().is_ok() {}
-                let Some(me) = me.upgrade() else { return };
-                me.prepare_sound();
-            }
-        });
+        engine.set_prefs(&mut engine.inner.lock().unwrap(), prefs);
+        type Job = (std::sync::mpsc::Receiver<()>, fn(&Engine));
+        let jobs: [Job; 3] = [(work, Engine::prepare_sound), (look, Engine::study_pictures), (heavy, Engine::make_light)];
+        for (wake, job) in jobs {
+            let me = Arc::downgrade(&engine);
+            std::thread::spawn(move || {
+                while wake.recv().is_ok() {
+                    while wake.try_recv().is_ok() {}
+                    let Some(me) = me.upgrade() else { return };
+                    job(&me);
+                }
+            });
+        }
         Ok(engine)
+    }
+
+    fn set_prefs(&self, inner: &mut Inner, p: Prefs) {
+        self.player.shared.quality.store(p.quality, SeqCst);
+        *self.player.shared.proxies.lock().unwrap() = p.proxies.then(|| self.cache.clone());
+        inner.prefs = p;
+        self.player.refresh();
+        let _ = self.lighten.send(());
+    }
+
+    fn open_project(&self) -> Option<Arc<Project>> {
+        self.inner.lock().unwrap().editor.as_ref().map(|e| e.project.clone())
+    }
+
+    /// Finds people and measures camera motion for the clips that need it.
+    fn study_pictures(&self) {
+        let Some(p) = self.open_project() else { return };
+        let wanted = study::wanted(&p);
+        // Work under way stays useful through edits that ask for the same.
+        let moved_on = || self.open_project().is_none_or(|n| study::wanted(&n) != wanted);
+        let r = self.studies.prepare(&p, &self.cache, &moved_on, &|x| *self.studying.lock().unwrap() = Some(x));
+        *self.studying.lock().unwrap() = None;
+        match r {
+            Ok(true) => self.player.refresh(),
+            Ok(false) => {}
+            Err(e) => self.event(json!({ "type": "notice", "error": e })),
+        }
+    }
+
+    fn make_light(&self) {
+        let busy = |id: &str| {
+            let i = self.inner.lock().unwrap();
+            !i.prefs.proxies || i.export.is_some() || i.editor.as_ref().is_none_or(|e| e.project.id != id)
+        };
+        let Some(p) = self.open_project() else { return };
+        for a in p.assets.values().filter(|a| crate::proxy::wanted(a) && Path::new(&a.path).is_file()) {
+            // A file that cannot be copied is simply shown as it is.
+            match crate::proxy::make(a, &self.cache, &|| busy(&p.id)) {
+                Ok(true) => self.player.refresh(),
+                Ok(false) => return,
+                Err(_) => {}
+            }
+        }
     }
 
     fn prepare_sound(&self) {
@@ -161,6 +266,7 @@ impl Engine {
         self.player.set_project(Some(ed.project.clone()));
         let _ = self.saver.send(Save::Project(ed.project.clone()));
         let _ = self.prepare.send(());
+        let _ = self.study.send(());
     }
 
     /// Blocks until everything edited so far is on disk.
@@ -185,12 +291,12 @@ impl Engine {
             Command::Projects => {
                 drop(inner);
                 self.flush();
-                json!(self.store.list())
+                json!(self.shelves.projects.list())
             }
             Command::Create { name, width, height, fps } => {
                 let p = Project::new(&name, width, height, fps);
                 p.validate()?;
-                self.store.save(&p)?;
+                self.shelves.projects.save(&p)?;
                 let ed = Editor::new(p);
                 self.player.seek(0);
                 self.changed(&ed);
@@ -199,7 +305,7 @@ impl Engine {
                 v
             }
             Command::Open { id } => {
-                let ed = Editor::new(self.store.load(&id)?);
+                let ed = Editor::new(self.shelves.projects.load(&id)?);
                 self.player.seek(0);
                 self.player.set_project(Some(ed.project.clone()));
                 for a in ed.project.assets.values() {
@@ -207,14 +313,20 @@ impl Engine {
                 }
                 let v = Self::state(&ed, None);
                 inner.editor = Some(ed);
+                let _ = self.study.send(());
+                let _ = self.lighten.send(());
                 v
             }
             Command::Close => {
                 self.player.pause();
+                self.player.stop_trial();
                 self.player.hush(false);
+                if let Some(t) = inner.transcript.take() {
+                    t.stop.store(true, SeqCst);
+                }
                 drop(self.recorder.lock().unwrap().take());
                 if let Some(ed) = inner.editor.take() {
-                    self.save_cover(&ed.project);
+                    self.save_cover(&ed.project, self.shelves.projects.cover(&ed.project.id));
                 }
                 self.player.set_project(None);
                 drop(inner);
@@ -225,7 +337,85 @@ impl Engine {
                 if inner.editor.as_ref().is_some_and(|e| e.project.id == id) {
                     return Err("close the project first".into());
                 }
-                self.store.delete(&id)?;
+                self.shelves.projects.hand_over(&id, &self.shelves.deleted)?;
+                Value::Null
+            }
+            Command::Deleted => json!(self.shelves.deleted.list()),
+            Command::Restore { id } => {
+                self.shelves.deleted.hand_over(&id, &self.shelves.projects)?;
+                Value::Null
+            }
+            Command::Erase { id } => {
+                self.shelves.deleted.delete(&id)?;
+                Value::Null
+            }
+            Command::Templates => {
+                let own = self.shelves.templates.all().into_iter().map(|(p, cover)| (p, cover, true));
+                let all = own.chain(crate::template::built_in().into_iter().map(|p| (p, None, false)));
+                all.map(|(p, cover, own)| json!({
+                    "id": p.id, "name": p.name, "width": p.width, "height": p.height, "duration": p.duration(),
+                    "places": crate::template::slots(&p).len(), "cover": cover, "own": own,
+                })).collect()
+            }
+            Command::UseTemplate { id, name, paths } => {
+                if paths.len() > 200 {
+                    return Err("choose fewer files".into());
+                }
+                let built_in = crate::template::built_in().into_iter().find(|p| p.id == id);
+                let t = built_in.map_or_else(|| self.shelves.templates.load(&id), Ok)?;
+                let me = self.clone();
+                std::thread::spawn(move || {
+                    let files: Result<Vec<Asset>, String> = paths.iter().map(|p| media::probe(p)).collect();
+                    let made = files.and_then(|f| crate::template::fill(&t, &f, &name)).and_then(|p| me.shelves.projects.save(&p).map(|_| p.id));
+                    me.event(match made {
+                        Ok(id) => json!({ "type": "made", "project": id }),
+                        Err(e) => json!({ "type": "made", "error": e }),
+                    });
+                });
+                Value::Null
+            }
+            Command::SaveTemplate { name } => {
+                let mut p = (*inner.editor.as_ref().ok_or(none)?.project).clone();
+                p.id = new_id();
+                p.name = name.trim().into();
+                p.validate()?;
+                if p.name.is_empty() || crate::template::slots(&p).is_empty() {
+                    return Err("a template needs a name and at least one video or photo".into());
+                }
+                self.shelves.templates.save(&p)?;
+                self.save_cover(&p, self.shelves.templates.cover(&p.id));
+                Value::Null
+            }
+            Command::DeleteTemplate { id } => {
+                self.shelves.templates.delete(&id)?;
+                Value::Null
+            }
+            Command::Settings { quality, proxies } => {
+                let mut p = inner.prefs.clone();
+                p.quality = quality.unwrap_or(p.quality);
+                p.proxies = proxies.unwrap_or(p.proxies);
+                if p.quality != 0 && !(120..=2160).contains(&p.quality) {
+                    return Err("unsupported preview quality".into());
+                }
+                if quality.is_some() || proxies.is_some() {
+                    std::fs::write(self.data.join("settings.json"), json!(p).to_string()).map_err(|e| format!("cannot save the settings: {e}"))?;
+                    self.set_prefs(&mut inner, p.clone());
+                }
+                json!(p)
+            }
+            Command::Storage => json!({ "cache": size(&self.cache), "media": size(&self.data.join("media")) }),
+            Command::ClearCache => {
+                if inner.editor.is_some() || inner.export.is_some() {
+                    return Err("close the project first".into());
+                }
+                self.sounds.clear();
+                self.studies.clear();
+                for f in std::fs::read_dir(&self.cache).into_iter().flatten().flatten() {
+                    // Only what the engine made: the folder also holds other caches.
+                    if f.file_name().to_str().and_then(|n| n.split('.').next()).is_some_and(valid_id) {
+                        let _ = std::fs::remove_file(f.path());
+                    }
+                }
                 Value::Null
             }
             Command::State => Self::state(inner.editor.as_ref().ok_or(none)?, None),
@@ -257,12 +447,16 @@ impl Engine {
                 new.id = old.id;
                 new.duration = old.duration;
                 self.sounds.forget(&new.id);
-                for x in ["pcm", "png", "peaks", "clean.pcm"] {
-                    let _ = std::fs::remove_file(self.cache.join(format!("{}.{x}", new.id)));
+                self.studies.forget(&new.id);
+                for f in std::fs::read_dir(&self.cache).into_iter().flatten().flatten() {
+                    if f.file_name().to_string_lossy().starts_with(&format!("{}.", new.id)) {
+                        let _ = std::fs::remove_file(f.path());
+                    }
                 }
                 ed.add_asset(new.clone());
                 self.changed(ed);
                 self.analyse(new);
+                let _ = self.lighten.send(());
                 Self::state(ed, None)
             }
             Command::Play => {
@@ -277,17 +471,14 @@ impl Engine {
                 self.player.seek(t);
                 Value::Null
             }
-            Command::Quality { short } => {
-                if short != 0 && !(120..=2160).contains(&short) {
-                    return Err("unsupported preview quality".into());
-                }
-                self.player.shared.quality.store(short, SeqCst);
-                self.player.refresh();
-                Value::Null
-            }
             Command::Poll => {
                 let s = &self.player.shared;
+                if !self.player.trying() {
+                    inner.trial = None;
+                }
                 json!({
+                    "trial": inner.trial, "studying": *self.studying.lock().unwrap(),
+                    "transcribing": inner.transcript.as_ref().map(|t| *t.progress.lock().unwrap()),
                     "t": self.player.position(), "playing": self.player.playing(),
                     "events": std::mem::take(&mut *self.events.lock().unwrap()),
                     "bounds": *s.bounds.lock().unwrap(), "errors": *s.errors.lock().unwrap(),
@@ -315,8 +506,13 @@ impl Engine {
                         .filter(|a| a.has_audio && std::path::Path::new(&a.path).is_file())
                         .try_for_each(|a| me.load_audio(a))
                         .and_then(|_| me.sounds.prepare(&p, &me.cache, &|| progress.cancel.load(SeqCst)))
-                        .and_then(|_| export::export(p, &me.sounds, &settings, progress));
+                        .and_then(|_| {
+                            me.studies.prepare(&p, &me.cache, &|| progress.cancel.load(SeqCst), &|x| *me.studying.lock().unwrap() = Some(x))
+                        })
+                        .and_then(|_| export::export(p, &me.sounds, &me.studies, &settings, progress));
+                    *me.studying.lock().unwrap() = None;
                     me.inner.lock().unwrap().export = None;
+                    let _ = me.lighten.send(());
                     me.event(match r {
                         Ok(encoder) => json!({ "type": "exported", "path": settings.path, "encoder": encoder }),
                         Err(e) => json!({ "type": "export_failed", "cancelled": e == export::CANCELLED, "error": e }),
@@ -340,6 +536,122 @@ impl Engine {
                     let beats = crate::sound::beats(&pcm);
                     me.event(json!({ "type": "beats", "clip": clip, "beats": beats }));
                 });
+                Value::Null
+            }
+            Command::FindSubject { clip } => {
+                let ed = inner.editor.as_ref().ok_or(none)?;
+                // A project of just this clip, asking for its people.
+                let mut p = (*ed.project).clone();
+                for t in &mut p.tracks {
+                    t.clips.retain(|c| c.id == clip);
+                    t.clips.iter_mut().for_each(|c| (c.props.cutout, c.props.stabilise) = (true, 0.0));
+                }
+                let c = p.clip(&clip).ok_or("that clip no longer exists")?.clone();
+                let me = self.clone();
+                std::thread::spawn(move || {
+                    let own = Studies::default();
+                    let gone = || me.open_project().is_none_or(|n| n.id != p.id);
+                    let r = own.prepare(&p, &me.cache, &gone, &|x| *me.studying.lock().unwrap() = Some(x));
+                    *me.studying.lock().unwrap() = None;
+                    match r {
+                        _ if gone() => {}
+                        Ok(_) => me.event(json!({ "type": "subject", "clip": clip, "points": own.subject(&p, &c) })),
+                        Err(e) => me.event(json!({ "type": "subject", "clip": clip, "error": e })),
+                    }
+                });
+                Value::Null
+            }
+            Command::TryOut { asset, sound } => {
+                if self.recorder.lock().unwrap().is_some() || inner.export.is_some() {
+                    return Err("finish what is running first".into());
+                }
+                let pcm = match (&asset, &sound) {
+                    (Some(a), _) => self.sounds.snapshot().pcm.get(a).cloned().ok_or("the sound is still being read; try again in a moment")?,
+                    (_, Some(s)) => Arc::new(media::Pcm::made(crate::fx::make(s))),
+                    _ => return Err("nothing to play".into()),
+                };
+                if pcm.samples().is_empty() {
+                    return Err("nothing to play".into());
+                }
+                self.player.try_out(pcm)?;
+                inner.trial = asset.or(sound);
+                Value::Null
+            }
+            Command::StopTrial => {
+                self.player.stop_trial();
+                Value::Null
+            }
+            Command::AddSound { sound, at } => {
+                let ed = inner.editor.as_mut().ok_or(none)?;
+                if !crate::fx::SOUNDS.contains(&sound.as_str()) {
+                    return Err("unknown sound effect".into());
+                }
+                let name = format!("{}{}", sound[..1].to_uppercase(), &sound[1..]);
+                let file = format!("{name} effect.wav");
+                let old = ed.project.assets.values().find(|a| Path::new(&a.path).file_name().is_some_and(|f| *f == *file) && Path::new(&a.path).is_file()).cloned();
+                let a = match old {
+                    Some(a) => a,
+                    None => {
+                        let samples = crate::fx::make(&sound);
+                        let dir = self.data.join("media").join(new_id());
+                        let path = dir.join(file);
+                        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, crate::fx::wav(&samples))).map_err(|e| format!("cannot save the sound: {e}"))?;
+                        let mut a = media::probe(&path.to_string_lossy())?;
+                        a.name = name;
+                        ed.add_asset(a.clone());
+                        self.analyse(a.clone());
+                        a
+                    }
+                };
+                let select = ed.apply(Edit::AddMedia { asset: a.id, at, overlay: false }, "")?;
+                self.changed(ed);
+                Self::state(ed, select)
+            }
+            Command::Transcribe { clip, language } => {
+                if inner.transcript.is_some() {
+                    return Err("captions are already being written".into());
+                }
+                let mut p = (*inner.editor.as_ref().ok_or(none)?.project).clone();
+                if let Some(id) = &clip {
+                    p.clip(id).ok_or("that clip no longer exists")?;
+                    for t in &mut p.tracks {
+                        t.muted = false;
+                        t.clips.retain(|c| c.id == *id);
+                        t.clips.iter_mut().for_each(|c| c.transition = None);
+                    }
+                }
+                let job = Arc::new(Transcript::default());
+                inner.transcript = Some(job.clone());
+                let me = self.clone();
+                std::thread::spawn(move || {
+                    let used = |a: &&Asset| p.tracks.iter().flat_map(|t| &t.clips).any(|c| matches!(&c.content, Content::Media { asset, .. } if *asset == a.id));
+                    let heard = job.clone();
+                    let r = p
+                        .assets
+                        .values()
+                        .filter(|a| a.has_audio && Path::new(&a.path).is_file())
+                        .filter(used)
+                        .try_for_each(|a| me.load_audio(a))
+                        .and_then(|_| {
+                            let sound = crate::speech::hear(&p, &me.sounds.snapshot(), &job.stop);
+                            crate::speech::listen(&sound, language.as_deref(), job.stop.clone(), move |x| *heard.progress.lock().unwrap() = x)
+                        });
+                    let mut inner = me.inner.lock().unwrap();
+                    // Closed or cancelled meanwhile: nobody is waiting.
+                    if inner.transcript.take_if(|t| Arc::ptr_eq(t, &job)).is_none() || job.stop.load(SeqCst) {
+                        return;
+                    }
+                    me.event(match r {
+                        Ok(lines) => json!({ "type": "speech", "lines": lines }),
+                        Err(e) => json!({ "type": "speech", "error": e }),
+                    });
+                });
+                Value::Null
+            }
+            Command::StopTranscribing => {
+                if let Some(t) = &inner.transcript {
+                    t.stop.store(true, SeqCst);
+                }
                 Value::Null
             }
             Command::Record { silent } => {
@@ -393,7 +705,8 @@ impl Engine {
             }
             Command::Options => json!({
                 "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
-                "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "fonts": crate::raster::font_families(),
+                "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "sounds": crate::fx::SOUNDS,
+                "speech": crate::speech::available(), "fonts": crate::raster::font_families(),
                 "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(),
             }),
         })
@@ -419,6 +732,7 @@ impl Engine {
                     self.changed(ed);
                     self.event(json!({ "type": "imported", "asset": a.id }));
                     self.analyse(a);
+                    let _ = self.lighten.send(());
                 }
                 Err(e) => self.event(json!({
                     "type": "import_failed", "error": e,
@@ -470,7 +784,7 @@ impl Engine {
     }
 
     /// Uses the last preview frame as the project picture.
-    fn save_cover(&self, p: &Project) {
+    fn save_cover(&self, p: &Project, to: Result<PathBuf, String>) {
         let Some(f) = self.player.shared.frame.lock().unwrap().clone() else { return };
         if p.duration() == 0 {
             return;
@@ -480,7 +794,7 @@ impl Engine {
         let (Some(src), Some(mut out), Ok(path)) = (
             tiny_skia::PixmapRef::from_bytes(&f.data, f.width, f.height),
             tiny_skia::Pixmap::new(w, h),
-            self.store.cover(&p.id),
+            to,
         ) else { return };
         let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
         out.draw_pixmap(0, 0, src, &paint, tiny_skia::Transform::from_scale(k, k), None);
@@ -490,8 +804,18 @@ impl Engine {
     }
 }
 
-fn write(store: &Store, events: &Events, p: &Project) {
-    events.lock().unwrap().push(match store.save(p) {
+/// Bytes in a folder.
+fn size(dir: &Path) -> u64 {
+    let files = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    files.map(|f| match f.metadata() {
+        Ok(m) if m.is_dir() => size(&f.path()),
+        Ok(m) => m.len(),
+        Err(_) => 0,
+    }).sum()
+}
+
+fn write(shelves: &Shelves, events: &Events, p: &Project) {
+    events.lock().unwrap().push(match shelves.projects.save(p) {
         Ok(()) => json!({ "type": "saved" }),
         Err(e) => json!({ "type": "save_failed", "error": e }),
     });

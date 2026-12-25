@@ -12,7 +12,10 @@ pub enum Edit {
     AddMedia { asset: String, at: Time, #[serde(default)] overlay: bool },
     AddText { at: Time, #[serde(default)] style: TextStyle, #[serde(default)] duration: Option<Time>, #[serde(default)] props: Option<Value> },
     AddCaptions { items: Vec<Caption>, #[serde(default)] style: TextStyle },
-    AddShape { at: Time, shape: String, color: [f32; 4] },
+    AddShape { at: Time, shape: String, color: [f32; 4], #[serde(default)] props: Option<Value> },
+    /// Fills the canvas and keeps a moving subject in view. Points are time from the
+    /// clip's start and the subject's place in the picture, 0..1.
+    Follow { clip: String, points: Vec<(Time, f32, f32)> },
     /// `track` is a track id; None creates a new one of the matching kind.
     Move { clip: String, #[serde(default)] track: Option<String>, start: Time },
     Trim { clip: String, #[serde(default)] start: Option<Time>, #[serde(default)] end: Option<Time> },
@@ -140,7 +143,7 @@ fn accepts(track: TrackKind, kind: TrackKind, c: &Content) -> bool {
     track == kind || (track == TrackKind::Main && matches!(c, Content::Media { .. }) && kind == TrackKind::Overlay)
 }
 
-fn clip(content: Content, start: Time, duration: Time) -> Clip {
+pub fn clip(content: Content, start: Time, duration: Time) -> Clip {
     Clip {
         id: new_id(),
         start,
@@ -207,7 +210,7 @@ fn pack(p: &mut Project) {
 }
 
 /// Drops empty extra tracks, repacks the main track, removes orphaned transitions.
-fn tidy(p: &mut Project) {
+pub fn tidy(p: &mut Project) {
     pack(p);
     let mut first = true;
     p.tracks.retain(|t| std::mem::take(&mut first) || !t.clips.is_empty());
@@ -293,6 +296,33 @@ fn split_at(p: &mut Project, ti: usize, ci: usize, at: Time) -> Result<String, S
     Ok(id)
 }
 
+/// Holds still while the subject stays near, then moves smoothly to where it went, the
+/// way a person would pan.
+fn pan(path: &[(Time, f32)]) -> Vec<Key> {
+    const NEAR: f32 = 0.07;
+    const MOVE: Time = FLICKS * 4 / 5;
+    // Where the subject is over the next moments, not in a single frame.
+    let around = |i: usize| {
+        let near: Vec<f32> = path[i..].iter().take_while(|q| q.0 <= path[i].0 + FLICKS).map(|q| q.1).collect();
+        near.iter().sum::<f32>() / near.len() as f32
+    };
+    let mut keys = vec![Key { t: 0, v: around(0) }];
+    let mut busy = 0;
+    for (i, (t, v)) in path.iter().enumerate() {
+        let last = keys[keys.len() - 1].v;
+        if *t >= busy && (v - last).abs() > NEAR {
+            // Start a little early, so the subject does not leave first.
+            let from = (t - MOVE / 2).max(keys[keys.len() - 1].t + 1);
+            keys.push(Key { t: from, v: last });
+            busy = from + MOVE;
+            keys.push(Key { t: busy, v: around(i) });
+        }
+    }
+    keys.dedup_by(|b, a| a.t == b.t);
+    keys.truncate(2_000);
+    keys
+}
+
 /// Plays the same source in `ratio` times the time, moving keyframes along.
 fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time>) {
     let d = ((c.duration as f64 * ratio + 0.5) as Time).div_euclid(frame) * frame;
@@ -346,10 +376,13 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             let at = p.tracks.iter().position(|t| t.kind == TrackKind::Audio).unwrap_or(p.tracks.len());
             p.tracks.insert(at, track);
         }
-        Edit::AddShape { at, shape, color } => {
+        Edit::AddShape { at, shape, color, props } => {
             let mut c = clip(Content::Shape { shape, color }, at, DEFAULT_STILL);
             c.duration = p.snap(c.duration);
             c.props.scale = 0.4;
+            if let Some(patch) = props {
+                c.props = patched(&c.props, patch)?;
+            }
             select = Some(place(p, c, None));
         }
         Edit::Move { clip, track, start } => {
@@ -489,6 +522,42 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             let ratio = before / curve_area(curve, 1.0);
             retime(&mut c, ratio, frame, next, limit);
             p.tracks[ti].clips[ci] = c;
+        }
+        Edit::Follow { clip, points } => {
+            let (ti, ci) = locate(p, &clip)?;
+            let (w, h) = (p.width as f32, p.height as f32);
+            let c = &mut p.tracks[ti].clips[ci];
+            let a = match &c.content {
+                Content::Media { asset, .. } => p.assets.get(asset).filter(|a| a.kind != AssetKind::Audio),
+                _ => None,
+            };
+            let a = a.ok_or("only videos and photos can be reframed")?;
+            if points.is_empty() || points.len() > 500_000 || points.iter().any(|q| !(0.0..=1.0).contains(&q.1) || !(0.0..=1.0).contains(&q.2)) {
+                return Err("no person was found in this clip".into());
+            }
+            let (aw, ah) = (a.width.max(1) as f32, a.height.max(1) as f32);
+            let fit = (w / aw).max(h / ah);
+            // The picture's size in canvases, and the offset that centres the subject.
+            let size = [aw * fit / w, ah * fit / h];
+            let flip = [c.props.flip_h, c.props.flip_v];
+            let want = |i: usize, at: f32| {
+                let off = (0.5 - at) * size[i] * if flip[i] { -1.0 } else { 1.0 };
+                off.clamp(-(size[i] - 1.0) / 2.0, (size[i] - 1.0) / 2.0)
+            };
+            c.props.fill = true;
+            c.props.scale = 1.0;
+            c.props.crop = [0.0; 4];
+            for k in ["scale", "x", "y"] {
+                c.keys.remove(k);
+            }
+            for (i, name) in ["x", "y"].into_iter().enumerate() {
+                let path: Vec<(Time, f32)> = points.iter().map(|q| (q.0.clamp(0, c.duration), want(i, [q.1, q.2][i]))).collect();
+                let keys = pan(&path);
+                c.props.set(name, keys[0].v);
+                if keys.len() > 1 {
+                    c.keys.insert(name.into(), keys);
+                }
+            }
         }
         Edit::Beats { clip, mut beats } => {
             let (ti, ci) = locate(p, &clip)?;

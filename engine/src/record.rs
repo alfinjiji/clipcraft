@@ -70,17 +70,17 @@ where
     )
 }
 
-fn header(rate: u32, bytes: u32) -> Vec<u8> {
+pub fn header(rate: u32, channels: u16, bytes: u32) -> Vec<u8> {
     let mut h = Vec::with_capacity(44);
     h.extend(b"RIFF");
     h.extend((bytes + 36).to_le_bytes());
     h.extend(b"WAVEfmt ");
     h.extend(16u32.to_le_bytes());
     h.extend(1u16.to_le_bytes());
-    h.extend(1u16.to_le_bytes());
+    h.extend(channels.to_le_bytes());
     h.extend(rate.to_le_bytes());
-    h.extend((rate * 2).to_le_bytes());
-    h.extend(2u16.to_le_bytes());
+    h.extend((rate * channels as u32 * 2).to_le_bytes());
+    h.extend((channels * 2).to_le_bytes());
     h.extend(16u16.to_le_bytes());
     h.extend(b"data");
     h.extend(bytes.to_le_bytes());
@@ -90,14 +90,14 @@ fn header(rate: u32, bytes: u32) -> Vec<u8> {
 fn write(path: PathBuf, rate: u32, from: Receiver<Vec<i16>>) -> Result<(), String> {
     let e = |e: std::io::Error| format!("cannot save the recording: {e}");
     let mut f = BufWriter::new(File::create(path).map_err(e)?);
-    f.write_all(&header(rate, 0)).map_err(e)?;
+    f.write_all(&header(rate, 1, 0)).map_err(e)?;
     let mut bytes = 0u32;
     for part in from {
         f.write_all(bytemuck::cast_slice(&part)).map_err(e)?;
         bytes += part.len() as u32 * 2;
     }
     f.seek(SeekFrom::Start(0)).map_err(e)?;
-    f.write_all(&header(rate, bytes)).map_err(e)?;
+    f.write_all(&header(rate, 1, bytes)).map_err(e)?;
     f.into_inner().map_err(|x| x.to_string())?.sync_all().map_err(e)
 }
 

@@ -2,12 +2,14 @@
 //! newest requested moment, so slow frames are dropped instead of queued.
 
 use crate::audio;
-use crate::media::{FramePool, RATE, SAMPLE, Sounds};
+use crate::media::{FramePool, Pcm, RATE, SAMPLE, Sounds};
 use crate::sound::Bank;
 use crate::model::*;
+use crate::study::Studies;
 use crate::render::{Bounds, Frame, Renderer, fit_size};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::SeqCst};
+use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -25,6 +27,9 @@ struct Clock {
     device: AtomicBool,
     /// Silent playback, so a microphone does not record the film.
     hush: AtomicBool,
+    /// A sound being tried out on its own, and how much of it has played.
+    trial: Mutex<Option<(Arc<Pcm>, usize)>>,
+    trying: AtomicBool,
 }
 
 impl Clock {
@@ -67,6 +72,8 @@ pub struct Shared {
     pub shown: AtomicU64,
     pub dropped: AtomicU64,
     pub render_us: AtomicU64,
+    /// Where light copies of heavy files are, if they may be used.
+    pub proxies: Mutex<Option<PathBuf>>,
 }
 
 impl Shared {
@@ -100,6 +107,19 @@ fn output(shared: Arc<Shared>) -> Option<cpal::Stream> {
                 if !playing {
                     out.fill(0.0);
                     gain = 0.0;
+                    if c.trying.load(SeqCst)
+                        && let Ok(mut trial) = c.trial.try_lock()
+                        && let Some((pcm, at)) = trial.as_mut()
+                    {
+                        let rest = pcm.samples().get(*at..).unwrap_or(&[]);
+                        for (o, s) in out.chunks_exact_mut(2).zip(rest) {
+                            (o[0], o[1]) = (s[0] as f32 / 32768.0, s[1] as f32 / 32768.0);
+                        }
+                        *at += out.len() / 2;
+                        if *at >= pcm.samples().len() {
+                            c.trying.store(false, SeqCst);
+                        }
+                    }
                     return;
                 }
                 let first = c.sample.fetch_add(out.len() as i64 / 2, SeqCst);
@@ -126,7 +146,7 @@ fn output(shared: Arc<Shared>) -> Option<cpal::Stream> {
 }
 
 impl Player {
-    pub fn new(sounds: Sounds) -> Self {
+    pub fn new(sounds: Sounds, studies: Studies) -> Self {
         let shared = Arc::new(Shared {
             clock: Clock {
                 playing: AtomicBool::new(false),
@@ -136,6 +156,8 @@ impl Player {
                 anchor: Mutex::new((0, Instant::now())),
                 device: AtomicBool::new(false),
                 hush: AtomicBool::new(false),
+                trial: Mutex::new(None),
+                trying: AtomicBool::new(false),
             },
             wanted: Default::default(),
             wake: Condvar::new(),
@@ -149,10 +171,11 @@ impl Player {
             shown: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
             render_us: AtomicU64::new(0),
+            proxies: Default::default(),
         });
         let s = shared.clone();
         let thread = std::thread::Builder::new().name("preview".into()).spawn(move || {
-            let (s2, r) = (s.clone(), std::panic::AssertUnwindSafe(|| run(s)));
+            let (s2, r) = (s.clone(), std::panic::AssertUnwindSafe(|| run(s, studies)));
             if std::panic::catch_unwind(r).is_err() {
                 s2.errors.lock().unwrap().push("The preview stopped. Save and restart ClipCraft".into());
             }
@@ -181,6 +204,7 @@ impl Player {
         if end == 0 {
             return;
         }
+        self.shared.clock.trying.store(false, SeqCst);
         let at = self.position();
         self.shared.clock.set(if at >= end - FLICKS / 60 { 0 } else { at });
         self.shared.dropped.store(0, SeqCst);
@@ -211,6 +235,29 @@ impl Player {
         // Started late: count from now, not from when play was pressed.
         self.shared.clock.set(self.shared.clock.sample.load(SeqCst) * SAMPLE);
     }
+    /// Plays a sound by itself, from its beginning.
+    pub fn try_out(&self, pcm: Arc<Pcm>) -> Result<(), String> {
+        self.pause();
+        *self.shared.clock.trial.lock().unwrap() = Some((pcm, 0));
+        self.shared.clock.trying.store(true, SeqCst);
+        self.start_sound();
+        if self.has_audio_device() { Ok(()) } else { self.stop_trial(); Err("no speaker was found".into()) }
+    }
+    pub fn stop_trial(&self) {
+        self.shared.clock.trying.store(false, SeqCst);
+        self.trying();
+    }
+    /// Whether a sound is being tried out. Lets the sound hardware rest once it ended.
+    pub fn trying(&self) -> bool {
+        let c = &self.shared.clock;
+        let on = c.trying.load(SeqCst);
+        if !on && !self.playing() && c.trial.lock().unwrap().take().is_some()
+            && let Some(s) = &*self.stream.lock().unwrap()
+        {
+            let _ = s.pause();
+        }
+        on
+    }
     pub fn hush(&self, on: bool) {
         self.shared.clock.hush.store(on, SeqCst);
     }
@@ -237,7 +284,7 @@ impl Drop for Player {
 
 const TIERS: [u32; 4] = [720, 540, 360, 240];
 
-fn run(s: Arc<Shared>) {
+fn run(s: Arc<Shared>, studies: Studies) {
     let mut renderer = match Renderer::new() {
         Ok(r) => r,
         Err(e) => {
@@ -247,6 +294,7 @@ fn run(s: Arc<Shared>) {
     };
     *s.info.lock().unwrap() = renderer.adapter.clone();
     let mut pool = FramePool::new((1280, 720));
+    pool.studies = studies;
     let mut tier = if renderer.software { 2 } else { 0 };
     let mut slow = 0i32;
     let mut last: Option<i64> = None;
@@ -296,6 +344,7 @@ fn run(s: Arc<Shared>) {
         let size = fit_size(&p, short.min(p.width.min(p.height)));
         s.short.store(short, SeqCst);
         pool.set_bound(size);
+        pool.proxies.clone_from(&s.proxies.lock().unwrap());
         let began = Instant::now();
         match renderer.render(&p, index * frame, size, &mut pool, if playing { frame } else { 0 }) {
             Ok((f, errors)) => {

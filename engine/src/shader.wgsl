@@ -8,7 +8,7 @@ struct Vs { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 }
 
 struct Layer {
-  canvas: vec4f,  // w, h, seconds, -
+  canvas: vec4f,  // w, h, seconds, shape of the picture
   rect: vec4f,    // centre x, y, half w, half h (pixels)
   rot: vec4f,     // cos, sin, quarter turns, opacity
   flip: vec4f,    // h, v, effect, effect amount
@@ -17,22 +17,28 @@ struct Layer {
   adj1: vec4f,    // tint, highlights, shadows, vignette
   adj2: vec4f,    // grain, filter, filter amount, chroma range (<0 = off)
   mask: vec4f,    // kind, size, feather, invert
-  key: vec4f,
+  key: vec4f,     // colour, 1 = only people
+  look: vec4f,    // steadied view: a, b, x, y in picture heights
 }
 @group(0) @binding(0) var<uniform> u: Layer;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var src: texture_2d<f32>;
+@group(0) @binding(5) var people: texture_2d<f32>;
 
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 
 fn fetch(uv_in: vec2f) -> vec4f {
   var uv = clamp(uv_in, u.crop.xy, 1.0 - u.crop.zw);
   uv = select(uv, 1.0 - uv, u.flip.xy > vec2f(0.5));
-  let q = i32(u.rot.z);
-  if (q == 1) { uv = vec2f(uv.y, 1.0 - uv.x); }
-  if (q == 2) { uv = 1.0 - uv; }
-  if (q == 3) { uv = vec2f(1.0 - uv.y, uv.x); }
-  return textureSampleLevel(src, smp, uv, 0.0);
+  let q = (uv - 0.5) * vec2f(u.canvas.w, 1.0);
+  uv = vec2f(u.look.x * q.x - u.look.y * q.y + u.look.z, u.look.y * q.x + u.look.x * q.y + u.look.w)
+    / vec2f(u.canvas.w, 1.0) + 0.5;
+  let there = select(1.0, smoothstep(0.3, 0.7, textureSampleLevel(people, smp, uv, 0.0).r), u.key.w > 0.5);
+  let turns = i32(u.rot.z);
+  if (turns == 1) { uv = vec2f(uv.y, 1.0 - uv.x); }
+  if (turns == 2) { uv = 1.0 - uv; }
+  if (turns == 3) { uv = vec2f(1.0 - uv.y, uv.x); }
+  return textureSampleLevel(src, smp, uv, 0.0) * there;
 }
 
 fn hash(p: vec2f) -> f32 {

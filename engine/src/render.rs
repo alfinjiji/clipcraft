@@ -42,6 +42,7 @@ struct LayerUniform {
     adj2: [f32; 4],
     mask: [f32; 4],
     key: [f32; 4],
+    look: [f32; 4],
 }
 
 /// What one track shows at an instant.
@@ -105,6 +106,19 @@ pub fn animated(c: &Clip, t: Time) -> Props {
         apply(&c.props.anim_out, eased(left, aout), -1.0);
     }
     let s = seconds(rel) as f32;
+    let wave = |per_second: f32| (s * per_second * std::f32::consts::TAU).sin();
+    match p.anim_loop.as_str() {
+        "breathe" => p.scale *= 1.0 + 0.08 * wave(0.8),
+        "bounce" => p.y -= 0.06 * wave(0.7).abs(),
+        "float" => {
+            p.x += 0.012 * wave(0.23);
+            p.y += 0.02 * wave(0.4);
+        }
+        "wiggle" => p.rotation += 7.0 * wave(2.2),
+        "swing" => p.rotation += 14.0 * wave(0.6),
+        "spin" => p.rotation += (s * 120.0) % 360.0,
+        _ => {}
+    }
     let k = p.effect_amount;
     match p.effect.as_str() {
         "shake" => {
@@ -138,6 +152,7 @@ pub struct Renderer {
     sampler: wgpu::Sampler,
     layout2: wgpu::BindGroupLayout,
     layout4: wgpu::BindGroupLayout,
+    layout_layer: wgpu::BindGroupLayout,
     layer: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     comp: wgpu::RenderPipeline,
@@ -156,6 +171,9 @@ struct Draw<'a> {
     clip: &'a Clip,
     props: Props,
     source: Source,
+    people: Option<Image>,
+    /// Shape of the picture, and the steadied view of it.
+    look: (f32, [f32; 4]),
 }
 enum Source {
     Pending(Pending, f32, f32),
@@ -220,6 +238,7 @@ impl Renderer {
         };
         let layout2 = bgl(&[tex(2)]);
         let layout4 = bgl(&[tex(2), tex(3), tex(4)]);
+        let layout_layer = bgl(&[tex(2), tex(5)]);
         let pipe = |entry: &str, l: &wgpu::BindGroupLayout| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
@@ -254,12 +273,12 @@ impl Renderer {
             ..Default::default()
         });
         Ok(Renderer {
-            layer: pipe("fs_layer", &layout2),
+            layer: pipe("fs_layer", &layout_layer),
             blur: pipe("fs_blur", &layout2),
             comp: pipe("fs_comp", &layout4),
             adapter: format!("{} ({:?})", info.name, info.backend),
             software: info.device_type == wgpu::DeviceType::Cpu,
-            device, queue, sampler, layout2, layout4,
+            device, queue, sampler, layout2, layout4, layout_layer,
             raster: Raster::default(),
             uploads: HashMap::new(),
             targets: vec![],
@@ -338,6 +357,8 @@ impl Renderer {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         // Rasterize text a little larger than shown so scaled titles stay crisp.
         let k = 1.5f32.powi(props.scale.max(0.01).log(1.5).ceil() as i32).clamp(1.0, 5.0);
+        let mut people = None;
+        let mut look = (1.0, [1.0, 0.0, 0.0, 0.0]);
         let source = match &clip.content {
             Content::Media { asset, reversed, frozen, .. } => {
                 let a = &p.assets[asset];
@@ -353,6 +374,13 @@ impl Renderer {
                     let next = (clip.source_time(t + step) - back).clamp(0, last);
                     next - st
                 };
+                look.0 = aw / ah;
+                if props.cutout {
+                    people = pool.studies.mask(&a.id, st);
+                }
+                if crate::study::wants_steady(p, clip) {
+                    look.1 = pool.studies.steady(clip, st).unwrap_or(look.1);
+                }
                 Source::Pending(pool.request(&clip.id, a, st, ss), aw * fit, ah * fit)
             }
             Content::Text(s) => {
@@ -366,7 +394,7 @@ impl Renderer {
                 Source::Ready(self.raster.shape(shape, *color, px as u32), side, side)
             }
         };
-        Draw { clip, props, source }
+        Draw { clip, props, source, people, look }
     }
 
     /// Draws one clip into `target` (2 or 3).
@@ -381,9 +409,13 @@ impl Renderer {
         let (rw, rh) = (bw * p.scale, bh * p.scale);
         self.bounds.push(Bounds { id: d.clip.id.clone(), x: cx / w, y: cy / h, w: rw / w, h: rh / h, rotation: p.rotation });
         let view = self.upload(&d.clip.id, &img)?;
+        let people = match &d.people {
+            Some(m) => self.upload(&format!("{} people", d.clip.id), m)?,
+            None => view.clone(),
+        };
         let (sin, cos) = p.rotation.to_radians().sin_cos();
         let u = LayerUniform {
-            canvas: [w, h, seconds(t - d.clip.start) as f32, 0.0],
+            canvas: [w, h, seconds(t - d.clip.start) as f32, d.look.0],
             rect: [cx, cy, (rw / 2.0).max(0.5), (rh / 2.0).max(0.5)],
             rot: [cos, sin, img.quarter_turns as f32, p.opacity],
             flip: [p.flip_h as u8 as f32, p.flip_v as u8 as f32, index(EFFECTS, &p.effect), p.effect_amount],
@@ -392,19 +424,20 @@ impl Renderer {
             adj1: [p.tint, p.highlights, p.shadows, p.vignette],
             adj2: [p.grain, index(FILTERS, &p.filter), p.filter_amount, if p.chroma { p.chroma_range } else { -1.0 }],
             mask: [index(MASKS, &p.mask), p.mask_size, p.mask_feather, p.mask_invert as u8 as f32],
-            key: [p.chroma_color[0], p.chroma_color[1], p.chroma_color[2], 0.0],
+            key: [p.chroma_color[0], p.chroma_color[1], p.chroma_color[2], d.people.is_some() as u8 as f32],
+            look: d.look.1,
         };
         let blur = p.blur * w.min(h) * 0.12;
-        self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[&view]);
+        self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people)]);
         if blur > 0.3 {
             let s = blur / 16.0;
-            self.pass(enc, &self.blur, 4, bytemuck::bytes_of(&[s / w, 0.0, 0.0, 0.0]), &[&self.targets[target]]);
-            self.pass(enc, &self.blur, target, bytemuck::bytes_of(&[0.0, s / h, 0.0, 0.0]), &[&self.targets[4]]);
+            self.pass(enc, &self.blur, 4, bytemuck::bytes_of(&[s / w, 0.0, 0.0, 0.0]), &[(2, &self.targets[target])]);
+            self.pass(enc, &self.blur, target, bytemuck::bytes_of(&[0.0, s / h, 0.0, 0.0]), &[(2, &self.targets[4])]);
         }
         Ok(())
     }
 
-    fn pass(&self, enc: &mut wgpu::CommandEncoder, pipe: &wgpu::RenderPipeline, target: usize, uniform: &[u8], tex: &[&wgpu::TextureView]) {
+    fn pass(&self, enc: &mut wgpu::CommandEncoder, pipe: &wgpu::RenderPipeline, target: usize, uniform: &[u8], tex: &[(u32, &wgpu::TextureView)]) {
         let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: uniform,
@@ -414,12 +447,12 @@ impl Renderer {
             wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() },
             wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
         ];
-        for (i, v) in tex.iter().enumerate() {
-            entries.push(wgpu::BindGroupEntry { binding: 2 + i as u32, resource: wgpu::BindingResource::TextureView(v) });
+        for (binding, v) in tex {
+            entries.push(wgpu::BindGroupEntry { binding: *binding, resource: wgpu::BindingResource::TextureView(v) });
         }
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: if tex.len() == 1 { &self.layout2 } else { &self.layout4 },
+            layout: [&self.layout2, &self.layout_layer, &self.layout4][tex.len() - 1],
             entries: &entries,
         });
         let mut rp = self.begin(enc, target, wgpu::Color::TRANSPARENT);
@@ -490,7 +523,7 @@ impl Renderer {
                 errors.push(e);
             }
             let u = [kind, progress, blend, size.0 as f32 / size.1 as f32];
-            self.pass(&mut enc, &self.comp, 1 - acc, bytemuck::bytes_of(&u), &[&self.targets[2], &self.targets[acc], &self.targets[3]]);
+            self.pass(&mut enc, &self.comp, 1 - acc, bytemuck::bytes_of(&u), &[(2, &self.targets[2]), (3, &self.targets[acc]), (4, &self.targets[3])]);
             acc = 1 - acc;
         }
         let (buf, row) = self.out.as_ref().unwrap();
