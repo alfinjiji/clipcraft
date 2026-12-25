@@ -523,7 +523,7 @@ fn stickers_stay_on_what_they_follow() {
         let (x, y, s0) = place(at);
         let star = app.edit(json!({ "at": 0, "shape": "star", "color": [1, 1, 0, 1], "props": { "x": x, "y": y, "scale": 0.3 } }), "add_shape")["select"].clone();
         app.edit(json!({ "clip": star, "end": end }), "trim");
-        app.call(json!({ "cmd": "follow_object", "clip": star, "at": at, "resize": true }));
+        app.call(json!({ "cmd": "follow_object", "clip": star, "at": at, "resize": true, "turn": true }));
         assert!(app.raw(json!({ "cmd": "follow_object", "clip": star, "at": at })).get("error").is_some(), "two at once");
         let e = app.wait("keys", 1).remove(0);
         assert!(e.get("error").is_none(), "{e}");
@@ -535,6 +535,7 @@ fn stickers_stay_on_what_they_follow() {
             let (x, y, s) = place(t);
             let q = c.props_at(t);
             let off = ((q.x - x) * 1280.0).hypot((q.y - y) * 720.0);
+            assert!(q.rotation.abs() < 3.0, "{how}: turned {} at {i}", q.rotation);
             assert!(off < 5.0, "{how}: {off} pixels away at {i}: {} {}, not {x} {y}", q.x, q.y);
             assert!((q.scale / 0.3 / (s / s0) - 1.0).abs() < 0.12, "{how}: size {} at {i}, not {}", q.scale / 0.3, s / s0);
         }
@@ -996,4 +997,79 @@ fn looks_from_files_are_drawn_kept_and_deleted() {
         assert!(app.raw(json!({ "cmd": "delete_look", "id": bad })).get("error").is_some());
     }
     assert!(app.raw(json!({ "cmd": "edit", "edit": { "op": "props", "clip": clip, "patch": { "lut": "../../x" } } })).get("error").is_some());
+}
+
+#[test]
+fn faces_are_found_and_reshaped() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "p", "width": 640, "height": 360, "fps": 30 }));
+    let a = app.import(&["person.mp4"]);
+    let clip = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].clone();
+    let mut pool = FramePool::new((640, 360));
+    let mut r = Renderer::new().unwrap();
+    let cache = app.1.join("cache");
+    let mut draw = |shape: [f32; 5]| {
+        let p = project(&app.edit(json!({ "clip": clip, "patch": { "face": shape } }), "props"));
+        pool.studies.prepare(&p, &cache, &|| false, &|_| {}).unwrap();
+        let (f, e) = r.render(&p, FLICKS, (640, 360), &mut pool, 0).unwrap();
+        assert!(e.is_empty(), "{e:?}");
+        if let Some(to) = std::env::var_os("CC_PICTURE") {
+            let size = tiny_skia::IntSize::from_wh(f.width, f.height).unwrap();
+            let name = format!("{}{shape:?}.png", to.to_string_lossy());
+            tiny_skia::Pixmap::from_vec(f.data.clone(), size).unwrap().save_png(name).unwrap();
+        }
+        f
+    };
+    let plain = draw([0.0; 5]);
+    let count = |f: &clipcraft_engine::render::Frame, c: [u8; 3], far: u8| f.data.chunks_exact(4).filter(|p| (0..3).all(|i| p[i].abs_diff(c[i]) < far)).count() as f32;
+    let (skin, pupil) = ([222, 170, 140], [30, 28, 28]);
+    let count_eyes = |f: &clipcraft_engine::render::Frame| (110..150).flat_map(|y| (80..180).map(move |x| (y * 640 + x) * 4)).filter(|i| (0..3).all(|c| f.data[i + c].abs_diff(pupil[c]) < 14)).count() as f32;
+    let slim = draw([1.0, 0.0, 0.0, 0.0, 0.0]);
+    let round = draw([-1.0, 0.0, 0.0, 0.0, 0.0]);
+    let k = |f| count(f, skin, 25) / count(&plain, skin, 25);
+    assert!(k(&slim) < 0.97 && k(&round) > 1.03, "slim {} round {}", k(&slim), k(&round));
+    let eyes = draw([0.0, 1.0, 0.0, 0.0, 0.0]);
+    assert!(count_eyes(&eyes) > count_eyes(&plain) * 1.3, "{} {}", count_eyes(&eyes), count_eyes(&plain));
+    // The rest of the picture stays as it is.
+    let same = (0..360).flat_map(|y| (400..640).map(move |x| (y * 640 + x) * 4)).all(|i| slim.data[i..i + 3] == plain.data[i..i + 3]);
+    assert!(same);
+    assert!(app.raw(json!({ "cmd": "edit", "edit": { "op": "props", "clip": clip, "patch": { "face": [2, 0, 0, 0, 0] } } })).get("error").is_some());
+}
+
+#[test]
+fn hdr_exports_keep_bright_light() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "h", "width": 640, "height": 360, "fps": 30 }));
+    let a = app.import(&["hdr.mkv"]);
+    app.edit(json!({ "asset": a[0], "at": 0 }), "add_media");
+    // Ordinary white from the app itself, for comparison.
+    let square = app.edit(json!({ "at": 0, "shape": "square", "color": [1, 1, 1, 1], "props": { "x": 0.375, "y": 0.3, "scale": 0.2 } }), "add_shape")["select"].clone();
+    app.edit(json!({ "clip": square, "end": FLICKS }), "trim");
+    let to = app.1.join("out.mp4");
+    app.call(json!({ "cmd": "export", "settings": { "path": to, "short": 360, "fps": 30, "quality": "best", "codec": "hdr" } }));
+    app.wait("exported", 1);
+    let probe = std::process::Command::new("ffprobe")
+        .args(["-v", "error", "-select_streams", "v", "-show_entries", "stream=pix_fmt,color_transfer,color_primaries,color_space,codec_tag_string", "-of", "json"])
+        .arg(&to).output().unwrap();
+    let v: Value = serde_json::from_slice(&probe.stdout).unwrap();
+    let s = &v["streams"][0];
+    assert_eq!((&s["pix_fmt"], &s["color_transfer"], &s["color_primaries"], &s["color_space"]), (&json!("yuv420p10le"), &json!("arib-std-b67"), &json!("bt2020"), &json!("bt2020nc")), "{v}");
+    // Light at a place, 1 being white.
+    let light = |path: &std::path::Path, x: usize, y: usize| {
+        let mut d = VideoDecoder::open(path.to_str().unwrap(), 640, 360).unwrap();
+        d.keep = true;
+        let f = d.frame_at(FLICKS / 2).unwrap();
+        assert!(f.deep);
+        let b = &f.data[(y * 640 + x) * 8..];
+        let b = u16::from_le_bytes([b[2], b[3]]) as i32;
+        let e = (1.0 + (b & 0x3ff) as f32 / 1024.0) * ((b >> 10) as f32 - 15.0).exp2();
+        e.powf(2.2)
+    };
+    let source = media().join("hdr.mkv");
+    for x in [240, 400, 560] {
+        let (a, b) = (light(&source, x, 100), light(&to, x, 100));
+        assert!((a / b - 1.0).abs() < 0.06, "at {x}: {a} became {b}");
+    }
+    assert!((light(&to, 400, 100) - 1.0).abs() < 0.06 && light(&to, 560, 100) > 4.5, "{} {}", light(&to, 400, 100), light(&to, 560, 100));
+    assert!((light(&to, 560, 288) - 1.0).abs() < 0.06, "the white square {}", light(&to, 560, 288));
 }

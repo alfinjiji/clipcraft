@@ -1,10 +1,13 @@
 //! Turns speech into timed lines, on this device, with a Whisper model that is built into
 //! the library. `models/fetch.sh` downloads the model before building; without it the rest
-//! of the engine works and `available` says no.
+//! of the engine works and `available` says no. Languages that this model writes badly have
+//! a file of their own, made by `models/language.py`, which the user adds once.
 
 use crate::media::{RATE, SAMPLE};
 use crate::model::*;
 use crate::sound::Bank;
+use sha2::{Digest, Sha256};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
@@ -16,6 +19,83 @@ static MODEL: &[u8] = &[];
 
 /// Languages this size of model writes down well enough to be useful.
 pub const LANGUAGES: &[&str] = &["zh", "nl", "en", "fr", "de", "id", "it", "ja", "ko", "pl", "pt", "ru", "es", "tr"];
+/// A larger model that was taught one language. Only these exact files are ever opened, so
+/// nothing else reaches the code that reads models.
+struct Extra {
+    language: &'static str,
+    size: u64,
+    sha: &'static str,
+}
+const EXTRA: &[Extra] = &[
+    Extra { language: "hi", size: 190_085_487, sha: "43f3613045bfc767452b530ca2ea7270872f3a437edfcfba188f5dfe1eaa5bb7" },
+    Extra { language: "ml", size: 190_085_487, sha: "bee266548a1b997cf1deb01bbe22e915e2a3a00af855947877a2b518a2f3dad4" },
+];
+
+fn extra(dir: &Path, language: &str) -> Option<PathBuf> {
+    let e = EXTRA.iter().find(|e| e.language == language)?;
+    let path = dir.join(format!("{language}.bin"));
+    std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == e.size).then_some(path)
+}
+
+/// Languages that can be written down now, and those that need their file first.
+pub fn languages(dir: &Path) -> (Vec<&'static str>, Vec<&'static str>) {
+    if !available() {
+        return (vec![], vec![]);
+    }
+    let (have, lack): (Vec<_>, Vec<_>) = EXTRA.iter().map(|e| e.language).partition(|l| extra(dir, l).is_some());
+    ([LANGUAGES, &have].concat(), lack)
+}
+
+/// Languages that were added.
+pub fn added(dir: &Path) -> Vec<&'static str> {
+    EXTRA.iter().map(|e| e.language).filter(|l| extra(dir, l).is_some()).collect()
+}
+
+/// Keeps a language's file. Answers with its language.
+pub fn add(dir: &Path, from: &Path) -> Result<&'static str, String> {
+    use std::io::{Read, Write};
+    const WRONG: &str = "that is not one of ClipCraft's language files, or it is damaged";
+    let e = |e: std::io::Error| format!("cannot add the language: {e}");
+    let mut file = std::fs::File::open(from).map_err(e)?;
+    let size = file.metadata().map_err(e)?.len();
+    if !EXTRA.iter().any(|x| x.size == size) {
+        return Err(WRONG.into());
+    }
+    std::fs::create_dir_all(dir).map_err(e)?;
+    let tmp = dir.join("adding.tmp");
+    let mut copy = || -> Result<&'static str, String> {
+        // What is checked is what is kept, even if the original changes meanwhile.
+        let mut out = std::fs::File::create(&tmp).map_err(e)?;
+        let mut sum = Sha256::new();
+        let mut part = vec![0u8; 1 << 20];
+        let mut left = size;
+        while left > 0 {
+            let n = file.read(&mut part).map_err(e)?.min(left as usize);
+            if n == 0 {
+                break;
+            }
+            sum.update(&part[..n]);
+            out.write_all(&part[..n]).map_err(e)?;
+            left -= n as u64;
+        }
+        out.sync_all().map_err(e)?;
+        let sum: String = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
+        let known = EXTRA.iter().find(|x| x.sha == sum).ok_or(WRONG)?;
+        std::fs::rename(&tmp, dir.join(format!("{}.bin", known.language))).map_err(e)?;
+        Ok(known.language)
+    };
+    let r = copy();
+    if r.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    r
+}
+
+pub fn remove(dir: &Path, language: &str) -> Result<(), String> {
+    let path = extra(dir, language).ok_or("that language was not added")?;
+    std::fs::remove_file(path).map_err(|e| format!("cannot remove the language: {e}"))
+}
+
 /// What the model hears best.
 const HEARD: u32 = 16_000;
 /// Two short lines of a caption.
@@ -88,20 +168,72 @@ fn tighten(lines: &mut [Line], sound: &[f32]) {
     }
 }
 
+/// Cuts speech where it is quietest, into parts of a few seconds. The languages with a file
+/// of their own need so many signs that the model runs out of room over longer stretches.
+fn parts(sound: &[f32]) -> Vec<std::ops::Range<usize>> {
+    const STEP: usize = HEARD as usize / 50;
+    const LEAST: usize = 150; // steps, three seconds
+    const MOST: usize = 400;
+    let loud: Vec<f32> = sound.chunks(STEP).map(|c| c.iter().map(|v| v * v).sum::<f32>()).collect();
+    // A pause is a wide quiet place, not one soft moment inside a word.
+    let around = |i: usize| loud[i.saturating_sub(5)..(i + 6).min(loud.len())].iter().sum::<f32>();
+    let (mut out, mut from) = (vec![], 0);
+    while from < loud.len() {
+        let to = if loud.len() - from <= MOST {
+            loud.len()
+        } else {
+            (from + LEAST..from + MOST).min_by(|a, b| around(*a).total_cmp(&around(*b))).unwrap()
+        };
+        out.push(from * STEP..(to * STEP).min(sound.len()));
+        from = to;
+    }
+    out
+}
+
+/// Breaks what was said in a part into lines, and shares its time out among them.
+fn lines(text: &str, from: Time, to: Time) -> Vec<Line> {
+    let mut rows: Vec<String> = vec![];
+    for word in text.split_whitespace() {
+        match rows.last_mut() {
+            Some(r) if r.chars().count() + word.chars().count() < LINE as usize => *r = format!("{r} {word}"),
+            _ => rows.push(word.into()),
+        }
+    }
+    let all: usize = rows.iter().map(|r| r.chars().count()).sum();
+    let mut done = 0;
+    let mut out: Vec<Line> = rows
+        .into_iter()
+        .map(|text| {
+            let at = |n: usize| from + (to - from) * n as Time / all.max(1) as Time;
+            let start = at(done);
+            done += text.chars().count();
+            Line { start, end: at(done), text }
+        })
+        .collect();
+    out.retain(|l| l.end > l.start);
+    out
+}
+
 /// `language` is a two-letter code, or nothing to find out. `progress` hears 0..1.
-pub fn listen(sound: &[f32], language: Option<&str>, stop: Arc<AtomicBool>, progress: impl Fn(f32) + 'static) -> Result<Vec<Line>, String> {
+/// `dir` is where added languages are.
+pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<AtomicBool>, progress: Arc<dyn Fn(f32) + Send + Sync>) -> Result<Vec<Line>, String> {
     let e = |e: whisper_rs::WhisperError| format!("the speech could not be read: {e}");
     if !available() {
         return Err("automatic captions are not part of this build".into());
     }
-    if language.is_some_and(|l| !LANGUAGES.contains(&l)) {
-        return Err("captions cannot be written in that language yet".into());
+    let own = language.and_then(|l| extra(dir, l));
+    if own.is_none() && language.is_some_and(|l| !LANGUAGES.contains(&l)) {
+        return Err("add the file for that language first".into());
     }
     if sound.iter().all(|v| v.abs() < 1e-3) {
         return Ok(vec![]);
     }
     whisper_rs::install_logging_hooks(); // Nothing listens, so it stays quiet.
-    let context = WhisperContext::new_from_buffer_with_params(MODEL, WhisperContextParameters::default()).map_err(e)?;
+    let context = match &own {
+        Some(path) => WhisperContext::new_with_params(path, WhisperContextParameters::default()),
+        None => WhisperContext::new_from_buffer_with_params(MODEL, WhisperContextParameters::default()),
+    }
+    .map_err(e)?;
     let mut state = context.create_state().map_err(e)?;
     let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     p.set_language(Some(language.unwrap_or("auto")));
@@ -110,11 +242,21 @@ pub fn listen(sound: &[f32], language: Option<&str>, stop: Arc<AtomicBool>, prog
     p.set_token_timestamps(true);
     p.set_max_len(LINE);
     p.set_split_on_word(true);
+    if own.is_some() {
+        p.set_token_timestamps(false);
+        p.set_max_len(0);
+        p.set_no_timestamps(true);
+        p.set_single_segment(true);
+        p.set_no_context(true);
+    }
     p.set_print_progress(false);
     p.set_print_realtime(false);
     p.set_print_special(false);
     p.set_print_timestamps(false);
-    p.set_progress_callback_safe(move |n: i32| progress(n as f32 / 100.0));
+    if own.is_none() {
+        let heard = progress.clone();
+        p.set_progress_callback_safe(move |n: i32| heard(n as f32 / 100.0));
+    }
     // Not `set_abort_callback_safe`: in whisper-rs 0.16 it hands the closure the wrong pointer.
     unsafe extern "C" fn halted(stop: *mut std::ffi::c_void) -> bool {
         // SAFETY: set below to the flag, which outlives the call to `full`.
@@ -125,6 +267,45 @@ pub fn listen(sound: &[f32], language: Option<&str>, stop: Arc<AtomicBool>, prog
         p.set_abort_callback(Some(halted));
         p.set_abort_callback_user_data(Arc::as_ptr(&stop).cast_mut().cast());
     }
+    if own.is_some() {
+        let unit = FLICKS / HEARD as Time;
+        let mut out = vec![];
+        let list = parts(sound);
+        let floor = sound.iter().fold(0f32, |a, v| a.max(v.abs())) * 0.02;
+        for (i, r) in list.iter().enumerate() {
+            progress(i as f32 / list.len() as f32);
+            let part = &sound[r.clone()];
+            // Over silence the model invents speech.
+            if part.iter().all(|v| v.abs() < floor.max(1e-3)) {
+                continue;
+            }
+            let mut padded = part.to_vec();
+            padded.resize(part.len().max(HEARD as usize * 11 / 10), 0.0);
+            // The model would work through half a minute; it needs fifty places a second and some room.
+            let mut own = p.clone();
+            own.set_audio_ctx((padded.len() as i32 * 50 / HEARD as i32 + 300).min(1500));
+            // Trying again and again takes long and helps little; a stuck part just ends.
+            own.set_temperature_inc(0.0);
+            own.set_max_tokens(20 + padded.len() as i32 * 30 / HEARD as i32);
+            let done = state.full(own, &padded);
+            if stop.load(SeqCst) {
+                return Err(crate::export::CANCELLED.into());
+            }
+            done.map_err(e)?;
+            let mut text = String::new();
+            for s in state.as_iter() {
+                text += &s.to_str_lossy().map_err(e)?;
+            }
+            if !text.chars().any(char::is_alphanumeric) {
+                continue;
+            }
+            let mut whole = [Line { start: 0, end: part.len() as Time * unit, text }];
+            tighten(&mut whole, part);
+            let at = r.start as Time * unit;
+            out.extend(lines(&whole[0].text, at + whole[0].start.max(0), at + whole[0].end));
+        }
+        return Ok(out);
+    }
     // The model expects at least a second.
     let mut padded = sound.to_vec();
     padded.resize(sound.len().max(HEARD as usize * 11 / 10), 0.0);
@@ -133,7 +314,15 @@ pub fn listen(sound: &[f32], language: Option<&str>, stop: Arc<AtomicBool>, prog
         return Err(crate::export::CANCELLED.into());
     }
     done.map_err(e)?;
-    if !whisper_rs::get_lang_str(state.full_lang_id_from_state()).is_some_and(|l| LANGUAGES.contains(&l)) {
+    let spoken = whisper_rs::get_lang_str(state.full_lang_id_from_state()).unwrap_or_default();
+    if language.is_none() && extra(dir, spoken).is_some() {
+        drop((state, context));
+        return listen(sound, Some(spoken), dir, stop, progress);
+    }
+    if language.is_none() && EXTRA.iter().any(|e| e.language == spoken) {
+        return Err("the speech seems to be in a language that needs its own file; choose the language to add it".into());
+    }
+    if own.is_none() && !LANGUAGES.contains(&spoken) {
         return Err("the speech seems to be in a language that cannot be written down well yet; if not, choose the language and try again".into());
     }
     let end = sound.len() as Time * (FLICKS / HEARD as Time);
@@ -160,6 +349,39 @@ pub fn listen(sound: &[f32], language: Option<&str>, stop: Arc<AtomicBool>, prog
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_is_cut_where_it_is_quiet() {
+        // Bursts of two seconds with half a second between them.
+        let sound: Vec<f32> = (0..HEARD * 21).map(|i| if i % (HEARD * 5 / 2) < HEARD * 2 { 0.4 * (i as f32 * 0.3).sin() } else { 0.0 }).collect();
+        let p = parts(&sound);
+        assert!(p.len() > 2 && p[0].start == 0 && p.last().unwrap().end == sound.len());
+        for w in p.windows(2) {
+            assert_eq!(w[0].end, w[1].start);
+            assert!(w[0].end as u32 % (HEARD * 5 / 2) >= HEARD * 2, "cut inside speech");
+        }
+        assert!(p.iter().all(|r| r.len() <= HEARD as usize * 8));
+        assert!(parts(&[]).is_empty());
+        let l = lines("one two three four five six seven eight nine ten eleven twelve", FLICKS, 3 * FLICKS);
+        assert_eq!((l.len(), l[0].start, l[1].end), (2, FLICKS, 3 * FLICKS));
+        assert!(l.iter().all(|l| l.text.len() <= LINE as usize) && l[0].end == l[1].start);
+        assert!(lines("", 0, 5).is_empty());
+    }
+
+    #[test]
+    fn only_known_language_files_are_kept() {
+        let dir = std::env::temp_dir().join(format!("clipcraft-speech-{}", new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let from = dir.join("x");
+        std::fs::write(&from, b"ggml").unwrap();
+        assert!(add(&dir.join("s"), &from).is_err());
+        // The right size alone is not enough.
+        std::fs::File::create(&from).unwrap().set_len(EXTRA[0].size).unwrap();
+        assert!(add(&dir.join("s"), &from).is_err());
+        assert_eq!(std::fs::read_dir(dir.join("s")).unwrap().count(), 0);
+        assert!(remove(&dir, "../x").is_err() && extra(&dir, "hi").is_none());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn lines_leave_silence_alone() {

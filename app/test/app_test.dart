@@ -586,6 +586,43 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('desktop: faces, turning, languages and HDR', (t) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Filters').first);
+    await tapOn(t, find.text('Face'));
+    await t.drag(dialOf('Bigger eyes'), const Offset(40, 0));
+    await pump(t);
+    expect((s.clip!.props['face'] as List)[1], greaterThan(0));
+    await t.ensureVisible(find.text('Reset'));
+    await tapOn(t, find.text('Reset'));
+    expect(s.clip!.props['face'], everyElement(0));
+
+    // A language that needs its file asks for it; a wrong file is refused.
+    await tapOn(t, find.text('Captions'));
+    if ((s.options['more_speech'] as List).contains('ml')) {
+      spoken.value = 'ml';
+      await pump(t);
+      expect(find.text('Add the Malayalam file'), findsOne);
+      s.addLanguage('${dir.path}/one.mp4');
+      await until(t, () => !s.adding.value);
+      expect(s.adding.value, isFalse);
+      expect(find.text('Add the Malayalam file'), findsOne);
+      spoken.value = '';
+      await pump(t);
+      expect(find.textContaining('Write captions'), findsOne);
+    }
+
+    await tapOn(t, find.text('Export'));
+    await tapOn(t, find.text('HDR'));
+    expect(find.text('Export video'), findsOne);
+    await tapOn(t, tip('Close'));
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('phone: copy and paste, and text that bends and glows', (
     t,
   ) async {

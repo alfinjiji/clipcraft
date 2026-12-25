@@ -11,10 +11,13 @@ use wgpu::util::DeviceExt;
 
 type Res<T> = Result<T, String>;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+/// For HDR: more than 1 is brighter than white.
+const DEEP: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 pub struct Frame {
     pub width: u32,
     pub height: u32,
+    /// Bytes, or in HDR 16-bit numbers in BT.2020 colours, encoded as HLG.
     pub data: Vec<u8>,
 }
 
@@ -47,6 +50,7 @@ struct LayerUniform {
     place: [f32; 4],
     mixer: [[f32; 4]; 6],
     curves: [[f32; 4]; 5],
+    warps: [crate::face::Warp; crate::face::WARPS],
 }
 
 /// What one track shows at an instant.
@@ -145,7 +149,7 @@ fn index(set: &[&str], v: &str) -> f32 {
 struct Upload {
     image: u64,
     used: u64,
-    size: (u32, u32),
+    size: (u32, u32, bool),
     texture: wgpu::Texture,
     view: wgpu::TextureView,
 }
@@ -162,6 +166,8 @@ pub struct Renderer {
     layer: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     comp: wgpu::RenderPipeline,
+    /// Turns the finished picture into HLG; only in HDR.
+    hlg: Option<wgpu::RenderPipeline>,
     raster: Raster,
     uploads: HashMap<String, Upload>,
     targets: Vec<wgpu::TextureView>,
@@ -178,6 +184,7 @@ struct Draw<'a> {
     props: Props,
     source: Source,
     people: Option<Image>,
+    warps: Vec<crate::face::Warp>,
     /// Shape of the picture, and the steadied view of it.
     look: (f32, [f32; 4]),
     /// Only decoration: nothing to take hold of.
@@ -217,12 +224,18 @@ impl Draw<'_> {
             ..Default::default()
         };
         let props = Props { brightness: props.brightness.max(-1.0), ..props };
-        Some(Draw { clip: self.clip, props, source: Source::Ready(img.clone(), *bw, *bh), people: None, look: self.look, behind: true })
+        Some(Draw { clip: self.clip, props, source: Source::Ready(img.clone(), *bw, *bh), people: None, warps: self.warps.clone(), look: self.look, behind: true })
     }
 }
 
 impl Renderer {
     pub fn new() -> Res<Self> {
+        Self::with(false)
+    }
+
+    /// With `deep`, light brighter than white is kept and frames are HDR.
+    pub fn with(deep: bool) -> Res<Self> {
+        let format = if deep { DEEP } else { FORMAT };
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
@@ -241,7 +254,7 @@ impl Renderer {
         .map_err(|e| format!("graphics driver error: {e}"))?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").replace("const DEEP: bool = false", &format!("const DEEP: bool = {deep}")).into()),
         });
         let tex = |binding| wgpu::BindGroupLayoutEntry {
             binding,
@@ -302,7 +315,7 @@ impl Renderer {
                     module: &module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
-                    targets: &[Some(FORMAT.into())],
+                    targets: &[Some(format.into())],
                 }),
                 multiview_mask: None,
                 cache: None,
@@ -317,6 +330,7 @@ impl Renderer {
             layer: pipe("fs_layer", &layout_layer),
             blur: pipe("fs_blur", &layout2),
             comp: pipe("fs_comp", &layout4),
+            hlg: deep.then(|| pipe("fs_hlg", &layout2)),
             adapter: format!("{} ({:?})", info.name, info.backend),
             software: info.device_type == wgpu::DeviceType::Cpu,
             device, queue, sampler, layout2, layout4, layout_layer,
@@ -339,10 +353,10 @@ impl Renderer {
         if self.size != (w, h) {
             // 0 and 1 accumulate, 2 incoming, 3 outgoing, 4 scratch for blur.
             self.output = (0..5)
-                .map(|_| self.texture(w, h, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC))
+                .map(|_| self.texture(w, h, self.hlg.is_some(), wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC))
                 .collect();
             self.targets = self.output.iter().map(|t| t.create_view(&Default::default())).collect();
-            let row = (w * 4).next_multiple_of(256);
+            let row = (w * if self.hlg.is_some() { 8 } else { 4 }).next_multiple_of(256);
             let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
                 size: row as u64 * h as u64,
@@ -355,14 +369,14 @@ impl Renderer {
         Ok(())
     }
 
-    fn texture(&self, width: u32, height: u32, extra: wgpu::TextureUsages) -> wgpu::Texture {
+    fn texture(&self, width: u32, height: u32, deep: bool, extra: wgpu::TextureUsages) -> wgpu::Texture {
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: None,
             size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: FORMAT,
+            format: if deep { DEEP } else { FORMAT },
             usage: wgpu::TextureUsages::TEXTURE_BINDING | extra,
             view_formats: &[],
             texture_binding_view_dimension: None,
@@ -373,9 +387,9 @@ impl Renderer {
         if img.width > self.max_side || img.height > self.max_side {
             return Err("a picture is too large for this graphics card".into());
         }
-        let size = (img.width, img.height);
+        let size = (img.width, img.height, img.deep);
         if self.uploads.get(key).is_none_or(|u| u.size != size) {
-            let texture = self.texture(size.0, size.1, wgpu::TextureUsages::COPY_DST);
+            let texture = self.texture(size.0, size.1, size.2, wgpu::TextureUsages::COPY_DST);
             let view = texture.create_view(&Default::default());
             self.uploads.insert(key.into(), Upload { image: 0, used: 0, size, texture, view });
         }
@@ -386,7 +400,7 @@ impl Renderer {
             self.queue.write_texture(
                 u.texture.as_image_copy(),
                 &img.data,
-                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.0 * 4), rows_per_image: None },
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.0 * if img.deep { 8 } else { 4 }), rows_per_image: None },
                 u.texture.size(),
             );
         }
@@ -399,6 +413,7 @@ impl Renderer {
         // Rasterize text a little larger than shown so scaled titles stay crisp.
         let k = 1.5f32.powi(props.scale.max(0.01).log(1.5).ceil() as i32).clamp(1.0, 5.0);
         let mut people = None;
+        let mut warps = vec![];
         let mut look = (1.0, [1.0, 0.0, 0.0, 0.0]);
         let source = match &clip.content {
             Content::Media { asset, frozen, .. } => {
@@ -414,6 +429,9 @@ impl Renderer {
                 look.0 = aw / ah;
                 if props.cutout {
                     people = pool.studies.mask(&a.id, st);
+                }
+                if crate::study::wants_faces(clip) {
+                    warps = pool.studies.faces(&a.id, st).iter().flat_map(|f| f.warps(&props.face)).collect();
                 }
                 if crate::study::wants_steady(p, clip) {
                     look.1 = pool.studies.steady(clip, st).unwrap_or(look.1);
@@ -432,7 +450,7 @@ impl Renderer {
                 Source::Ready(self.raster.shape(shape, *color, px as u32), side, side)
             }
         };
-        Draw { clip, props, source, people, look, behind: false }
+        Draw { clip, props, source, people, warps, look, behind: false }
     }
 
     /// Draws one clip into `target` (2 or 3).
@@ -480,9 +498,10 @@ impl Renderer {
             },
             mixer: std::array::from_fn(|i| {
                 let ([a, b, c], strength) = (p.mixer[i], if look.is_some() { p.lut_amount } else { 0.0 });
-                [a, b, c, if i == 0 { strength } else { 0.0 }]
+                [a, b, c, [strength, d.warps.len() as f32, 0.0, 0.0, 0.0, 0.0][i]]
             }),
             curves: std::array::from_fn(|i| [p.curves[1][i], p.curves[2][i], p.curves[3][i], p.curves[0][i]]),
+            warps: std::array::from_fn(|i| d.warps.get(i).copied().unwrap_or_default()),
         };
         let blur = p.blur * w.min(h) * 0.12;
         self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people), (6, &table)]);
@@ -596,6 +615,10 @@ impl Renderer {
             self.pass(&mut enc, &self.comp, 1 - acc, bytemuck::bytes_of(&u), &[(2, &self.targets[2]), (3, &self.targets[acc]), (4, &self.targets[3])]);
             acc = 1 - acc;
         }
+        if let Some(hlg) = &self.hlg {
+            self.pass(&mut enc, hlg, 1 - acc, &[0; 16], &[(2, &self.targets[acc])]);
+            acc = 1 - acc;
+        }
         let (buf, row) = self.out.as_ref().unwrap();
         enc.copy_texture_to_buffer(
             self.output[acc].as_image_copy(),
@@ -610,11 +633,15 @@ impl Renderer {
         buf.map_async(wgpu::MapMode::Read, .., move |r| drop(tx.send(r)));
         self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("graphics driver error: {e}"))?;
         rx.recv().map_err(|e| e.to_string())?.map_err(|e| format!("graphics driver error: {e}"))?;
-        let mut data = Vec::with_capacity((size.0 * size.1 * 4) as usize);
+        let mut data = Vec::with_capacity((size.0 * size.1 * if self.hlg.is_some() { 8 } else { 4 }) as usize);
         {
             let view = buf.get_mapped_range(..).map_err(|e| format!("graphics driver error: {e}"))?;
             for line in view.chunks(*row as usize) {
-                data.extend_from_slice(&line[..size.0 as usize * 4]);
+                if self.hlg.is_some() {
+                    data.extend(line[..size.0 as usize * 8].chunks_exact(2).flat_map(|b| whole(u16::from_le_bytes([b[0], b[1]])).to_le_bytes()));
+                } else {
+                    data.extend_from_slice(&line[..size.0 as usize * 4]);
+                }
             }
         }
         buf.unmap();
@@ -622,6 +649,21 @@ impl Renderer {
         self.uploads.retain(|_, u| u.used + 30 > tick);
         Ok((Frame { width: size.0, height: size.1, data }, errors))
     }
+}
+
+/// A 16-bit float from 0 to 1 as a whole number up to 65535.
+fn whole(b: u16) -> u16 {
+    static ALL: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        (0..=0x3c00u32)
+            .map(|b| {
+                let (e, m) = (b >> 10, (b & 0x3ff) as f32 / 1024.0);
+                let v = if e == 0 { m / 16_384.0 } else { (1.0 + m) * (e as f32 - 15.0).exp2() };
+                (v * 65_535.0).round() as u16
+            })
+            .collect()
+    });
+    all.get(b as usize).copied().unwrap_or(if b < 0x7c01 { u16::MAX } else { 0 })
 }
 
 /// Largest even size with the canvas' shape whose short edge is at most `short`.

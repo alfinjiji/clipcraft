@@ -151,6 +151,14 @@ Future<String> speak(String text, String? language) async {
   }
 }
 
+/// One file of any kind, or null.
+Future<String?> pickAny() async {
+  if (Platform.isAndroid) {
+    return (await _ask<List<Object?>>('pick', ['*/*']))?.cast<String>().first;
+  }
+  return (await openFile())?.path;
+}
+
 /// The text of a caption file, or null if none was chosen.
 Future<String?> pickCaptions() async =>
     (await _pickText('Captions', ['srt', 'vtt'], 4 << 20))?.$2;

@@ -7,6 +7,7 @@ pub mod api;
 pub mod audio;
 pub mod edit;
 pub mod export;
+pub mod face;
 pub mod ffi;
 pub mod find;
 pub mod follow;

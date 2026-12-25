@@ -49,6 +49,11 @@ class _ExportViewState extends State<ExportView> {
       'mp4',
       'An MP4 with HEVC. Smaller, but takes longer and some old devices cannot play it.',
     ),
+    'hdr': (
+      'HDR',
+      'mp4',
+      'HEVC in ten bits that keeps the bright light of HDR videos. For HDR screens; not every device can make or show it.',
+    ),
     'gif': (
       'GIF',
       'gif',
@@ -58,7 +63,7 @@ class _ExportViewState extends State<ExportView> {
     'picture': ('Picture', 'png', 'What is at the playhead now, as a PNG.'),
   };
 
-  bool get _moves => codec == 'h264' || codec == 'hevc';
+  bool get _moves => const {'h264', 'hevc', 'hdr'}.contains(codec);
 
   @override
   void initState() {

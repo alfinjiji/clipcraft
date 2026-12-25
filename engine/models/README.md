@@ -6,5 +6,15 @@
   (SHA-256 `191ac9529ae506ee0beefa6b2c945a172dab9d07d1e802a290a4e4038226658b`),
   converted without changes to the weights by `convert.py`. Outputs differ from the original by
   at most 0.00002.
+- `face.onnx`: finds faces. MediaPipe BlazeFace (full range) by Google, Apache License 2.0, from
+  `https://huggingface.co/litert-community/MediaPipe-FaceDetector-BlazeFace-Full-Range`
+  (SHA-256 `3698b18f063835bc609069ef052228fbe86d9c9a6dc8dcb7c7c2d69aed2b181b`), converted by `convert.py`.
+- `mesh.onnx`: finds the places in a face. MediaPipe Face Landmarker by Google, Apache License 2.0:
+  `face_landmarks_detector.tflite` in `face_landmarker.task` from
+  `https://huggingface.co/litert-community/MediaPipe-FaceLandmarker`
+  (SHA-256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`), converted by `convert.py`.
+  Both give the originals' results to within 0.001 of the numbers they return.
+- Hindi and Malayalam: files that users add themselves. `language.py` makes them and
+  `.github/workflows/languages.yml` publishes them; sources and authors are named there.
 - `speech.bin`: hears speech. Whisper base (5-bit, from `ggerganov/whisper.cpp`) by OpenAI, MIT licence. Not in the repository;
   `fetch.sh` downloads it and checks it. Without it the app builds, without automatic captions.

@@ -666,21 +666,72 @@ class CaptionsPanel extends StatelessWidget {
       final c = s.clip;
       final one = c != null && hasSound(s, c);
       return column([
-        Btn(
-          one ? 'Write captions for this clip' : 'Write captions from speech',
-          icon: 'mic',
-          primary: true,
-          onTap: s.isEmpty
-              ? null
-              : () => s.transcribe(one ? c : null, _code(spoken)),
+        ValueListenableBuilder(
+          valueListenable: spoken,
+          builder: (_, now, _) => _lacking.contains(now)
+              ? _addLanguage(now)
+              : Btn(
+                  one
+                      ? 'Write captions for this clip'
+                      : 'Write captions from speech',
+                  icon: 'mic',
+                  primary: true,
+                  onTap: s.isEmpty
+                      ? null
+                      : () => s.transcribe(one ? c : null, _code(spoken)),
+                ),
         ),
-        _language('Spoken language', spoken, s.options['speech']),
+        _language('Spoken language', spoken, [
+          ...s.options['speech'] as List,
+          ..._lacking,
+        ]),
+        ValueListenableBuilder(
+          valueListenable: spoken,
+          builder: (_, now, _) =>
+              (s.options['added_speech'] as List).contains(now)
+              ? Btn(
+                  'Remove ${languages[now]} (190 MB)',
+                  icon: 'trash',
+                  onTap: () => s.removeLanguage(now),
+                )
+              : const SizedBox.shrink(),
+        ),
         const Empty(
           'Made on this device. Works best with clear speech; check names and numbers afterwards.',
         ),
       ]);
     },
   );
+
+  /// Languages that need a file of their own first.
+  List get _lacking => s.options['more_speech'] as List;
+
+  Widget _addLanguage(String code) => ValueListenableBuilder(
+    valueListenable: s.adding,
+    builder: (_, busy, _) => column([
+      Btn(
+        busy ? 'Checking the file…' : 'Add the ${languages[code]} file',
+        icon: 'plus',
+        primary: true,
+        onTap: busy ? null : _pickLanguage,
+      ),
+      Empty(
+        '${languages[code]} needs one extra file of 190 MB: clipcraft-captions-$code.bin, '
+        'from "Caption languages" on the release page of ClipCraft. Download it once, then add it here.',
+      ),
+    ]),
+  );
+
+  Future<void> _pickLanguage() async {
+    try {
+      final path = await pickAny();
+      if (path == null) return;
+      s.spokenLanguage = (l) => spoken.value = l;
+      s.addLanguage(path);
+    } on Exception {
+      s.say('That file could not be read');
+    }
+  }
 
   /// Captions are the text clips low in the frame that share a track.
   Track? get track {
@@ -1058,16 +1109,71 @@ class FilterPanel extends StatefulWidget {
 }
 
 class _FilterPanelState extends State<FilterPanel> {
-  bool adjust = false;
+  String part = 'filters';
   @override
   Widget build(BuildContext context) => column([
     Seg(
-      const {false: 'Filters', true: 'Adjust'},
-      adjust,
-      (v) => setState(() => adjust = v),
+      const {'filters': 'Filters', 'adjust': 'Adjust', 'face': 'Face'},
+      part,
+      (v) => setState(() => part = v),
     ),
-    adjust ? AdjustPanel(widget.s) : LookPanel(widget.s, 'filter'),
+    switch (part) {
+      'adjust' => AdjustPanel(widget.s),
+      'face' => FacePanel(widget.s),
+      _ => LookPanel(widget.s, 'filter'),
+    },
   ]);
+}
+
+/// Reshapes the faces in a video or photo.
+class FacePanel extends StatelessWidget {
+  const FacePanel(this.s, {super.key});
+  final Session s;
+  static const _names = [
+    'Slimmer face',
+    'Bigger eyes',
+    'Smaller nose',
+    'Shorter chin',
+    'Smile',
+  ];
+  @override
+  Widget build(BuildContext context) {
+    final c = s.target;
+    final a = c == null ? null : s.assetOf(c);
+    if (c == null || a == null || a.kind == 'audio') {
+      return const Empty('Select a video or photo of a person first.');
+    }
+    final face = [
+      for (final v in c.props['face'] as List) (v as num).toDouble(),
+    ];
+    return column([
+      for (final (i, n) in _names.indexed)
+        Dial(
+          n,
+          value: face[i],
+          min: -1,
+          max: 1,
+          reset: 0,
+          show: (v) => '${(v * 100).round()}',
+          group: s.group,
+          onChanged: (v, g) => s.setPropRaw(c, 'face', [...face]..[i] = v, g),
+        ),
+      if (face.any((v) => v != 0)) ...[
+        ValueListenableBuilder(
+          valueListenable: s.studying,
+          builder: (_, done, _) => done == null
+              ? const SizedBox.shrink()
+              : Text('Looking for faces… ${percent(done)}', style: small),
+        ),
+        Btn(
+          'Reset',
+          icon: 'undo',
+          onTap: () => s.setPropRaw(c, 'face', List.filled(5, 0.0)),
+        ),
+      ],
+      const Empty('Works for up to three faces that look at the camera.'),
+    ]);
+  }
 }
 
 class AdjustPanel extends StatelessWidget {
@@ -1790,6 +1896,11 @@ class Section extends StatelessWidget {
                 'Follow and resize with it',
                 icon: 'target',
                 onTap: () => s.followObject(c, resize: true),
+              ),
+              Btn(
+                'Follow, resize and turn',
+                icon: 'target',
+                onTap: () => s.followObject(c, resize: true, turn: true),
               ),
             ]),
     ),

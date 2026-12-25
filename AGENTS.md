@@ -8,7 +8,7 @@ Scope and status: `docs/flutter/PLAN.md`.
 - `engine/`: Rust. `model` and `edit` are pure and hold all editing rules. `media`, `render`,
   `player`, `record` and `export` own native resources. `sound` prepares cleaned and stretched
   sound ahead of playback, `voice` changes voices and lowers music, `study` finds people and
-  measures camera motion, `follow` follows objects, `find` finds pauses, new shots and loudness,
+  measures camera motion, `follow` follows objects, `face` finds and reshapes faces, `find` finds pauses, new shots and loudness,
   `music` composes tunes, `lut` keeps colour looks from files, `speech` writes captions, `proxy`
   makes light copies for the preview. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
@@ -18,6 +18,8 @@ Scope and status: `docs/flutter/PLAN.md`.
   frames as a Flutter texture.
 - `engine/android.sh`: builds FFmpeg and the engine for Android.
 - `engine/models/`: the models; `fetch.sh` downloads the speech model, which is not in git.
+  `language.py` makes the caption files users add; `languages.yml` publishes them once. The app takes
+  only files whose hash is in `speech.rs`.
 - `packaging/`, `.github/workflows/release.yml`: every merge to `main` is released. Start commit
   subjects with `feat:` or `fix:`; they set the version and are the release notes.
 
@@ -25,6 +27,7 @@ Scope and status: `docs/flutter/PLAN.md`.
 
 - An edit maps one valid project to another; invalid edits change nothing.
 - Preview and export use the same renderer. Never add an effect to only one.
+  In HDR exports colours go above 1: split that off with `beyond` before changing colours.
 - Nothing slow on the interface thread, and nothing that waits in the audio callback.
 - Treat media, captions and project files as hostile. Keep the limits.
 - Kotlin called by name from C++ needs `@Keep`; release builds strip it otherwise.

@@ -21,10 +21,10 @@ platform documentation, and general editing conventions (timeline, trim handles,
 | Area | Works today | Not built yet |
 | --- | --- | --- |
 | Timeline | Multi-track, trim, split, move, snap, selecting several clips to move, copy or delete together, markers, duplicate, copy and paste of clips and looks, replacing files, cutting out pauses, splitting at new shots, freeze, reverse, speed curves, undo, autosave, templates, light copies of videos above 1080p | |
-| Picture | Scale, move, rotate, crop, flip, blend, 5 masks that move and turn, key colour, people cut-out, person in view, following objects, steadying, 16 filters, 11 adjustments with sharpening and skin smoothing, looks from `.cube` files, tone curves, a mixer for 6 colours, blur, blurred picture behind, 19 effects, 18 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes with 5 easings, HDR input | Reshaping faces, objects that turn or are hidden for long while followed |
-| Text | 11 styles, fonts, letter and line spacing, two-colour fills, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, reading aloud | Captions in Hindi, Malayalam and others the small speech model writes badly |
+| Picture | Scale, move, rotate, crop, flip, blend, 5 masks that move and turn, key colour, people cut-out, person in view, following objects that turn, change size or are hidden for a while, reshaping faces, steadying, 16 filters, 11 adjustments with sharpening and skin smoothing, looks from `.cube` files, tone curves, a mixer for 6 colours, blur, blurred picture behind, 19 effects, 18 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes with 5 easings, HDR input | |
+| Text | 11 styles, fonts, letter and line spacing, two-colour fills, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, and in Hindi and Malayalam with a file the user adds, reading aloud | Captions in other languages the small speech model writes badly |
 | Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over, beat markers, noise removal, a three-part equaliser, 6 voice changers, lowering under other sound, equal loudness, natural pitch, 13 sound effects, 8 composed tunes of any length, listening before adding | |
-| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; GIF, M4A sound, PNG picture | HDR output |
+| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; HDR (HEVC, 10 bits, HLG) where the encoder allows; GIF, M4A sound, PNG picture | HDR preview: it shows ordinary light |
 | Projects | Atomic saves with a backup, reopen, relink, recently deleted for 30 days, settings and storage | |
 | Platforms | Linux; Android 10 and newer, run so far only in an emulator | Windows, macOS, iOS, web |
 
@@ -65,7 +65,7 @@ contain it. The APK contains an LGPL build without it.
 3. **Measure** on real hardware and fix what misses section 5: GPU-side colour conversion,
    hardware decoding, shared textures.
 4. **Creator tools:** done, see section 2.
-5. **On-device AI:** done with small models: people (MediaPipe) and speech (Whisper base).
+5. **On-device AI:** done with small models: people and faces (MediaPipe) and speech (Whisper base).
 6. Windows, macOS, iOS, then web with a declared subset.
 
 ## 5. Performance budgets
@@ -98,6 +98,7 @@ In place:
   recorded. It is left out of cloud backups.
 - Effects flash at most twice a second.
 - The models are fixed files checked by hash, built into the engine; none is downloaded by the app.
+  Files for more caption languages are added by hand and refused unless their hash is known.
 - Damaged media and project files are run through the parsers with the `corrupt` example.
 
 To do: run FFmpeg in a separate low-privilege process.

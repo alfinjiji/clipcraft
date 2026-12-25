@@ -19,11 +19,13 @@ Flutter interface, Rust engine.
 - **Start fast:** 8 templates to fill with your own files, and templates of your own.
 - **Picture:** crop, masks to move and turn, blend modes, 16 filters, 19 effects, 18 transitions,
   entrance, exit and continuous movement. Adjust light and colour, with curves, looks from
-  `.cube` files, or one colour by itself; sharpen, smooth skin, and fill empty edges with the blurred picture. HDR video is converted to
-  look right.
-- **Follow:** text, stickers and overlays can stay on a thing that moves in the video.
+  `.cube` files, or one colour by itself; sharpen, smooth skin, and fill empty edges with the
+  blurred picture. HDR video looks right beside ordinary video.
+- **Follow:** text, stickers and overlays can stay on a thing that moves in the video, grow and turn
+  with it, and find it again after it was hidden.
 - **People:** cut them out of the background, or keep them in view when a wide video becomes a
-  tall one. Shaky footage can be steadied.
+  tall one. Make faces slimmer, eyes bigger, noses smaller, or add a smile. Shaky footage can be
+  steadied.
 - **Text:** styles and fonts, letter and line spacing, two-colour fills, glow, text on an arc, text that types itself, comes word by word
   or lights up each word, colour emoji, captions written from speech, SRT and VTT files,
   reading aloud with the device's own voices.
@@ -31,11 +33,24 @@ Flutter interface, Rust engine.
 - **Sound:** voice-over, 6 voice changers, music that lowers itself under speech, clips made
   equally loud, 13 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed,
   listening before adding.
-- **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second. Also a GIF, only the
+- **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second, or in HDR (HLG, ten bits)
+  on devices that can make it. Also a GIF, only the
   sound (M4A), or one picture (PNG).
 
 Captions can be written from speech in Chinese, Dutch, English, French, German, Indonesian, Italian,
 Japanese, Korean, Polish, Portuguese, Russian, Spanish and Turkish. Names and numbers need a check.
+
+### Captions in Hindi and Malayalam
+
+These need one extra file each (190 MB), added once:
+
+1. Download `clipcraft-captions-hi.bin` (Hindi) or `clipcraft-captions-ml.bin` (Malayalam) from
+   [Caption languages](https://github.com/alfinjiji/clipcraft/releases/tag/languages-1).
+2. In ClipCraft open **Captions**, choose the language under **Spoken language**, press
+   **Add the … file** and pick the download. It can be deleted afterwards.
+
+Expect to correct them: in a small trial about one letter in eight was wrong. The app accepts only
+these exact files.
 
 ## Install on Android
 
@@ -147,6 +162,6 @@ first version signed with the new key needs one last uninstall of an older app.
 ## Parts made by others
 
 FFmpeg (LGPL 2.1; the APK contains version 6.1.7 unchanged, built by `engine/android.sh`), the
-MediaPipe selfie segmenter (Apache 2.0), OpenAI's Whisper through whisper.cpp (MIT), the fonts
+MediaPipe selfie segmenter, face detector and face landmarks (Apache 2.0), OpenAI's Whisper through whisper.cpp (MIT), the fonts
 Inter, Space Grotesk (SIL OFL) and Roboto, and Rust and Flutter packages. The app lists every
 licence under **Settings → Licences**. The Ubuntu package uses the system's own FFmpeg.

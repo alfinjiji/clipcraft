@@ -22,6 +22,8 @@ const SLOP: Time = FLICKS / 1000;
 /// A mask per frame: 0 is background, 255 a person. Deflated.
 #[derive(Default)]
 pub struct Masks(Vec<(Time, Vec<u8>)>);
+/// The faces in each frame, packed.
+pub type Faces = Vec<(Time, Vec<u8>)>;
 /// Motion since the previous frame, about the picture's centre: across and down in
 /// picture heights, clockwise angle, and natural logarithm of the growth.
 type Moves = Vec<(Time, [f32; 4])>;
@@ -34,8 +36,25 @@ pub struct Steady(Vec<(Time, [f32; 4])>);
 struct Found {
     masks: HashMap<(String, i64), Arc<Masks>>,
     moves: HashMap<(String, i64), Arc<Moves>>,
+    faces: HashMap<(String, i64), Arc<Faces>>,
     /// By clip, with what it was made for. While that changes, the old one still helps.
     steady: HashMap<String, (u64, Arc<Steady>)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Kind {
+    People,
+    Motion,
+    Faces,
+}
+
+pub fn wants_faces(c: &Clip) -> bool {
+    c.props.face != [0.0; 5]
+}
+
+/// What a clip asks to be found out.
+fn kinds(p: &Project, c: &Clip) -> impl Iterator<Item = Kind> {
+    [(c.props.cutout, Kind::People), (wants_steady(p, c), Kind::Motion), (wants_faces(c), Kind::Faces)].into_iter().filter(|k| k.0).map(|k| k.1)
 }
 
 #[derive(Default, Clone)]
@@ -53,12 +72,12 @@ pub fn wants_steady(p: &Project, c: &Clip) -> bool {
 }
 
 /// Which studies a project asks for. While this stays the same, work under way is useful.
-pub fn wanted(p: &Project) -> HashSet<(String, bool, bool)> {
+pub fn wanted(p: &Project) -> HashSet<(String, Kind)> {
     p.tracks
         .iter()
         .flat_map(|t| &t.clips)
-        .filter(|c| c.props.cutout || wants_steady(p, c))
-        .filter_map(|c| Some((asset_of(p, c)?.id.clone(), c.props.cutout, wants_steady(p, c))))
+        .filter_map(|c| Some((asset_of(p, c)?.id.clone(), c)))
+        .flat_map(|(id, c)| kinds(p, c).map(move |k| (id.clone(), k)))
         .collect()
 }
 
@@ -85,18 +104,23 @@ fn at<T>(list: &[(Time, T)], t: Time) -> Option<&(Time, T)> {
     list[..list.partition_point(|x| x.0 <= t + SLOP)].last()
 }
 
+/// The part whose frame is on screen at `t`.
+fn shown<T>(parts: &HashMap<(String, i64), Arc<T>>, list: impl Fn(&T) -> &[(Time, Vec<u8>)], asset: &str, t: Time) -> Option<Arc<T>> {
+    let get = |n: i64| parts.get(&(asset.to_string(), n)).filter(|m| !list(m).is_empty());
+    let n = t / CHUNK;
+    // Just after a boundary the last frame before it is still on screen.
+    match get(n).filter(|m| list(m)[0].0 <= t + SLOP) {
+        Some(m) => Some(m.clone()),
+        None => get(n - 1).or_else(|| get(n)).cloned(),
+    }
+}
+
 impl Studies {
     /// The mask for source time `t` as a picture whose every channel is the mask.
     pub fn mask(&self, asset: &str, t: Time) -> Option<Image> {
         let part = {
             let f = self.0.lock().unwrap();
-            let get = |n: i64| f.masks.get(&(asset.to_string(), n)).filter(|m| !m.0.is_empty());
-            let n = t / CHUNK;
-            // Just after a boundary the last frame before it is still on screen.
-            match get(n).filter(|m| m.0[0].0 <= t + SLOP) {
-                Some(m) => m.clone(),
-                None => get(n - 1).or_else(|| get(n))?.clone(),
-            }
+            shown(&f.masks, |m| &m.0, asset, t)?
         };
         let packed = &at(&part.0, t).or(part.0.first())?.1;
         let m = miniz_oxide::inflate::decompress_to_vec_with_limit(packed, SIDE * SIDE).ok()?;
@@ -104,6 +128,15 @@ impl Studies {
             return None;
         }
         Some(Image::new(SIDE as u32, SIDE as u32, 0, m.iter().flat_map(|v| [*v; 4]).collect()))
+    }
+
+    pub fn faces(&self, asset: &str, t: Time) -> Vec<crate::face::Face> {
+        let part = {
+            let f = self.0.lock().unwrap();
+            shown(&f.faces, |m| &m[..], asset, t)
+        };
+        let Some(part) = part else { return vec![] };
+        at(&part, t).or(part.first()).map(|f| crate::face::Face::unpack(&f.1)).unwrap_or_default()
     }
 
     pub fn steady(&self, c: &Clip, t: Time) -> Option<[f32; 4]> {
@@ -118,6 +151,7 @@ impl Studies {
         let mut f = self.0.lock().unwrap();
         f.masks.retain(|k, _| k.0 != asset);
         f.moves.retain(|k, _| k.0 != asset);
+        f.faces.retain(|k, _| k.0 != asset);
         f.steady.clear();
     }
 
@@ -128,45 +162,52 @@ impl Studies {
         static ONE: Mutex<()> = Mutex::new(());
         let _turn = ONE.lock().unwrap_or_else(|e| e.into_inner());
         let clips = || p.tracks.iter().filter(|t| t.kind != TrackKind::Audio).flat_map(|t| &t.clips);
-        let mut jobs: Vec<(&Asset, i64, bool)> = vec![];
+        let mut jobs: Vec<(&Asset, i64, Kind)> = vec![];
         for c in clips() {
             let Some(a) = asset_of(p, c).filter(|a| Path::new(&a.path).is_file()) else { continue };
             let (from, to) = span(a, c);
             for n in from / CHUNK..=to / CHUNK {
-                if c.props.cutout {
-                    jobs.push((a, n, true));
-                }
-                if wants_steady(p, c) {
-                    jobs.push((a, n, false));
-                }
+                jobs.extend(kinds(p, c).map(|k| (a, n, k)));
             }
         }
         let mut seen = HashSet::new();
-        jobs.retain(|(a, n, people)| seen.insert((&a.id, *n, *people)));
+        jobs.retain(|(a, n, kind)| seen.insert((&a.id, *n, *kind)));
         {
             let mut f = self.0.lock().unwrap();
-            let needed = |k: &(String, i64), people| seen.contains(&(&k.0, k.1, people));
-            f.masks.retain(|k, _| needed(k, true));
-            f.moves.retain(|k, _| needed(k, false));
+            let needed = |k: &(String, i64), kind| seen.contains(&(&k.0, k.1, kind));
+            f.masks.retain(|k, _| needed(k, Kind::People));
+            f.moves.retain(|k, _| needed(k, Kind::Motion));
+            f.faces.retain(|k, _| needed(k, Kind::Faces));
             let ids: HashSet<&String> = clips().filter(|c| wants_steady(p, c)).map(|c| &c.id).collect();
             f.steady.retain(|k, _| ids.contains(k));
-            jobs.retain(|(a, n, people)| {
+            jobs.retain(|(a, n, kind)| {
                 let k = (a.id.clone(), *n);
-                if *people { !f.masks.contains_key(&k) } else { !f.moves.contains_key(&k) }
+                !match kind {
+                    Kind::People => f.masks.contains_key(&k),
+                    Kind::Motion => f.moves.contains_key(&k),
+                    Kind::Faces => f.faces.contains_key(&k),
+                }
             });
         }
         let mut changed = false;
         let all = jobs.len() as f32;
-        for (i, (a, n, people)) in jobs.into_iter().enumerate() {
+        for (i, (a, n, kind)) in jobs.into_iter().enumerate() {
             let part = |x: f32| progress((i as f32 + x) / all);
             part(0.0);
             let key = (a.id.clone(), n);
-            if people {
-                let Some(m) = masks(a, n, cache, stop, &part)? else { return Ok(changed) };
-                self.0.lock().unwrap().masks.insert(key, Arc::new(m));
-            } else {
-                let Some(m) = moves(a, n, cache, stop, &part)? else { return Ok(changed) };
-                self.0.lock().unwrap().moves.insert(key, Arc::new(m));
+            match kind {
+                Kind::People => {
+                    let Some(m) = masks(a, n, cache, stop, &part)? else { return Ok(changed) };
+                    self.0.lock().unwrap().masks.insert(key, Arc::new(m));
+                }
+                Kind::Motion => {
+                    let Some(m) = moves(a, n, cache, stop, &part)? else { return Ok(changed) };
+                    self.0.lock().unwrap().moves.insert(key, Arc::new(m));
+                }
+                Kind::Faces => {
+                    let Some(m) = faces(a, n, cache, stop, &part)? else { return Ok(changed) };
+                    self.0.lock().unwrap().faces.insert(key, Arc::new(m));
+                }
             }
             changed = true;
         }
@@ -333,6 +374,27 @@ fn masks(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dy
     }
     store(&path, &out)?;
     Ok(Some(Masks(out)))
+}
+
+fn faces(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dyn Fn(f32)) -> Res<Option<Faces>> {
+    let path = file(cache, a, n, "face");
+    if let Some(f) = fetch(&path) {
+        return Ok(Some(f));
+    }
+    let mut finder = crate::face::Finder::default();
+    let mut out: Faces = vec![];
+    let done = look(a, n, (640, 640), stop, progress, &mut |t, img| {
+        let list = finder.step(img)?;
+        if t >= n * CHUNK {
+            out.push((t, crate::face::Face::pack(&list)));
+        }
+        Ok(())
+    })?;
+    if !done {
+        return Ok(None);
+    }
+    store(&path, &out)?;
+    Ok(Some(out))
 }
 
 // ---------------------------------------------------------------- camera motion
