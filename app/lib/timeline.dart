@@ -234,7 +234,11 @@ class _TimelineState extends State<Timeline> {
       0,
       s.playhead.value,
       for (final c in s.clips)
-        if (c.id != ignore) ...[c.start, c.end],
+        if (c.id != ignore) ...[
+          c.start,
+          c.end,
+          ...c.beatsBetween(t - reach, t + reach),
+        ],
     ]) {
       if ((x - t).abs() < reach) {
         reach = (x - t).abs();
@@ -648,6 +652,7 @@ class _LanesPainter extends CustomPainter {
     final strip = asset == null || sound ? null : s.thumbs[asset.id];
     if (strip != null) _thumbs(canvas, c, asset!, strip, box, from, to);
     if (sound && asset != null) _wave(canvas, c, asset, box, from, to);
+    _beats(canvas, c, box, from, to);
     canvas.restore();
 
     final missing = asset != null && s.missing.contains(asset.id);
@@ -656,6 +661,7 @@ class _LanesPainter extends CustomPainter {
         (c.shape != null ? title(c.shape!['shape']) : asset?.name ?? '');
     label = label.replaceAll('\n', ' ');
     if (missing) label = 'Missing: $label';
+    if (c.curve.isNotEmpty) label += '  Curve';
     if (c.speed != 1) label += '  ${_speed(c.speed)}';
     final room = to - from - 20;
     if (room > 16 && label.isNotEmpty) {
@@ -774,6 +780,29 @@ class _LanesPainter extends CustomPainter {
         paint,
       );
     }
+  }
+
+  void _beats(Canvas canvas, Clip c, Rect box, double from, double to) {
+    // Too close to tell apart: show every second, fourth... beat instead.
+    final all = c.beatsBetween(t._timeAt(from), t._timeAt(to)).toList();
+    if (all.isEmpty) return;
+    var every = 1;
+    while ((to - from) / all.length * every < 5) {
+      every *= 2;
+    }
+    // Counted from the clip's first beat so that dots keep still while scrolling.
+    final first = every == 1 ? 0 : c.beatsBetween(c.start, all.first).length;
+    canvas.drawPoints(
+      PointMode.points,
+      [
+        for (final (i, b) in all.indexed)
+          if ((first + i) % every == 0) Offset(t._xOf(b), box.bottom - 4),
+      ],
+      Paint()
+        ..strokeWidth = 4
+        ..strokeCap = StrokeCap.round
+        ..color = const Color(0xFFFFE08A),
+    );
   }
 
   void _wave(Canvas canvas, Clip c, Asset a, Rect box, double from, double to) {

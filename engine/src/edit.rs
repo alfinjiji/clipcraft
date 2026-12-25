@@ -23,6 +23,9 @@ pub enum Edit {
     Style { clip: String, patch: Value },
     ShapeColor { clip: String, color: [f32; 4] },
     Speed { clip: String, speed: f64 },
+    /// A speed ramp over the same source; no points makes the speed constant again.
+    SpeedCurve { clip: String, points: Vec<[f64; 2]> },
+    Beats { clip: String, beats: Vec<Time> },
     Reverse { clip: String },
     Freeze { clip: String, at: Time },
     DetachAudio { clip: String },
@@ -62,13 +65,19 @@ impl Editor {
     /// Applies an edit atomically. Edits sharing a non-empty `group` (one slider drag)
     /// collapse into a single undo step. Returns the id of the clip to select, if any.
     pub fn apply(&mut self, edit: Edit, group: &str) -> Result<Option<String>, String> {
-        let mut next = (*self.project).clone();
+        let merge = !group.is_empty() && self.undo.last().is_some_and(|(_, g)| g == group);
+        // Speeds round the length to whole frames. During a drag, start from where it
+        // began so that rounding does not add up.
+        let base = match (&edit, self.undo.last()) {
+            (Edit::Speed { .. } | Edit::SpeedCurve { .. }, Some((p, _))) if merge => p,
+            _ => &self.project,
+        };
+        let mut next = (**base).clone();
         let select = run(&mut next, edit)?;
         next.validate()?;
         if next == *self.project {
             return Ok(select);
         }
-        let merge = !group.is_empty() && self.undo.last().is_some_and(|(_, g)| g == group);
         if !merge {
             self.undo.push((self.project.clone(), group.into()));
             if self.undo.len() > HISTORY {
@@ -140,6 +149,7 @@ fn clip(content: Content, start: Time, duration: Time) -> Clip {
         props: Props::default(),
         keys: Default::default(),
         transition: None,
+        beats: vec![],
     }
 }
 
@@ -253,13 +263,16 @@ fn split_at(p: &mut Project, ti: usize, ci: usize, at: Time) -> Result<String, S
     right.transition = None;
     let cut = at - c.start;
     let total = c.duration;
-    let half_src = |speed: f64, d: Time| (d as f64 * speed).round() as Time;
+    let (before, all) = (c.source_offset(cut), c.source_offset(total));
     if let (
-        Content::Media { source_in: l, speed, reversed, frozen: false, .. },
-        Content::Media { source_in: r, .. },
+        Content::Media { source_in: l, reversed, frozen: false, curve: lc, .. },
+        Content::Media { source_in: r, curve: rc, .. },
     ) = (&mut c.content, &mut right.content)
     {
-        if *reversed { *l += half_src(*speed, total - cut) } else { *r += half_src(*speed, cut) }
+        if *reversed { *l += (all - before).round() as Time } else { *r += before.round() as Time }
+        let x = cut as f64 / total as f64;
+        *rc = curve_window(lc, x, 1.0);
+        *lc = curve_window(lc, 0.0, x);
     }
     for (name, keys) in c.keys.clone() {
         let v = sample_keys(&keys, cut).unwrap_or(0.0);
@@ -280,6 +293,22 @@ fn split_at(p: &mut Project, ti: usize, ci: usize, at: Time) -> Result<String, S
     Ok(id)
 }
 
+/// Plays the same source in `ratio` times the time, moving keyframes along.
+fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time>) {
+    let d = ((c.duration as f64 * ratio + 0.5) as Time).div_euclid(frame) * frame;
+    c.duration = d.clamp(frame, next - c.start);
+    // Rounding up never reaches more than a frame past the end of the source.
+    if let (Some(len), Content::Media { source_in, .. }) = (source, &c.content) {
+        let average = c.source_offset(c.duration) / c.duration as f64;
+        let most = ((len - source_in) as f64 / average / frame as f64).ceil() as Time * frame;
+        c.duration = c.duration.min(most).max(frame);
+    }
+    for keys in c.keys.values_mut() {
+        keys.iter_mut().for_each(|k| k.t = (k.t as f64 * ratio).round() as Time);
+        keys.dedup_by_key(|k| k.t);
+    }
+}
+
 fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
     let mut select = None;
     match edit {
@@ -287,7 +316,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             let a = p.assets.get(&asset).ok_or("import the file first")?.clone();
             let d = if a.kind == AssetKind::Image { DEFAULT_STILL } else { a.duration };
             let d = floor_frame(p, d).max(p.frame());
-            let content = Content::Media { asset, source_in: 0, speed: 1.0, reversed: false, frozen: false };
+            let content = Content::Media { asset, source_in: 0, speed: 1.0, curve: vec![], reversed: false, frozen: false };
             let main = !overlay && a.kind != AssetKind::Audio;
             if main && p.tracks[0].locked {
                 return Err("the track is locked".into());
@@ -359,16 +388,21 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             let e = end.map_or(e0, |e| p.snap(e)).clamp(s + frame, hi);
             let c = &mut p.tracks[ti].clips[ci];
             let (mut ds, mut de) = (s - s0, e - e0);
-            if let (Some(len), Content::Media { source_in, speed, reversed, .. }) = (limit, &mut c.content) {
+            let old = c.clone();
+            if let (Some(len), Content::Media { source_in, reversed, curve, .. }) = (limit, &mut c.content) {
                 // Handles available in the source on each side of the clip, as whole frames.
-                let used = ((e0 - s0) as f64 * *speed).round() as Time;
-                let whole = |src: Time| ((src.max(0) as f64 / *speed) as Time).div_euclid(frame) * frame;
-                let (before, after) = (whole(*source_in), whole(len - *source_in - used));
-                let (left, right) = if *reversed { (after, before) } else { (before, after) };
-                ds = ds.max(-left);
-                de = de.min(right);
-                let shift = if *reversed { -de } else { ds };
-                *source_in = (*source_in + (shift as f64 * *speed).round() as Time).max(0);
+                let used = old.source_offset(old.duration);
+                let whole = |src: Time, rate: f64| ((src.max(0) as f64 / rate) as Time).div_euclid(frame) * frame;
+                let (mut left, mut right) = (*source_in, len - *source_in - used.round() as Time);
+                if *reversed {
+                    std::mem::swap(&mut left, &mut right);
+                }
+                ds = ds.max(-whole(left, old.rate_at(0)));
+                de = de.min(whole(right, old.rate_at(old.duration)));
+                let shift = if *reversed { used - old.source_offset(old.duration + de) } else { old.source_offset(ds) };
+                *source_in = (*source_in + shift.round() as Time).max(0);
+                let d = old.duration as f64;
+                *curve = curve_window(curve, ds as f64 / d, (old.duration + de) as f64 / d);
             }
             c.start = s0 + ds;
             c.duration = e0 + de - c.start;
@@ -428,18 +462,39 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             let (ti, ci) = locate(p, &clip)?;
             let frame = p.frame();
             let next = if ti == 0 { MAX_TIME } else { p.tracks[ti].clips.get(ci + 1).map_or(MAX_TIME, |c| c.start) };
+            let limit = source_length(p, &p.tracks[ti].clips[ci]);
             let c = &mut p.tracks[ti].clips[ci];
-            let Content::Media { speed: old, frozen: false, .. } = &mut c.content else {
+            let before = c.source_offset(c.duration) / c.duration as f64;
+            let Content::Media { speed: old, curve, frozen: false, .. } = &mut c.content else {
                 return Err("only video and audio have a speed".into());
             };
-            let ratio = *old / speed;
             *old = speed;
-            let d = ((c.duration as f64 * ratio) as Time).div_euclid(frame) * frame;
-            c.duration = d.clamp(frame, next - c.start);
-            for keys in c.keys.values_mut() {
-                keys.iter_mut().for_each(|k| k.t = (k.t as f64 * ratio).round() as Time);
-                keys.dedup_by_key(|k| k.t);
-            }
+            curve.clear();
+            retime(c, before / speed, frame, next, limit);
+        }
+        Edit::SpeedCurve { clip, points } => {
+            let (ti, ci) = locate(p, &clip)?;
+            let frame = p.frame();
+            let next = if ti == 0 { MAX_TIME } else { p.tracks[ti].clips.get(ci + 1).map_or(MAX_TIME, |c| c.start) };
+            let mut c = p.tracks[ti].clips[ci].clone();
+            let limit = source_length(p, &c);
+            let before = c.source_offset(c.duration) / c.duration as f64;
+            let Content::Media { speed, curve, frozen: false, .. } = &mut c.content else {
+                return Err("only video and audio have a speed".into());
+            };
+            *speed = 1.0;
+            *curve = points;
+            p.validate_clip(&c)?;
+            let Content::Media { curve, .. } = &c.content else { unreachable!() };
+            let ratio = before / curve_area(curve, 1.0);
+            retime(&mut c, ratio, frame, next, limit);
+            p.tracks[ti].clips[ci] = c;
+        }
+        Edit::Beats { clip, mut beats } => {
+            let (ti, ci) = locate(p, &clip)?;
+            beats.sort_unstable();
+            beats.dedup();
+            p.tracks[ti].clips[ci].beats = beats;
         }
         Edit::Reverse { clip } => {
             let (ti, ci) = locate(p, &clip)?;
@@ -457,11 +512,13 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             let at = p.snap(at).clamp(c.start, c.end() - p.frame());
             let source = c.source_time(at);
             let mut still = c.clone();
-            let Content::Media { source_in, frozen, .. } = &mut still.content else {
+            let Content::Media { source_in, frozen, curve, .. } = &mut still.content else {
                 return Err("only video can be frozen".into());
             };
             *source_in = source;
             *frozen = true;
+            curve.clear();
+            still.beats.clear();
             still.id = new_id();
             still.duration = p.snap(DEFAULT_STILL);
             still.transition = None;
@@ -706,6 +763,54 @@ mod tests {
         assert_eq!(e.project.clip(&r).unwrap().props_at(4 * FLICKS).x, 1.0);
     }
 
+    #[test]
+    fn speed_curves_keep_the_source_through_split_trim_and_reverse() {
+        let ramp = json!([[0.0, 0.5], [0.4, 0.5], [0.6, 4.0], [1.0, 1.0]]);
+        for reverse in [false, true] {
+            let (mut e, c) = editor();
+            if reverse {
+                go(&mut e, json!({"op":"reverse","clip":c})).unwrap();
+            }
+            go(&mut e, json!({"op":"speed_curve","clip":c,"points":ramp})).unwrap();
+            let near = |a: Time, b: Time| (a - b).abs() < FLICKS / 5;
+            let whole = e.project.clip(&c).unwrap().clone();
+            let want = if reverse { (10 * FLICKS, 0) } else { (0, 10 * FLICKS) };
+            assert!(near(src(&whole).0, want.0) && near(src(&whole).1, want.1), "{:?}", src(&whole));
+            // Splitting changes nothing about what plays when.
+            let at = e.project.snap(whole.duration / 2);
+            let r = go(&mut e, json!({"op":"split","clip":c,"at":at})).unwrap();
+            for t in (0..whole.duration).step_by(FLICKS as usize / 7) {
+                let part = e.project.clip(if t < at { &c } else { &r }).unwrap();
+                assert!((part.source_time(t) - whole.source_time(t)).abs() < 10, "{t}");
+            }
+            // Nor does trimming, and pulling the edge back restores the clip.
+            e.undo();
+            go(&mut e, json!({"op":"trim","clip":c,"end":at})).unwrap();
+            assert!((e.project.clip(&c).unwrap().source_time(at / 2) - whole.source_time(at / 2)).abs() < 10);
+            for i in 1..200 {
+                let end = at + i * e.project.frame();
+                go(&mut e, json!({"op":"trim","clip":c,"end":end})).unwrap();
+            }
+            let Content::Media { curve, .. } = &e.project.clip(&c).unwrap().content else { unreachable!() };
+            assert!(curve.len() < 8, "{curve:?}");
+        }
+        let (mut e, c) = editor();
+        for bad in [json!([[0.0, 1.0]]), json!([[0.0, 1.0], [1.0, 0.0]]), json!([[0.0, 1.0], [1.0, 11.0]]), json!([[0.0, 1.0], [0.5, 1.0], [0.5, 2.0], [1.0, 1.0]])] {
+            assert!(go(&mut e, json!({"op":"speed_curve","clip":c,"points":bad})).is_err());
+        }
+    }
+
+    #[test]
+    fn dragging_speed_back_and_forth_loses_nothing() {
+        let (mut e, c) = editor();
+        for i in 0..300 {
+            let edit = json!({"op":"speed","clip":c,"speed": 1.0 + (i % 37) as f64 / 10.0});
+            e.apply(serde_json::from_value(edit).unwrap(), "drag").unwrap();
+        }
+        e.apply(Edit::Speed { clip: c.clone(), speed: 1.0 }, "drag").unwrap();
+        assert_eq!(e.project.clip(&c).unwrap().duration, 10 * FLICKS);
+    }
+
     /// Deterministic random editing: every reachable project validates and undoes fully.
     #[test]
     fn random_edit_sequences_stay_valid() {
@@ -725,7 +830,7 @@ mod tests {
                 let asset = ["v", "a", "i"][rnd(3) as usize];
                 let tr = e.project.tracks[rnd(e.project.tracks.len() as u64) as usize].id.clone();
                 let c = if ids.is_empty() { String::new() } else { ids[rnd(ids.len() as u64) as usize].clone() };
-                let _ = go(&mut e, match rnd(12) {
+                let _ = go(&mut e, match rnd(13) {
                     0 | 1 => json!({"op":"add_media","asset":asset,"at":at,"overlay":rnd(2)==0}),
                     2 => json!({"op":"add_text","at":at}),
                     3 => json!({"op":"move","clip":c,"start":at,"track":tr}),
@@ -735,6 +840,7 @@ mod tests {
                     7 => json!({"op":"split","clip":c,"at":at}),
                     8 => json!({"op":"speed","clip":c,"speed":0.25 + rnd(16) as f64 / 4.0}),
                     9 => json!({"op":"reverse","clip":c}),
+                    11 => json!({"op":"speed_curve","clip":c,"points":[[0.0, 0.2 + rnd(30) as f64 / 10.0], [0.3, 0.2 + rnd(30) as f64 / 10.0], [1.0, 1.0]]}),
                     10 => json!({"op":"transition","clip":c,"kind":"push"}),
                     _ => json!({"op":"delete","clips":[c]}),
                 });
@@ -743,8 +849,8 @@ mod tests {
                     if source_length(&e.project, c).is_some() {
                         let (a, b) = src(c);
                         // A clip is at least one frame long, which spans `speed` source frames.
-                        let Content::Media { speed, .. } = &c.content else { unreachable!() };
-                        let slack = ((1.0 + speed) * e.project.frame() as f64) as i64;
+                        let fastest = c.rate_at(0).max(c.rate_at(c.duration)).max(c.rate_at(c.duration * 3 / 10));
+                        let slack = ((1.0 + fastest) * e.project.frame() as f64) as i64;
                         assert!(a.min(b) >= -slack && a.max(b) <= 10 * FLICKS + slack, "{a} {b}");
                     }
                 }

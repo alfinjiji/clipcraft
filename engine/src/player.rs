@@ -2,26 +2,29 @@
 //! newest requested moment, so slow frames are dropped instead of queued.
 
 use crate::audio;
-use crate::media::{FramePool, Pcm, RATE, SAMPLE, Sounds};
+use crate::media::{FramePool, RATE, SAMPLE, Sounds};
+use crate::sound::Bank;
 use crate::model::*;
 use crate::render::{Bounds, Frame, Renderer, fit_size};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-type Session = (Arc<Project>, HashMap<String, Arc<Pcm>>);
+type Session = (Arc<Project>, Bank);
 
 /// Shared with the audio callback, which never waits: it only uses `try_lock`.
 struct Clock {
     playing: AtomicBool,
-    /// Next sample the device will ask for.
+    /// Next sample the device will ask for, and the first one since playback started.
     sample: AtomicI64,
+    first: AtomicI64,
     session: Mutex<Option<Session>>,
     /// Device latency-corrected position, for interpolating between callbacks.
     anchor: Mutex<(i64, Instant)>,
     device: AtomicBool,
+    /// Silent playback, so a microphone does not record the film.
+    hush: AtomicBool,
 }
 
 impl Clock {
@@ -66,6 +69,15 @@ pub struct Shared {
     pub render_us: AtomicU64,
 }
 
+impl Shared {
+    /// What is being heard now. With `moving`, None until playback has really begun.
+    pub fn heard(&self, moving: bool) -> Option<Time> {
+        let c = &self.clock;
+        let started = c.playing.load(SeqCst) && (!c.device.load(SeqCst) || c.sample.load(SeqCst) > c.first.load(SeqCst));
+        (!moving || started).then(|| c.now())
+    }
+}
+
 pub struct Player {
     pub shared: Arc<Shared>,
     sounds: Sounds,
@@ -97,7 +109,7 @@ fn output(shared: Arc<Shared>) -> Option<cpal::Stream> {
                     *a = ((first - (latency.as_secs_f64() * RATE as f64) as i64).max(0), Instant::now());
                 }
                 match c.session.try_lock().as_deref() {
-                    Ok(Some((p, s))) => audio::mix(p, s, first, out),
+                    Ok(Some((p, s))) if !c.hush.load(SeqCst) => audio::mix(p, s, first, out),
                     _ => out.fill(0.0),
                 }
                 // Short ramp avoids a click when starting mid-wave.
@@ -119,9 +131,11 @@ impl Player {
             clock: Clock {
                 playing: AtomicBool::new(false),
                 sample: AtomicI64::new(0),
+                first: AtomicI64::new(0),
                 session: Mutex::new(None),
                 anchor: Mutex::new((0, Instant::now())),
                 device: AtomicBool::new(false),
+                hush: AtomicBool::new(false),
             },
             wanted: Default::default(),
             wake: Condvar::new(),
@@ -172,6 +186,7 @@ impl Player {
         self.shared.dropped.store(0, SeqCst);
         self.shared.shown.store(0, SeqCst);
         self.start_sound();
+        self.shared.clock.first.store(self.shared.clock.sample.load(SeqCst), SeqCst);
         self.shared.clock.playing.store(true, SeqCst);
         self.refresh();
     }
@@ -195,6 +210,9 @@ impl Player {
         device.store(stream.as_ref().is_some_and(|s| s.play().is_ok()), SeqCst);
         // Started late: count from now, not from when play was pressed.
         self.shared.clock.set(self.shared.clock.sample.load(SeqCst) * SAMPLE);
+    }
+    pub fn hush(&self, on: bool) {
+        self.shared.clock.hush.store(on, SeqCst);
     }
     pub fn seek(&self, t: Time) {
         self.shared.clock.set(t.clamp(0, MAX_TIME));

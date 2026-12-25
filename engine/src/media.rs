@@ -3,6 +3,7 @@
 //! allowed and dimensions are bounded before any buffer is allocated.
 
 use crate::model::*;
+use crate::sound::{Bank, clean_name, stretched, warp_key};
 use ffmpeg_next as ff;
 use ff::ffi;
 use std::collections::{HashMap, VecDeque};
@@ -654,12 +655,53 @@ pub fn thumbnails(a: &Asset, cache: &Path) -> Res<Strip> {
 
 /// Loaded PCM by asset, shared by playback and export.
 #[derive(Default, Clone)]
-pub struct Sounds(Arc<Mutex<HashMap<String, Arc<Pcm>>>>);
+pub struct Sounds(Arc<Mutex<Bank>>);
 impl Sounds {
     pub fn insert(&self, asset: &str, pcm: Arc<Pcm>) {
-        self.0.lock().unwrap().insert(asset.into(), pcm);
+        self.0.lock().unwrap().pcm.insert(asset.into(), pcm);
     }
-    pub fn snapshot(&self) -> HashMap<String, Arc<Pcm>> {
+    pub fn forget(&self, asset: &str) {
+        let mut b = self.0.lock().unwrap();
+        b.pcm.remove(asset);
+        b.pcm.remove(&clean_name(asset));
+        b.warp.clear();
+    }
+    /// Prepares what the clips of `p` need beyond plain sound. Returns whether anything
+    /// changed. `stop` ends the work early when the project has moved on.
+    pub fn prepare(&self, p: &Project, cache: &Path, stop: &dyn Fn() -> bool) -> Res<bool> {
+        // Playback and export may both ask; they must not write the same file at once.
+        static ONE: Mutex<()> = Mutex::new(());
+        let _turn = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let clips = || p.tracks.iter().flat_map(|t| &t.clips);
+        let keys: std::collections::HashSet<u64> = clips().filter(|c| stretched(c)).map(warp_key).collect();
+        self.0.lock().unwrap().warp.retain(|k, _| keys.contains(k));
+        let mut changed = false;
+        for c in clips() {
+            if stop() {
+                break;
+            }
+            let bank = self.snapshot();
+            if let Content::Media { asset, frozen: false, .. } = &c.content
+                && c.props.denoise
+                && let Some((pcm, false)) = bank.source(c)
+            {
+                crate::sound::cache_clean(asset, pcm, cache)?;
+                self.insert(&clean_name(asset), Arc::new(Pcm::load(&pcm_path(cache, &clean_name(asset)))?));
+                changed = true;
+            }
+            let bank = self.snapshot();
+            if stretched(c)
+                && !bank.warp.contains_key(&warp_key(c))
+                && let Some((pcm, true)) = bank.source(c)
+            {
+                let table = Arc::new(crate::sound::warp(c, pcm.samples()));
+                self.0.lock().unwrap().warp.insert(warp_key(c), table);
+                changed = true;
+            }
+        }
+        Ok(changed)
+    }
+    pub fn snapshot(&self) -> Bank {
         self.0.lock().unwrap().clone()
     }
 }

@@ -104,6 +104,10 @@ pub enum Content {
         source_in: Time,
         #[serde(default = "one")]
         speed: f64,
+        /// Speed ramp: `[position in the clip 0..1, speed]`, joined by straight lines.
+        /// Empty means constant; otherwise `speed` is 1.
+        #[serde(default)]
+        curve: Vec<[f64; 2]>,
         #[serde(default)]
         reversed: bool,
         /// Shows the single frame at `source_in` for the whole clip.
@@ -172,6 +176,10 @@ pub struct Props {
     pub blend: String,
 
     pub volume: f32,
+    /// Removes steady background noise from speech.
+    pub denoise: bool,
+    /// Keeps voices natural when the speed changes.
+    pub keep_pitch: bool,
     pub fade_in: Time,
     pub fade_out: Time,
 
@@ -220,6 +228,8 @@ impl Default for Props {
             crop: [0.0; 4],
             blend: "normal".into(),
             volume: 1.0,
+            denoise: false,
+            keep_pitch: true,
             fade_in: 0,
             fade_out: 0,
             brightness: 0.0,
@@ -383,6 +393,65 @@ pub struct Clip {
     /// Transition from the clip that ends exactly where this one starts.
     #[serde(default)]
     pub transition: Option<Transition>,
+    /// Beat markers in source time, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beats: Vec<Time>,
+}
+
+/// Multiplier at `x`; the ends extend outwards unchanged.
+pub fn curve_at(curve: &[[f64; 2]], x: f64) -> f64 {
+    let (Some(first), Some(last)) = (curve.first(), curve.last()) else { return 1.0 };
+    if x <= first[0] {
+        return first[1];
+    }
+    for w in curve.windows(2) {
+        if x < w[1][0] {
+            return w[0][1] + (w[1][1] - w[0][1]) * (x - w[0][0]) / (w[1][0] - w[0][0]);
+        }
+    }
+    last[1]
+}
+
+/// Integral of the multiplier from 0 to `x`, which may lie outside 0..1.
+pub fn curve_area(curve: &[[f64; 2]], x: f64) -> f64 {
+    let (Some(first), Some(last)) = (curve.first(), curve.last()) else { return x };
+    if x <= 0.0 {
+        return x * first[1];
+    }
+    let mut sum = 0.0;
+    for w in curve.windows(2) {
+        if x <= w[0][0] {
+            break;
+        }
+        let end = x.min(w[1][0]);
+        sum += (end - w[0][0]) * (w[0][1] + curve_at(w, end)) / 2.0;
+    }
+    sum + (x - 1.0).max(0.0) * last[1]
+}
+
+/// The part of a ramp between `a` and `b`, which may reach outside 0..1.
+pub fn curve_window(curve: &[[f64; 2]], a: f64, b: f64) -> Vec<[f64; 2]> {
+    if curve.is_empty() {
+        return vec![];
+    }
+    let mut out = vec![[0.0, curve_at(curve, a)]];
+    for p in curve {
+        let x = (p[0] - a) / (b - a);
+        if x > 1e-6 && x < 1.0 - 1e-6 {
+            out.push([x, p[1]]);
+        }
+    }
+    out.push([1.0, curve_at(curve, b)]);
+    // Points on a straight line add nothing; dropping them stops growth over many trims.
+    let mut i = 1;
+    while i + 1 < out.len() {
+        if (curve_at(&[out[i - 1], out[i + 1]], out[i][0]) - out[i][1]).abs() < 1e-6 {
+            out.remove(i);
+        } else {
+            i += 1;
+        }
+    }
+    out
 }
 
 fn one() -> f64 {
@@ -398,11 +467,32 @@ impl Clip {
     pub fn source_time(&self, t: Time) -> Time {
         match &self.content {
             Content::Media { source_in, frozen: true, .. } => *source_in,
-            Content::Media { source_in, speed, reversed, .. } => {
-                let offset = if *reversed { self.end() - t } else { t - self.start };
-                source_in + (offset as f64 * speed).round() as Time
+            Content::Media { source_in, reversed, .. } => {
+                let offset = self.source_offset(t - self.start);
+                let offset = if *reversed { self.source_offset(self.duration) - offset } else { offset };
+                source_in + offset.round() as Time
             }
             _ => 0,
+        }
+    }
+
+    /// How much source plays in the first `rel` of the clip. Continues outside it.
+    pub fn source_offset(&self, rel: Time) -> f64 {
+        match &self.content {
+            Content::Media { speed, curve, .. } if curve.is_empty() => rel as f64 * speed,
+            Content::Media { speed, curve, .. } => {
+                let d = self.duration as f64;
+                d * speed * curve_area(curve, rel as f64 / d)
+            }
+            _ => 0.0,
+        }
+    }
+
+    /// Source seconds per second at `rel`.
+    pub fn rate_at(&self, rel: Time) -> f64 {
+        match &self.content {
+            Content::Media { speed, curve, .. } => speed * curve_at(curve, rel as f64 / self.duration as f64),
+            _ => 1.0,
         }
     }
 
@@ -551,12 +641,22 @@ impl Project {
     pub fn validate_clip(&self, c: &Clip) -> Result<(), String> {
         c.props.validate()?;
         match &c.content {
-            Content::Media { asset, source_in, speed, .. } => {
+            Content::Media { asset, source_in, speed, curve, .. } => {
                 if !self.assets.contains_key(asset) {
                     return Err("clip refers to unknown media".into());
                 }
                 if !(0.1..=10.0).contains(speed) || !(0..=MAX_TIME).contains(source_in) {
                     return Err("speed must be between 0.1x and 10x".into());
+                }
+                let ends = curve.first().zip(curve.last()).is_none_or(|(a, b)| a[0] == 0.0 && b[0] == 1.0 && curve.len() > 1);
+                // Written so NaN fails.
+                if !ends
+                    || (!curve.is_empty() && *speed != 1.0)
+                    || curve.len() > 100
+                    || !curve.windows(2).all(|w| w[1][0] > w[0][0])
+                    || !curve.iter().all(|p| (0.1..=10.0).contains(&p[1]))
+                {
+                    return Err("invalid speed curve".into());
                 }
             }
             Content::Text(s) => {
@@ -578,6 +678,9 @@ impl Project {
                     check("colour", *v, 0.0, 1.0)?;
                 }
             }
+        }
+        if c.beats.len() > 20_000 || c.beats.windows(2).any(|w| w[1] <= w[0]) {
+            return Err("invalid beat markers".into());
         }
         for (name, keys) in &c.keys {
             if !KEYFRAMED.contains(&name.as_str()) || keys.len() > 2_000 {

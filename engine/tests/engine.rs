@@ -137,6 +137,80 @@ fn colours_survive_decode_render_and_export() {
     assert!(close(pixel(&f, 0.5, 0.5), GREEN, 6), "{:?}", pixel(&f, 0.5, 0.5));
 }
 
+/// Runs only with a sound device: `CC_SOUND=1 cargo test`. The microphone must hear a tone.
+#[test]
+fn voice_over_is_recorded_in_step_with_playback() {
+    if std::env::var_os("CC_SOUND").is_none() {
+        return;
+    }
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "v", "width": 320, "height": 180, "fps": 30 }));
+    // Without a film, recording starts at once and lands at the playhead.
+    app.call(json!({ "cmd": "record", "silent": false }));
+    std::thread::sleep(Duration::from_millis(1000));
+    let s = app.call(json!({ "cmd": "stop_recording" }));
+    let d = seconds(s["duration"].as_i64().unwrap());
+    assert!((0.5..1.3).contains(&d), "{d}");
+    app.call(json!({ "cmd": "undo" }));
+
+    let a = app.import(&["bars.mp4"]);
+    app.edit(json!({ "asset": a[0], "at": 0 }), "add_media");
+    app.call(json!({ "cmd": "seek", "t": FLICKS }));
+    app.call(json!({ "cmd": "record", "silent": true }));
+    std::thread::sleep(Duration::from_millis(1500));
+    let p = app.call(json!({ "cmd": "poll" }));
+    let heard = p["recording"].clone();
+    let s = app.call(json!({ "cmd": "stop_recording" }));
+    let voice = s["project"]["tracks"].as_array().unwrap().last().unwrap()["clips"][0].clone();
+    let start = seconds(voice["start"].as_i64().unwrap());
+    println!("start {start}, poll {} {heard}, {voice}", seconds(p["t"].as_i64().unwrap()));
+    assert!((0.7..1.3).contains(&start), "{start}");
+    // End of the recording and the playhead agree.
+    let end = start + heard[0].as_f64().unwrap();
+    assert!((end - seconds(p["t"].as_i64().unwrap())).abs() < 0.25, "{end}");
+    app.wait("peaks", 1);
+    let before = s["project"]["assets"].as_object().unwrap().len();
+    app.call(json!({ "cmd": "record", "silent": true }));
+    std::thread::sleep(Duration::from_millis(300));
+    let s = app.call(json!({ "cmd": "stop_recording", "discard": true }));
+    assert_eq!(s["project"]["assets"].as_object().unwrap().len(), before);
+}
+
+#[test]
+fn speed_curves_cleaning_and_beats_reach_the_export() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "s", "width": 320, "height": 180, "fps": 30 }));
+    let a = app.import(&["ramp.mp4", "tone.mp3"]);
+    app.wait("peaks", 1);
+    let v = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media");
+    let clip = v["select"].clone();
+    let s = app.edit(json!({ "clip": clip, "points": [[0.0, 4.0], [0.5, 4.0], [0.5001, 0.5], [1.0, 0.5]] }), "speed_curve");
+    let d = s["duration"].as_i64().unwrap();
+    let t = app.edit(json!({ "asset": a[1], "at": 0 }), "add_media")["select"].clone();
+    app.edit(json!({ "clip": t, "patch": { "denoise": true } }), "props");
+    app.edit(json!({ "clip": t, "speed": 1.5 }), "speed");
+    app.edit(json!({ "clip": t, "end": d }), "trim");
+    app.call(json!({ "cmd": "find_beats", "clip": t }));
+    app.wait("beats", 1);
+    let out = app.1.join("s.mp4");
+    app.call(json!({ "cmd": "export", "settings": { "path": out, "short": 180, "fps": 30, "quality": "best", "codec": "h264" } }));
+    app.wait("exported", 1);
+    // ramp.mp4 brightens steadily, so brightness tells which source frame is shown.
+    let mut film = VideoDecoder::open(out.to_str().unwrap(), 320, 180).unwrap();
+    let mut source = VideoDecoder::open(media().join("ramp.mp4").to_str().unwrap(), 320, 180).unwrap();
+    let grey = |d: &mut VideoDecoder, t: i64| {
+        let i = d.frame_at(t).unwrap();
+        i.data[(i.height / 2 * i.width + i.width / 2) as usize * 4] as i32
+    };
+    let p: Project = serde_json::from_value(app.call(json!({ "cmd": "state" }))["project"].clone()).unwrap();
+    let c = p.clip(clip.as_str().unwrap()).unwrap();
+    for i in 1..8 {
+        let t = p.snap(d * i / 8);
+        let (got, want) = (grey(&mut film, t), grey(&mut source, c.source_time(t)));
+        assert!((got - want).abs() <= 5, "at {i}/8: {got} {want}");
+    }
+}
+
 #[test]
 fn whole_journey() {
     let app = App::new();

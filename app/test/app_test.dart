@@ -209,6 +209,63 @@ void main() {
     expect(s.clip!.propAt('scale', flicks ~/ 2), closeTo(1.5, 0.01));
   });
 
+  testWidgets('phone: speed curve, clean sound and beats from the sheets', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Speed'));
+    final whole = s.clip!.duration;
+    await tapOn(t, find.text('Curve'));
+    expect(s.clip!.curve, speedCurves.values.first);
+    final box = t.getRect(find.byType(CurveEditor));
+    await t.timedDragFrom(
+      Offset(box.left + 14, box.top + 75 - 61 * 0.398),
+      const Offset(0, 40),
+      const Duration(milliseconds: 300),
+    );
+    await pump(t);
+    expect(s.clip!.curve.first.$2, lessThan(1.2));
+    final points = s.clip!.curve.length;
+    await t.tapAt(Offset(box.left + 80, box.top + 120));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(s.clip!.curve.length, points + 1);
+    await tapOn(t, find.text('Remove point'));
+    expect(s.clip!.curve.length, points);
+    await t.ensureVisible(find.text('Keep the natural pitch'));
+    await tapOn(t, find.text('Steady'));
+    // Every separate edit rounds to whole frames, which count more at high speed.
+    expect((s.clip!.duration - whole).abs(), lessThan(8 * s.frame));
+    await tapOn(t, tip('Done'));
+
+    await tapOn(t, find.text('Sound'));
+    await tapOn(
+      t,
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Remove background noise'),
+          matching: find.byType(Row),
+        ),
+        matching: find.byType(Switch),
+      ),
+    );
+    expect(s.clip!.props['denoise'], isTrue);
+    // A steady tone has no beat, and the button comes back.
+    await until(t, () => !s.preparing.value);
+    s.edit('beats', {
+      'clip': s.clip!.id,
+      'beats': [flicks ~/ 2, flicks],
+    });
+    await pump(t);
+    await tapOn(t, find.text('Remove beat marks'));
+    expect(s.clip!.beats, isEmpty);
+    await tapOn(t, find.text('Mark beats'));
+    await until(t, () => !s.findingBeats.value);
+  });
+
   testWidgets('a project reopens as it was and can be deleted', (t) async {
     await start(t, const Size(1440, 900));
     await tapOn(t, find.text('Start empty'));

@@ -709,3 +709,19 @@ bool get isTyping =>
 bool get primaryModifier =>
     HardwareKeyboard.instance.isControlPressed ||
     HardwareKeyboard.instance.isMetaPressed;
+
+/// A labelled switch.
+Widget toggle(String label, bool value, ValueChanged<bool> onChanged) =>
+    MergeSemantics(
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+          Switch(
+            value: value,
+            activeThumbColor: C.onAccent,
+            activeTrackColor: C.accent,
+            onChanged: onChanged,
+          ),
+        ],
+      ),
+    );

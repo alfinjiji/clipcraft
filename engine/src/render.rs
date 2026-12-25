@@ -339,7 +339,7 @@ impl Renderer {
         // Rasterize text a little larger than shown so scaled titles stay crisp.
         let k = 1.5f32.powi(props.scale.max(0.01).log(1.5).ceil() as i32).clamp(1.0, 5.0);
         let source = match &clip.content {
-            Content::Media { asset, speed, reversed, frozen, .. } => {
+            Content::Media { asset, reversed, frozen, .. } => {
                 let a = &p.assets[asset];
                 let (aw, ah) = (a.width.max(1) as f32, a.height.max(1) as f32);
                 let fit = if props.fill { (w / aw).max(h / ah) } else { (w / aw).min(h / ah) };
@@ -353,7 +353,6 @@ impl Renderer {
                     let next = (clip.source_time(t + step) - back).clamp(0, last);
                     next - st
                 };
-                let _ = speed;
                 Source::Pending(pool.request(&clip.id, a, st, ss), aw * fit, ah * fit)
             }
             Content::Text(s) => {

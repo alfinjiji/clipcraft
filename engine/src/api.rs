@@ -5,11 +5,12 @@ use crate::export::{self, Progress, Settings};
 use crate::media::{self, Sounds};
 use crate::model::*;
 use crate::player::Player;
+use crate::record::{Recorder, Recording};
 use crate::store::Store;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::atomic::Ordering::SeqCst;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -35,6 +36,10 @@ enum Command {
     Export { settings: Settings },
     CancelExport,
     Options,
+    FindBeats { clip: String },
+    /// Starts the microphone and, if there is something to play, playback.
+    Record { silent: bool },
+    StopRecording { #[serde(default)] discard: bool },
 }
 
 type Events = Arc<Mutex<Vec<Value>>>;
@@ -47,6 +52,11 @@ pub struct Engine {
     cache: PathBuf,
     store: Arc<Store>,
     saver: Sender<Save>,
+    data: PathBuf,
+    recorder: Recorder,
+    /// Wakes the thread that prepares sound.
+    prepare: Sender<()>,
+    preparing: AtomicBool,
 }
 
 enum Save {
@@ -99,11 +109,41 @@ impl Engine {
                 acks.into_iter().for_each(|a| { let _ = a.send(()); });
             }
         });
-        Ok(Arc::new(Engine {
+        let (prepare, work) = channel();
+        let engine = Arc::new(Engine {
             inner: Default::default(),
             player: Player::new(sounds.clone()),
-            sounds, events, cache, store, saver,
-        }))
+            sounds, events, cache, store, saver, data, prepare,
+            recorder: Default::default(),
+            preparing: Default::default(),
+        });
+        let me = Arc::downgrade(&engine);
+        std::thread::spawn(move || {
+            while work.recv().is_ok() {
+                while work.try_recv().is_ok() {}
+                let Some(me) = me.upgrade() else { return };
+                me.prepare_sound();
+            }
+        });
+        Ok(engine)
+    }
+
+    fn prepare_sound(&self) {
+        let open = || self.inner.lock().unwrap().editor.as_ref().map(|e| e.project.clone());
+        let Some(p) = open() else { return };
+        self.preparing.store(true, SeqCst);
+        // An edit meanwhile sends a new wake-up, so stopping early loses nothing.
+        let r = self.sounds.prepare(&p, &self.cache, &|| open().is_none_or(|n| !Arc::ptr_eq(&n, &p)));
+        self.preparing.store(false, SeqCst);
+        match r {
+            Ok(true) => {
+                if let Some(ed) = self.inner.lock().unwrap().editor.as_ref() {
+                    self.player.set_project(Some(ed.project.clone()));
+                }
+            }
+            Ok(false) => {}
+            Err(e) => self.event(json!({ "type": "notice", "error": e })),
+        }
     }
 
     pub fn call(self: &Arc<Self>, text: &str) -> String {
@@ -120,6 +160,7 @@ impl Engine {
     fn changed(&self, ed: &Editor) {
         self.player.set_project(Some(ed.project.clone()));
         let _ = self.saver.send(Save::Project(ed.project.clone()));
+        let _ = self.prepare.send(());
     }
 
     /// Blocks until everything edited so far is on disk.
@@ -170,6 +211,8 @@ impl Engine {
             }
             Command::Close => {
                 self.player.pause();
+                self.player.hush(false);
+                drop(self.recorder.lock().unwrap().take());
                 if let Some(ed) = inner.editor.take() {
                     self.save_cover(&ed.project);
                 }
@@ -213,7 +256,8 @@ impl Engine {
                 }
                 new.id = old.id;
                 new.duration = old.duration;
-                for x in ["pcm", "png", "peaks"] {
+                self.sounds.forget(&new.id);
+                for x in ["pcm", "png", "peaks", "clean.pcm"] {
                     let _ = std::fs::remove_file(self.cache.join(format!("{}.{x}", new.id)));
                 }
                 ed.add_asset(new.clone());
@@ -249,6 +293,8 @@ impl Engine {
                     "bounds": *s.bounds.lock().unwrap(), "errors": *s.errors.lock().unwrap(),
                     "short": s.short.load(SeqCst), "shown": s.shown.load(SeqCst),
                     "dropped": s.dropped.load(SeqCst), "render_us": s.render_us.load(SeqCst),
+                    "preparing": self.preparing.load(SeqCst),
+                    "recording": self.recorder.lock().unwrap().as_ref().map(Recording::status),
                     "export": inner.export.as_ref().map(|p| json!([p.done.load(SeqCst), p.total.load(SeqCst)])),
                 })
             }
@@ -268,6 +314,7 @@ impl Engine {
                         .values()
                         .filter(|a| a.has_audio && std::path::Path::new(&a.path).is_file())
                         .try_for_each(|a| me.load_audio(a))
+                        .and_then(|_| me.sounds.prepare(&p, &me.cache, &|| progress.cancel.load(SeqCst)))
                         .and_then(|_| export::export(p, &me.sounds, &settings, progress));
                     me.inner.lock().unwrap().export = None;
                     me.event(match r {
@@ -282,6 +329,67 @@ impl Engine {
                     p.cancel.store(true, SeqCst);
                 }
                 Value::Null
+            }
+            Command::FindBeats { clip } => {
+                let ed = inner.editor.as_ref().ok_or(none)?;
+                let c = ed.project.clip(&clip).ok_or("that clip no longer exists")?;
+                let bank = self.sounds.snapshot();
+                let (pcm, _) = bank.source(c).ok_or("the sound is still being read; try again in a moment")?;
+                let (me, pcm) = (self.clone(), pcm.clone());
+                std::thread::spawn(move || {
+                    let beats = crate::sound::beats(&pcm);
+                    me.event(json!({ "type": "beats", "clip": clip, "beats": beats }));
+                });
+                Value::Null
+            }
+            Command::Record { silent } => {
+                let mut slot = self.recorder.lock().unwrap();
+                if slot.is_some() || inner.export.is_some() {
+                    return Err("finish what is running first".into());
+                }
+                let film = inner.editor.as_ref().ok_or(none)?.project.duration() > 0;
+                self.player.pause();
+                // `media` is where unused files are cleared out; see Store::tidy.
+                let dir = self.data.join("media").join(new_id());
+                std::fs::create_dir_all(&dir).map_err(|e| format!("cannot save a recording: {e}"))?;
+                let r = Recording::start(dir.join("Voice.wav"), self.player.shared.clone(), film);
+                match r {
+                    Ok(r) => *slot = Some(r),
+                    Err(e) => {
+                        let _ = std::fs::remove_dir_all(dir);
+                        return Err(e);
+                    }
+                }
+                if film {
+                    self.player.hush(silent);
+                    self.player.play();
+                }
+                Value::Null
+            }
+            Command::StopRecording { discard } => {
+                let r = self.recorder.lock().unwrap().take().ok_or("nothing is being recorded")?;
+                self.player.pause();
+                self.player.hush(false);
+                let path = r.path.clone();
+                let result = r.stop();
+                let ed = inner.editor.as_mut().ok_or(none)?;
+                let made = result.and_then(|at| {
+                    if discard {
+                        return Ok(None);
+                    }
+                    let mut a = media::probe(&path.to_string_lossy())?;
+                    let n = ed.project.assets.values().filter(|a| a.name.starts_with("Voice ")).count();
+                    a.name = format!("Voice {}", n + 1);
+                    ed.add_asset(a.clone());
+                    let select = ed.apply(Edit::AddMedia { asset: a.id.clone(), at, overlay: false }, "")?;
+                    self.changed(ed);
+                    self.analyse(a);
+                    Ok(Some(Self::state(ed, select)))
+                });
+                if !matches!(made, Ok(Some(_))) {
+                    let _ = path.parent().map(std::fs::remove_dir_all);
+                }
+                made?.unwrap_or_else(|| Self::state(ed, None))
             }
             Command::Options => json!({
                 "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
@@ -345,7 +453,7 @@ impl Engine {
             if a.has_audio {
                 match me.load_audio(&a) {
                     Ok(()) => {
-                        let peaks = media::peaks(&me.sounds.snapshot()[&a.id]);
+                        let peaks = media::peaks(&me.sounds.snapshot().pcm[&a.id]);
                         let path = me.cache.join(format!("{}.peaks", a.id));
                         if std::fs::write(&path, peaks).is_ok() {
                             me.event(json!({ "type": "peaks", "asset": a.id, "path": path, "rate": media::PEAKS_PER_SECOND }));
@@ -353,6 +461,7 @@ impl Engine {
                         if let Some(ed) = me.inner.lock().unwrap().editor.as_ref() {
                             me.player.set_project(Some(ed.project.clone()));
                         }
+                        let _ = me.prepare.send(());
                     }
                     Err(e) => me.event(json!({ "type": "import_failed", "name": a.name, "error": e })),
                 }

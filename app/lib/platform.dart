@@ -53,6 +53,10 @@ Future<void> keepAwake(bool on) async {
   if (Platform.isAndroid) await _ask<void>('awake', on);
 }
 
+/// Asks for the microphone the first time it is needed.
+Future<bool> allowMicrophone() async =>
+    !Platform.isAndroid || (await _ask<bool>('microphone') ?? false);
+
 const videoTypes = [
   'mp4',
   'mov',

@@ -23,10 +23,13 @@ Future<void> main(List<String> files) async {
     session = Session(NativeEngine(data, cache));
     final s = session;
     void awake() => keepAwake(
-      s.playing.value || s.exportPhase.value == ExportPhase.running,
+      s.playing.value ||
+          s.recording.value != null ||
+          s.exportPhase.value == ExportPhase.running,
     );
     s.playing.addListener(awake);
     s.exportPhase.addListener(awake);
+    s.recording.addListener(awake);
   } on Object catch (e) {
     problem = '$e';
   }
@@ -93,6 +96,7 @@ class _AppState extends State<App> {
 
   void _leave() {
     final s = widget.session;
+    s?.stopRecording();
     if (s != null && s.playing.value) s.togglePlay();
   }
 

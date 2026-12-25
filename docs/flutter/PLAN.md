@@ -20,10 +20,10 @@ platform documentation, and general editing conventions (timeline, trim handles,
 
 | Area | Works today | Not built yet |
 | --- | --- | --- |
-| Timeline | Multi-track, trim, split, move, snap, duplicate, freeze, reverse, undo, autosave | Speed curves, templates, proxies |
+| Timeline | Multi-track, trim, split, move, snap, duplicate, freeze, reverse, speed curves, undo, autosave | Templates, proxies |
 | Picture | Scale, move, rotate, crop, flip, blend, 5 masks, key colour, 8 filters, 9 adjustments, blur, 11 effects, 10 transitions, 8 entrance and exit animations, keyframes | Stabilisation, background removal, auto reframe |
 | Text | 8 styles, fonts, outline, shadow, backing, SRT and VTT import, SRT export, 12 shape stickers | Transcription, text to speech, emoji and animated stickers |
-| Sound | Tracks, volume keyframes, fades, detach, waveforms | Voice-over recording, beat markers, noise reduction, pitch-preserving speed |
+| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over recording, beat markers, noise removal, natural pitch at any speed | Sound preview before adding, sound effects |
 | Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps | HDR; it is not tone mapped |
 | Projects | Atomic saves with a backup, reopen, relink moved media, delete | Recently deleted, settings screen |
 | Platforms | Linux; Android 10 and newer, run so far only in an emulator | Windows, macOS, iOS, web |
@@ -64,9 +64,9 @@ personal use; distributing the app would need a licence review.
    phone, then decoding with the phone's hardware. Today only encoding uses it.
 3. **Measure** on real hardware and fix what misses section 5: GPU-side colour conversion,
    hardware decoding, shared textures, proxies for 4K.
-4. **Creator tools:** voice-over, speed curves, pitch-preserving speed, beat markers,
-   emoji, recently deleted, settings.
-5. **On-device AI:** transcription, background removal, noise reduction, stabilisation.
+4. **Creator tools:** voice-over, speed curves, natural pitch, beat markers and noise
+   removal done. Next: emoji, recently deleted, settings, sound preview.
+5. **On-device AI:** transcription, background removal, stabilisation.
 6. Windows, macOS, iOS, then web with a declared subset.
 
 ## 5. Performance budgets
@@ -95,7 +95,8 @@ In place:
 - Project ids and export names cannot leave their folders.
 - A damaged project falls back to its backup; a failed or cancelled export leaves no file.
 - Source metadata, including location, is not copied to exports.
-- The Android app asks for no permissions and is left out of cloud backups.
+- The Android app asks for one permission, the microphone, and only when a voice-over is first
+  recorded. It is left out of cloud backups.
 - Effects flash at most twice a second.
 - Damaged media and project files are run through the parsers with the `corrupt` example.
 

@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:collection/collection.dart' show lowerBound;
 import 'package:flutter/foundation.dart';
 
 import 'engine.dart';
@@ -47,6 +49,13 @@ extension type Clip(Map<String, dynamic> j) {
   Map<String, dynamic>? get shape =>
       content['type'] == 'shape' ? content : null;
   double get speed => (media?['speed'] as num?)?.toDouble() ?? 1;
+
+  /// Speed ramp: position in the clip 0..1 and speed. Empty when constant.
+  List<(double, double)> get curve => [
+    for (final p in (media?['curve'] as List?) ?? const [])
+      ((p[0] as num).toDouble(), (p[1] as num).toDouble()),
+  ];
+  List<int> get beats => (j['beats'] as List? ?? const []).cast();
   List<Map<String, dynamic>> keys(String prop) =>
       ((j['keys'] as Map)[prop] as List? ?? const []).cast();
 
@@ -72,9 +81,57 @@ extension type Clip(Map<String, dynamic> j) {
   int sourceTime(int t) {
     final m = media;
     if (m == null || m['frozen'] == true) return m?['source_in'] ?? 0;
-    final offset = m['reversed'] == true ? end - t : t - start;
-    return (m['source_in'] as int) + (offset * speed).round();
+    final played = _offset(t - start);
+    final offset = m['reversed'] == true ? _offset(duration) - played : played;
+    return (m['source_in'] as int) + offset.round();
   }
+
+  double _offset(int rel) {
+    final c = media!['curve'] as List? ?? const [];
+    return c.isEmpty
+        ? rel * speed
+        : duration * curveArea(curve, rel / duration);
+  }
+
+  /// When the source moment [src] plays. The inverse of [sourceTime].
+  int timeOfSource(int src) {
+    var lo = start, hi = end;
+    final falls = media!['reversed'] == true;
+    while (hi - lo > flicks ~/ 2000) {
+      final mid = (lo + hi) ~/ 2;
+      if ((sourceTime(mid) < src) != falls) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    return (lo + hi) ~/ 2;
+  }
+
+  /// Beats from [from] to [to] on the timeline, as timeline times.
+  Iterable<int> beatsBetween(int from, int to) sync* {
+    if (beats.isEmpty) return;
+    var a = sourceTime(from.clamp(start, end));
+    var b = sourceTime(to.clamp(start, end));
+    if (a > b) (a, b) = (b, a);
+    for (var i = lowerBound(beats, a); i < beats.length && beats[i] < b; i++) {
+      yield timeOfSource(beats[i]);
+    }
+  }
+}
+
+/// Area under a speed ramp from 0 to [x]; its ends extend unchanged outside 0..1.
+/// Mirrors `curve_area` in the engine.
+double curveArea(List<(double, double)> c, double x) {
+  if (x <= 0) return x * c.first.$2;
+  var sum = 0.0;
+  for (var i = 1; i < c.length && x > c[i - 1].$1; i++) {
+    final (x0, y0) = c[i - 1];
+    final (x1, y1) = c[i];
+    final to = math.min(x, x1);
+    sum += (to - x0) * (y0 + y0 + (y1 - y0) * (to - x0) / (x1 - x0)) / 2;
+  }
+  return sum + math.max(0, x - 1) * c.last.$2;
 }
 
 class Strip {
@@ -118,6 +175,13 @@ class Session extends ChangeNotifier {
   final exportPhase = ValueNotifier(ExportPhase.idle);
   final exportProgress = ValueNotifier<double>(0);
   String exportNote = '';
+
+  /// Seconds recorded and loudness 0..1 while the microphone is on.
+  final recording = ValueNotifier<(double, double)?>(null);
+
+  /// Whether better sound is still being worked out for the preview.
+  final preparing = ValueNotifier<bool>(false);
+  final findingBeats = ValueNotifier<bool>(false);
 
   final thumbs = <String, Strip>{};
   final peaks = <String, Uint8List>{};
@@ -174,12 +238,17 @@ class Session extends ChangeNotifier {
   // ---- Commands ----
 
   /// Runs a command, turning engine refusals into a message.
-  dynamic run(String cmd, [Map<String, dynamic> args = const {}]) {
+  /// With [answer], commands that return nothing answer true.
+  dynamic run(
+    String cmd, [
+    Map<String, dynamic> args = const {},
+    bool answer = false,
+  ]) {
     try {
-      return engine.call(cmd, args);
+      final r = engine.call(cmd, args);
+      return answer ? r ?? true : r;
     } on EngineError catch (e) {
-      final m = e.message;
-      say(m.isEmpty ? m : m[0].toUpperCase() + m.substring(1));
+      say(_sentence(e.message));
       return null;
     }
   }
@@ -296,6 +365,8 @@ class Session extends ChangeNotifier {
     thumbs.clear();
     peaks.clear();
     missing.clear();
+    recording.value = null;
+    findingBeats.value = false;
     _selected = null;
     playhead.value = 0;
     saved = true;
@@ -303,6 +374,7 @@ class Session extends ChangeNotifier {
   }
 
   void close() {
+    stopRecording();
     run('close');
     project = null;
     _selected = null;
@@ -351,6 +423,42 @@ class Session extends ChangeNotifier {
     poll();
   }
 
+  /// Starts a voice-over at the playhead. [silent] mutes the film meanwhile.
+  Future<bool> record({required bool silent}) async {
+    try {
+      if (!await allowMicrophone()) {
+        say('Allow the microphone for ClipCraft in the phone settings first');
+        return false;
+      }
+    } on FileSystemException catch (e) {
+      say(e.message);
+      return false;
+    }
+    if (project == null || recording.value != null) return false;
+    try {
+      engine.call('record', {'silent': silent});
+    } on EngineError catch (e) {
+      say(_sentence(e.message));
+      return false;
+    }
+    recording.value = (0, 0);
+    return true;
+  }
+
+  void stopRecording({bool discard = false}) {
+    if (recording.value == null) return;
+    recording.value = null;
+    saved = discard && saved;
+    _apply(run('stop_recording', {'discard': discard}));
+    poll();
+  }
+
+  void findBeats(Clip c) {
+    if (run('find_beats', {'clip': c.id}, true) != null) {
+      findingBeats.value = true;
+    }
+  }
+
   void step(int frames) {
     if (playing.value) run('pause');
     seek((playhead.value ~/ frame + frames) * frame);
@@ -365,6 +473,20 @@ class Session extends ChangeNotifier {
       playhead.value = (s['t'] as int).clamp(0, duration);
       final b = (s['bounds'] as List).cast<Map<String, dynamic>>();
       if (!_sameBounds(b, bounds.value)) bounds.value = b;
+      preparing.value = s['preparing'] == true;
+      if (recording.value != null) {
+        if (s['recording'] case [
+          final num at,
+          final num level,
+          final bool lost,
+        ]) {
+          recording.value = (at.toDouble(), level.toDouble());
+          if (lost) {
+            say('The microphone was disconnected');
+            stopRecording();
+          }
+        }
+      }
       final errors = (s['errors'] as List).cast<String>();
       if (status.value.short != s['short'] ||
           !listEquals(status.value.errors, errors)) {
@@ -420,6 +542,15 @@ class Session extends ChangeNotifier {
           peaks[id] = b;
           notifyListeners();
         }, onError: (_) {});
+      case 'beats':
+        findingBeats.value = false;
+        if (find(e['clip']) == null) return;
+        if ((e['beats'] as List).isEmpty) {
+          return say('No steady beat was found in this sound');
+        }
+        edit('beats', {'clip': e['clip'], 'beats': e['beats']});
+      case 'notice':
+        say(_sentence(e['error']));
       case 'exported':
         unawaited(_publish(e['path']));
       case 'export_failed':
@@ -495,3 +626,6 @@ String short(int t) {
       ? '$h:${two(s ~/ 60 % 60)}:${two(s % 60)}'
       : '${s ~/ 60}:${two(s % 60)}';
 }
+
+String _sentence(String m) =>
+    m.isEmpty ? m : m[0].toUpperCase() + m.substring(1);

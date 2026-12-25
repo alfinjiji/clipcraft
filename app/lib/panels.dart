@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart' hide Clip;
 
 import 'captions.dart';
@@ -15,6 +17,104 @@ Future<List<String>> chooseMedia(Session s, {bool soundOnly = false}) async {
     s.say(e.message);
     return [];
   }
+}
+
+/// Covers the editor while the microphone is on, leaving the picture in view.
+Future<void> showRecorder(BuildContext context, Session s) => showDialog(
+  context: context,
+  barrierDismissible: false,
+  barrierColor: Colors.transparent,
+  builder: (_) => _Recorder(s),
+);
+
+class _Recorder extends StatefulWidget {
+  const _Recorder(this.s);
+  final Session s;
+  @override
+  State<_Recorder> createState() => _RecorderState();
+}
+
+class _RecorderState extends State<_Recorder> {
+  @override
+  void initState() {
+    super.initState();
+    widget.s.recording.addListener(_closed);
+  }
+
+  @override
+  void dispose() {
+    widget.s.recording.removeListener(_closed);
+    super.dispose();
+  }
+
+  /// Leaving the app or losing the microphone also ends a recording.
+  void _closed() {
+    if (mounted && widget.s.recording.value == null) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (done, _) {
+      if (!done) widget.s.stopRecording();
+    },
+    child: Dialog(
+      alignment: Alignment.bottomCenter,
+      insetPadding: const EdgeInsets.all(16),
+      child: SizedBox(
+        width: 420,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: ValueListenableBuilder(
+            valueListenable: widget.s.recording,
+            builder: (context, now, _) => column([
+              Row(
+                children: [
+                  const Ico('mic', color: C.danger),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      'Recording',
+                      style: TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  Text(short(timeOf(now?.$1 ?? 0)), style: digits),
+                ],
+              ),
+              LinearProgressIndicator(
+                value: math.sqrt(now?.$2 ?? 0),
+                minHeight: 6,
+                color: C.accent,
+                backgroundColor: C.raised,
+                borderRadius: BorderRadius.circular(3),
+                semanticsLabel: 'Microphone level',
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: Btn(
+                      'Discard',
+                      icon: 'trash',
+                      onTap: () => widget.s.stopRecording(discard: true),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Btn(
+                      'Keep',
+                      icon: 'check',
+                      primary: true,
+                      onTap: widget.s.stopRecording,
+                    ),
+                  ),
+                ],
+              ),
+            ]),
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
 /// Which property editors make sense for a clip.
@@ -67,6 +167,13 @@ class MediaPanel extends StatefulWidget {
 
 class _MediaPanelState extends State<MediaPanel> {
   String kind = 'all', query = '';
+  bool hear = false;
+
+  Future<void> _record() async {
+    if (await widget.s.record(silent: !hear) && mounted) {
+      await showRecorder(context, widget.s);
+    }
+  }
 
   Future<void> _import() async =>
       widget.s.import(await chooseMedia(widget.s, soundOnly: widget.soundOnly));
@@ -98,6 +205,15 @@ class _MediaPanelState extends State<MediaPanel> {
         primary: true,
         onTap: _import,
       ),
+      if (widget.soundOnly) ...[
+        Btn('Record voice', icon: 'mic', onTap: _record),
+        if (!s.isEmpty)
+          toggle(
+            'Hear the film while recording. Use headphones, or the microphone picks it up.',
+            hear,
+            (v) => setState(() => hear = v),
+          ),
+      ],
       if (all.isEmpty)
         Empty(
           widget.soundOnly
@@ -719,6 +835,245 @@ Widget _time(Session s, Clip c, String prop, String label, double max) => Dial(
   onChanged: (v, g) => s.setPropRaw(c, prop, timeOf(v), g),
 );
 
+/// Ready-made speed ramps: position in the clip and speed.
+const speedCurves = <String, List<(double, double)>>{
+  'Slow middle': [
+    (0, 2.5),
+    (0.3, 2.5),
+    (0.42, 0.4),
+    (0.58, 0.4),
+    (0.7, 2.5),
+    (1, 2.5),
+  ],
+  'Fast middle': [
+    (0, 0.6),
+    (0.3, 0.6),
+    (0.42, 4),
+    (0.58, 4),
+    (0.7, 0.6),
+    (1, 0.6),
+  ],
+  'Speed up': [(0, 0.5), (0.4, 0.7), (0.7, 2.5), (1, 4)],
+  'Slow down': [(0, 4), (0.3, 2.5), (0.6, 0.7), (1, 0.5)],
+  'Pulse': [(0, 0.5), (0.2, 3), (0.4, 0.5), (0.6, 3), (0.8, 0.5), (1, 3)],
+};
+
+/// Draws a speed ramp with points to drag. Up is faster; the middle line is 1×.
+class CurveEditor extends StatefulWidget {
+  const CurveEditor(
+    this.points,
+    this.onChanged, {
+    super.key,
+    required this.group,
+  });
+  final List<(double, double)> points;
+  final void Function(List<(double, double)>, String) onChanged;
+  final String Function() group;
+  @override
+  State<CurveEditor> createState() => _CurveEditorState();
+}
+
+class _CurveEditorState extends State<CurveEditor> {
+  static const _pad = 14.0, _height = 150.0;
+  int? _held;
+  String _group = '';
+
+  // The scale is logarithmic: half and double speed are equally far from 1×.
+  static Offset _place((double, double) p, Size s) => Offset(
+    _pad + p.$1 * (s.width - 2 * _pad),
+    s.height / 2 - math.log(p.$2) / math.ln10 * (s.height / 2 - _pad),
+  );
+  static (double, double) _read(Offset o, Size s) => (
+    ((o.dx - _pad) / (s.width - 2 * _pad)).clamp(0.0, 1.0),
+    math
+        .pow(10, (s.height / 2 - o.dy) / (s.height / 2 - _pad))
+        .toDouble()
+        .clamp(0.1, 10.0),
+  );
+
+  int? _near(Offset at, Size s) {
+    int? best;
+    var reach = 24.0;
+    for (final (i, p) in widget.points.indexed) {
+      final d = (_place(p, s) - at).distance;
+      if (d < reach) (best, reach) = (i, d);
+    }
+    return best;
+  }
+
+  void _drag(Offset at, Size s) {
+    final i = _held;
+    final p = widget.points;
+    if (i == null || i >= p.length) return;
+    var (x, y) = _read(at, s);
+    if (i == 0) {
+      x = 0;
+    } else if (i == p.length - 1) {
+      x = 1;
+    } else {
+      final lo = p[i - 1].$1 + 0.01, hi = p[i + 1].$1 - 0.01;
+      x = lo < hi ? x.clamp(lo, hi) : p[i].$1;
+    }
+    if ((y - 1).abs() < 0.06) y = 1;
+    widget.onChanged([...p]..[i] = (x, y), _group);
+  }
+
+  void _add(Offset at, Size s) {
+    final p = widget.points;
+    if (_near(at, s) != null || p.length >= 20) return;
+    final (x, y) = _read(at, s);
+    if (p.any((q) => (q.$1 - x).abs() < 0.01)) return;
+    final index = p.indexWhere((q) => q.$1 > x);
+    setState(() => _held = index);
+    widget.onChanged([...p]..insert(index, (x, y)), '');
+  }
+
+  void _remove(int i) {
+    setState(() => _held = null);
+    widget.onChanged([...widget.points]..removeAt(i), '');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.points, i = _held;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        LayoutBuilder(
+          builder: (context, box) {
+            final size = Size(box.maxWidth, _height);
+            return Semantics(
+              label:
+                  'Speed curve: ${[for (final q in p) '${q.$2.toStringAsFixed(1)}×'].join(', ')}',
+              child: RawGestureDetector(
+                behavior: HitTestBehavior.opaque,
+                gestures: {
+                  _GrabPoint: GestureRecognizerFactoryWithHandlers<_GrabPoint>(
+                    _GrabPoint.new,
+                    (g) => g
+                      ..grabs = ((at) => _near(at, size) != null)
+                      ..onDown = ((d) => setState(() {
+                        _held = _near(d.localPosition, size);
+                        _group = widget.group();
+                      }))
+                      ..onUpdate = ((d) => _drag(d.localPosition, size)),
+                  ),
+                  TapGestureRecognizer:
+                      GestureRecognizerFactoryWithHandlers<
+                        TapGestureRecognizer
+                      >(
+                        TapGestureRecognizer.new,
+                        (g) => g.onTapUp = (d) => _add(d.localPosition, size),
+                      ),
+                },
+                child: CustomPaint(size: size, painter: _CurvePainter(p, i)),
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 8),
+        Btn(
+          'Remove point',
+          icon: 'trash',
+          onTap: i == null || i == 0 || i >= p.length - 1
+              ? null
+              : () => _remove(i),
+        ),
+      ],
+    );
+  }
+}
+
+/// Takes a touch on a point at once, before a scrolling sheet can claim it.
+class _GrabPoint extends PanGestureRecognizer {
+  bool Function(Offset) grabs = (_) => false;
+  @override
+  bool isPointerAllowed(PointerEvent event) =>
+      event is PointerDownEvent &&
+      grabs(event.localPosition) &&
+      super.isPointerAllowed(event);
+  @override
+  void addAllowedPointer(PointerDownEvent event) {
+    super.addAllowedPointer(event);
+    resolve(GestureDisposition.accepted);
+  }
+}
+
+class _CurvePainter extends CustomPainter {
+  _CurvePainter(this.points, this.held);
+  final List<(double, double)> points;
+  final int? held;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(10)),
+      Paint()..color = C.raised,
+    );
+    for (final v in [10.0, 1.0, 0.1]) {
+      final y = _CurveEditorState._place((0, v), size).dy;
+      canvas.drawLine(
+        Offset(8, y),
+        Offset(size.width - 8, y),
+        Paint()..color = C.line,
+      );
+      final label = TextPainter(
+        text: TextSpan(text: '${v < 1 ? v : v.round()}×', style: small),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      label.paint(
+        canvas,
+        Offset(size.width - label.width - 8, y - (v < 1 ? 16 : -1)),
+      );
+    }
+    // Speeds change evenly between points, which bends on this scale.
+    final path = Path();
+    for (var i = 0; i < points.length; i++) {
+      final at = _CurveEditorState._place(points[i], size);
+      if (i == 0) {
+        path.moveTo(at.dx, at.dy);
+        continue;
+      }
+      final (x0, y0) = points[i - 1];
+      final (x1, y1) = points[i];
+      for (var k = 1; k <= 12; k++) {
+        final f = k / 12;
+        final p = _CurveEditorState._place((
+          x0 + (x1 - x0) * f,
+          y0 + (y1 - y0) * f,
+        ), size);
+        path.lineTo(p.dx, p.dy);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2
+        ..color = C.accent,
+    );
+    for (final (i, p) in points.indexed) {
+      final at = _CurveEditorState._place(p, size);
+      canvas.drawCircle(at, i == held ? 8 : 6, Paint()..color = C.accent);
+      if (i == held) {
+        final label = TextPainter(
+          text: TextSpan(text: '${p.$2.toStringAsFixed(2)}×', style: digits),
+          textDirection: TextDirection.ltr,
+        )..layout();
+        label.paint(
+          canvas,
+          Offset(
+            (at.dx - label.width / 2).clamp(4, size.width - label.width - 4),
+            at.dy > 36 ? at.dy - 28 : at.dy + 12,
+          ),
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CurvePainter old) => true;
+}
+
 /// Sections by name. The desktop inspector and the phone sheets share them.
 class Section extends StatelessWidget {
   const Section(this.s, this.c, this.name, {super.key});
@@ -862,18 +1217,15 @@ class Section extends StatelessWidget {
     onChanged: (v, g) => _patch({prop: v}, g),
   );
 
-  Widget _toggle(String label, String prop) => MergeSemantics(
-    child: Row(
-      children: [
-        Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
-        Switch(
-          value: c.props[prop] as bool,
-          activeThumbColor: C.onAccent,
-          activeTrackColor: C.accent,
-          onChanged: (v) => _patch({prop: v}),
-        ),
-      ],
-    ),
+  Widget _toggle(String label, String prop) =>
+      toggle(label, c.props[prop] as bool, (v) => _patch({prop: v}));
+
+  /// Says so while the preview still plays the plain sound.
+  Widget _soundNote() => ValueListenableBuilder(
+    valueListenable: s.preparing,
+    builder: (_, busy, _) => busy
+        ? const Text('Preparing the sound…', style: small)
+        : const SizedBox.shrink(),
   );
 
   List<Widget> _sound() {
@@ -882,6 +1234,23 @@ class Section extends StatelessWidget {
       dial(s, c, 'volume', 'Volume', 0, 2, percent, 1),
       _time(s, c, 'fade_in', 'Fade in', half),
       _time(s, c, 'fade_out', 'Fade out', half),
+      _toggle('Remove background noise', 'denoise'),
+      if (c.props['denoise'] == true) _soundNote(),
+      if (c.beats.isEmpty)
+        ValueListenableBuilder(
+          valueListenable: s.findingBeats,
+          builder: (_, busy, _) => Btn(
+            busy ? 'Listening for beats…' : 'Mark beats',
+            icon: 'audio',
+            onTap: busy ? null : () => s.findBeats(c),
+          ),
+        )
+      else
+        Btn(
+          'Remove beat marks',
+          icon: 'x',
+          onTap: () => s.edit('beats', {'clip': c.id, 'beats': <int>[]}),
+        ),
       if (!isSound(s, c))
         Btn(
           'Move sound to its own track',
@@ -891,29 +1260,67 @@ class Section extends StatelessWidget {
     ];
   }
 
+  void _curve(List<(double, double)> points, [String g = '']) =>
+      s.edit('speed_curve', {
+        'clip': c.id,
+        'points': [
+          for (final (x, y) in points) [x, y],
+        ],
+      }, g);
+
   List<Widget> _speed() => [
-    Dial(
-      'Speed',
-      value: c.speed,
-      min: 0.1,
-      max: 4,
-      reset: 1,
-      show: (v) => '${v.toStringAsFixed(2)}×',
-      group: s.group,
-      onChanged: (v, g) =>
-          s.edit('speed', {'clip': c.id, 'speed': (v * 20).round() / 20}, g),
-    ),
     Seg(
-      {0.25: '0.25×', 0.5: '0.5×', 1.0: '1×', 2.0: '2×', 4.0: '4×', 8.0: '8×'},
-      c.speed,
-      (v) => s.edit('speed', {'clip': c.id, 'speed': v}),
+      const {false: 'Steady', true: 'Curve'},
+      c.curve.isNotEmpty,
+      (v) => v
+          ? _curve(speedCurves.values.first)
+          : s.edit('speed', {'clip': c.id, 'speed': 1.0}),
     ),
+    if (c.curve.isNotEmpty) ...[
+      CurveEditor(c.curve, _curve, group: s.group, key: ValueKey(c.id)),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final e in speedCurves.entries)
+            Btn(e.key, onTap: () => _curve(e.value)),
+        ],
+      ),
+      const Empty('Drag the points. Tap an empty place to add one.'),
+    ] else ...[
+      Dial(
+        'Speed',
+        value: c.speed,
+        min: 0.1,
+        max: 4,
+        reset: 1,
+        show: (v) => '${v.toStringAsFixed(2)}×',
+        group: s.group,
+        onChanged: (v, g) =>
+            s.edit('speed', {'clip': c.id, 'speed': (v * 20).round() / 20}, g),
+      ),
+      Seg(
+        {
+          0.25: '0.25×',
+          0.5: '0.5×',
+          1.0: '1×',
+          2.0: '2×',
+          4.0: '4×',
+          8.0: '8×',
+        },
+        c.speed,
+        (v) => s.edit('speed', {'clip': c.id, 'speed': v}),
+      ),
+    ],
     Btn(
       c.media!['reversed'] == true ? 'Play forwards' : 'Play in reverse',
       icon: 'reverse',
       onTap: () => s.edit('reverse', {'clip': c.id}),
     ),
-    const Empty('Sound changes pitch with speed.'),
+    if (hasSound(s, c) && (c.speed != 1 || c.curve.isNotEmpty)) ...[
+      _toggle('Keep the natural pitch', 'keep_pitch'),
+      if (c.props['keep_pitch'] == true) _soundNote(),
+    ],
   ];
 
   List<Widget> _motion() => [

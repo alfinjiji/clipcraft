@@ -12,5 +12,7 @@ pub mod media;
 pub mod model;
 pub mod player;
 pub mod raster;
+pub mod record;
 pub mod render;
+pub mod sound;
 pub mod store;

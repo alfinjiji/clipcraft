@@ -6,7 +6,9 @@ Scope and status: `docs/flutter/PLAN.md`.
 ## Layout
 
 - `engine/`: Rust. `model` and `edit` are pure and hold all editing rules. `media`, `render`,
-  `player` and `export` own native resources. `api` and `ffi` are the only boundary.
+  `player`,
+  `record` and `export` own native resources. `sound` prepares cleaned and stretched sound
+  ahead of playback. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
   `Session.edit`. The interface never decides editing rules.
 - `app/lib/platform.dart`: everything that differs between phone and desktop.
@@ -29,6 +31,7 @@ Scope and status: `docs/flutter/PLAN.md`.
 
 ```sh
 cd engine && cargo test                 # needs ffmpeg tools and a Vulkan device
+cd engine && CC_SOUND=1 cargo test voice     # recording; needs a speaker and a microphone hearing something
 cd engine && cargo build --release --lib
 cd engine && cargo run --example corrupt -- 60 tests/media/ramp.mp4 tests/media/tone.mp3   # after parser changes
 cd app && flutter analyze && flutter test   # uses the release engine

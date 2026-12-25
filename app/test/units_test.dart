@@ -26,6 +26,36 @@ void main() {
     expect(parseCaptions(''), isEmpty);
   });
 
+  test('ramps and beats map between clip and source both ways', () {
+    for (final reversed in [false, true]) {
+      final c = Clip({
+        'start': flicks,
+        'duration': 4 * flicks,
+        'beats': [for (var i = 0; i < 40; i++) i * flicks ~/ 2],
+        'content': {
+          'type': 'media',
+          'source_in': flicks,
+          'speed': 1.0,
+          'reversed': reversed,
+          'curve': [
+            [0, 1],
+            [0.5, 1],
+            [1, 3],
+          ],
+        },
+      });
+      // 2 s at 1x, then 2 s averaging 2x: 6 s of source.
+      final ends = (c.sourceTime(c.start), c.sourceTime(c.end));
+      expect(ends, reversed ? (7 * flicks, flicks) : (flicks, 7 * flicks));
+      final shown = c.beatsBetween(c.start, c.end).toList();
+      expect(shown.length, 12);
+      for (final b in shown) {
+        final off = c.sourceTime(b) % (flicks ~/ 2);
+        expect(off < flicks ~/ 300 || off > flicks * 149 ~/ 300, isTrue);
+      }
+    }
+  });
+
   test('every icon parses and stays inside its 24 px box', () {
     for (final name in icons.keys) {
       final b = iconPath(name).getBounds();

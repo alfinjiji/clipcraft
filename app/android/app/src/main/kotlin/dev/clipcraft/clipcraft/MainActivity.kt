@@ -1,8 +1,10 @@
 package dev.clipcraft.clipcraft
 
+import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -36,6 +38,7 @@ class MainActivity : FlutterActivity() {
                         if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
                         result.success(null)
                     }
+                    "microphone" -> microphone(result)
                     "pick" -> choose(result, PICK, Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
@@ -60,6 +63,23 @@ class MainActivity : FlutterActivity() {
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         Native.detach()
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    private var asking: MethodChannel.Result? = null
+
+    private fun microphone(result: MethodChannel.Result) {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            return result.success(true)
+        }
+        asking?.success(false)
+        asking = result
+        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode != MICROPHONE) return super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        asking?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        asking = null
     }
 
     private var waiting: Pair<MethodChannel.Result, (List<Uri>) -> Unit>? = null
@@ -179,5 +199,6 @@ class MainActivity : FlutterActivity() {
         const val PICK = 71
         const val READ = 72
         const val WRITE = 73
+        const val MICROPHONE = 74
     }
 }
