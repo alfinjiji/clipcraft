@@ -71,6 +71,11 @@ jobs:
           if [ $code -lt 128 ]; then exit $code; fi
           /c/mingw64/bin/gdb.exe -batch -ex run -ex bt --args ./journeys.exe --test-threads 1 2>&1 | tail -150
           exit $code
+      - name: Engine tests twice more
+        run: |
+          export CC_MEDIA="$(cygpath -w "$PWD/engine/tests/media")"
+          export PATH="$PWD/app/windows/engine:$PATH:/c/Program Files/eSpeak NG"
+          for i in 1 2; do timeout -k 5 900 ./journeys.exe --test-threads 4; done
       - name: Build and test the app
         working-directory: app
         run: |
