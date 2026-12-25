@@ -424,6 +424,108 @@ void main() {
     expect(s.project!['backdrop'], greaterThan(0));
   });
 
+  testWidgets('desktop: copies, curves, shots, pauses and music', (t) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    Future<void> press(LogicalKeyboardKey k, {bool shift = false}) async {
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      if (shift) await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await t.sendKeyEvent(k);
+      if (shift) await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await pump(t);
+    }
+
+    List<Clip> main() => s.tracks.first.clips;
+    s.selected = main().first.id;
+    s.edit('props', {
+      'clip': main().first.id,
+      'patch': {'filter': 'noir'},
+    });
+    await press(LogicalKeyboardKey.keyC);
+    s.selected = main().last.id;
+    await press(LogicalKeyboardKey.keyV, shift: true);
+    expect(s.clip!.props['filter'], 'noir');
+    await press(LogicalKeyboardKey.keyV);
+    expect(main().length, 3);
+    s.undo();
+    await tapOn(t, tip('Copy and paste'));
+    await tapOn(t, find.text('Paste (Ctrl+V)'));
+    expect(main().length, 3);
+    s.undo();
+
+    // A curve is dragged as one step and straightened again.
+    await tapOn(t, find.text('Filters'));
+    await tapOn(t, find.text('Adjust'));
+    s.selected = main().first.id;
+    await pump(t);
+    final curve = find.bySemanticsLabel(RegExp('^All curve'));
+    await t.ensureVisible(curve);
+    await pump(t);
+    await t.dragFrom(t.getCenter(curve), const Offset(0, -40));
+    await pump(t);
+    List now() => (s.clip!.props['curves'] as List)[0] as List;
+    expect(now()[2], greaterThan(0.6));
+    expect(now()[1], 0.25);
+    s.undo();
+    await pump(t);
+    expect(now()[2], 0.5);
+
+    await tapOn(t, find.text('Speed'));
+    await tapOn(t, find.text('Split at every new shot'));
+    await until(t, () => !s.findingKeys.value);
+    expect(main().length, 2);
+    await tapOn(t, find.text('Sound').last);
+    await tapOn(t, find.text('Cut out pauses in speech'));
+    await until(t, () => !s.findingKeys.value);
+    expect(main().length, 2);
+    await tapOn(t, find.text('Even out the whole track'));
+    await until(t, () => !s.findingKeys.value);
+    final volumes = [for (final c in main()) c.prop('volume')];
+    expect(volumes[0], closeTo(volumes[1], 0.02));
+    expect(volumes[0], isNot(1));
+
+    s.replace(main().first, '${dir.path}/two.mp4');
+    await until(t, () => s.assetOf(main().first)!.name.startsWith('two'));
+    expect(main().first.props['filter'], 'noir');
+
+    await tapOn(t, find.text('Audio'));
+    await tapOn(t, find.text('Music'));
+    s.seek(0);
+    await tapOn(t, tip('Add Neon'));
+    await until(t, () => !s.composing.value);
+    expect(s.tracks.last.kind, 'audio');
+    expect(s.tracks.last.clips.single.start, 0);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: copy and paste, and text that bends and glows', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Text'));
+    await tapOn(t, find.text('Neon'));
+    await tapOn(t, tip('Done'));
+    expect(s.clip!.text!['glow'], greaterThan(0));
+    await tapOn(t, find.text('Copy'));
+    await tapOn(t, find.text('Paste'));
+    expect(s.clips.where((c) => c.text != null).length, 2);
+    await tapOn(t, find.text('Text').last);
+    await t.ensureVisible(dialOf('Bend'));
+    await t.drag(dialOf('Bend'), const Offset(40, 0));
+    await pump(t);
+    expect(s.clip!.text!['bend'], greaterThan(0));
+    await tapOn(t, find.text('Fade to a second colour'));
+    await t.ensureVisible(find.text('Second colour'));
+    expect((s.clip!.text!['color2'] as List)[3], 1);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('every export format offers what it needs', (t) async {
     for (final size in [const Size(360, 740), const Size(1440, 900)]) {
       await start(t, size);

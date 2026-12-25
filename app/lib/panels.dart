@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart' hide Clip;
 
@@ -171,7 +172,8 @@ class MediaPanel extends StatefulWidget {
 
 class _MediaPanelState extends State<MediaPanel> {
   String kind = 'all', query = '';
-  bool hear = false, effects = false;
+  bool hear = false;
+  String from = 'own';
 
   Future<void> _record() async {
     if (await widget.s.record(silent: !hear) && mounted) {
@@ -202,7 +204,9 @@ class _MediaPanelState extends State<MediaPanel> {
           (kind == 'all' || a.kind == kind) &&
           a.name.toLowerCase().contains(query.toLowerCase()),
     );
-    if (widget.soundOnly && effects) return column([_which(), _effects()]);
+    if (widget.soundOnly && from != 'own') {
+      return column([_which(), from == 'music' ? _music() : _effects()]);
+    }
     return column([
       if (widget.soundOnly) _which(),
       Btn(
@@ -256,10 +260,39 @@ class _MediaPanelState extends State<MediaPanel> {
   }
 
   Widget _which() => Seg(
-    const {false: 'Your sounds', true: 'Effects'},
-    effects,
-    (v) => setState(() => effects = v),
+    const {'own': 'Yours', 'music': 'Music', 'effects': 'Effects'},
+    from,
+    (v) => setState(() => from = v),
   );
+
+  Widget _music() => column([
+    const Empty(
+      'Composed on this device for your film. It starts at the playhead and ends with the film. Free to use anywhere.',
+    ),
+    ValueListenableBuilder(
+      valueListenable: widget.s.composing,
+      builder: (_, busy, _) => column([
+        if (busy) const Text('Composing…', style: small),
+        for (final x in (widget.s.options['music'] as List).cast<String>())
+          _row(
+            title(x),
+            _moods[x],
+            busy ? null : () => widget.s.addMusic(x),
+            music: x,
+          ),
+      ]),
+    ),
+  ]);
+  static const _moods = {
+    'sunrise': 'Warm and calm',
+    'sidewalk': 'Laid-back beat',
+    'neon': 'Night drive',
+    'holiday': 'Bright and cheerful',
+    'drift': 'Slow and dreamy',
+    'runway': 'Driving dance beat',
+    'suspense': 'Dark and tense',
+    'tiptoe': 'Playful',
+  };
 
   Widget _effects() => column([
     for (final x in (widget.s.options['sounds'] as List).cast<String>())
@@ -322,9 +355,10 @@ class _MediaPanelState extends State<MediaPanel> {
   Widget _row(
     String name,
     String? length,
-    VoidCallback add, {
+    VoidCallback? add, {
     String? asset,
     String? sound,
+    String? music,
   }) => Container(
     padding: const EdgeInsets.all(4),
     decoration: BoxDecoration(
@@ -336,12 +370,13 @@ class _MediaPanelState extends State<MediaPanel> {
         ValueListenableBuilder(
           valueListenable: widget.s.trial,
           builder: (_, now, _) {
-            final on = now != null && now == (asset ?? sound);
+            final on = now != null && now == (asset ?? sound ?? music);
             return IconBtn(
               on ? 'pause' : 'play',
               on ? 'Stop $name' : 'Listen to $name',
               color: on ? C.accent : C.text,
-              onTap: () => widget.s.tryOut(asset: asset, sound: sound),
+              onTap: () =>
+                  widget.s.tryOut(asset: asset, sound: sound, music: music),
             );
           },
         ),
@@ -461,6 +496,29 @@ const textStyles = <(String, Map<String, dynamic>, Map<String, dynamic>)>[
     {'anim_in': 'fade', 'anim_out': 'fade'},
   ),
   ('Shadow', {'text': 'Your text', 'size': 0.12, 'shadow': 0.9}, {}),
+  (
+    'Neon',
+    {
+      'text': 'Your text',
+      'size': 0.12,
+      'color': [1.0, 0.93, 0.98, 1.0],
+      'glow': 0.9,
+      'glow_color': [1.0, 0.2, 0.65, 1.0],
+    },
+    {},
+  ),
+  (
+    'Sunset',
+    {
+      'text': 'Your text',
+      'size': 0.13,
+      'color': [1.0, 0.82, 0.3, 1.0],
+      'color2': [0.96, 0.27, 0.45, 1.0],
+      'shadow': 0.3,
+    },
+    {},
+  ),
+  ('Arch', {'text': 'Your text up here', 'size': 0.09, 'bend': 0.6}, {}),
 ];
 
 class TextPanel extends StatelessWidget {
@@ -496,9 +554,12 @@ class TextPanel extends StatelessWidget {
       color: fill,
       fontWeight: j['bold'] == false ? FontWeight.w400 : FontWeight.w700,
       fontStyle: j['italic'] == true ? FontStyle.italic : null,
-      shadows: j['shadow'] == null
-          ? null
-          : const [Shadow(offset: Offset(1, 2), blurRadius: 3)],
+      shadows: [
+        if (j['shadow'] != null)
+          const Shadow(offset: Offset(1, 2), blurRadius: 3),
+        if (j['glow'] != null)
+          Shadow(color: fromRgba(j['glow_color']), blurRadius: 10),
+      ],
     );
     final back = j['background'];
     return Container(
@@ -559,6 +620,9 @@ const languages = {
 
 /// The languages last chosen for captions and for reading aloud.
 final spoken = ValueNotifier(''), voice = ValueNotifier('');
+
+/// The shortest pause to cut out, in seconds.
+final pause = ValueNotifier(0.6);
 
 Widget _language(
   String label,
@@ -956,6 +1020,7 @@ class AdjustPanel extends StatelessWidget {
           onChanged: (v, g) => s.setProp(c, n, v, g),
         ),
       dial(s, c, 'blur', 'Blur', 0, 1, percent, 0),
+      Tones(s, c),
       Mixer(s, c),
       Btn(
         'Reset all',
@@ -967,11 +1032,180 @@ class AdjustPanel extends StatelessWidget {
             'mixer': [
               for (var i = 0; i < 6; i++) const [0.0, 0.0, 0.0],
             ],
+            'curves': List.filled(4, Tones.straight),
           },
         }),
       ),
     ]);
   }
+}
+
+/// Curves that say how bright each brightness becomes, for all light or one colour.
+class Tones extends StatefulWidget {
+  const Tones(this.s, this.c, {super.key});
+  final Session s;
+  final Clip c;
+  static const straight = [0.0, 0.25, 0.5, 0.75, 1.0];
+
+  /// The curve through [y] at [x]. Mirrors `curve_at` in the shader.
+  static double at(List<double> y, double x) {
+    double slope(int i) {
+      if (i == 0) return y[1] - y[0];
+      if (i == 4) return y[4] - y[3];
+      final a = y[i] - y[i - 1], b = y[i + 1] - y[i];
+      return a * b > 0 ? 2 * a * b / (a + b) : 0;
+    }
+
+    final p = x.clamp(0.0, 1.0) * 4;
+    final i = math.min(p.floor(), 3);
+    final f = p - i, g = f * f * (3 - 2 * f);
+    return y[i] +
+        (y[i + 1] - y[i]) * g +
+        slope(i) * f * (1 - f) * (1 - f) -
+        slope(i + 1) * f * f * (1 - f);
+  }
+
+  @override
+  State<Tones> createState() => _TonesState();
+}
+
+class _TonesState extends State<Tones> {
+  static const _names = {0: 'All', 1: 'Red', 2: 'Green', 3: 'Blue'};
+  static const colors = [
+    C.text,
+    Color(0xFFE5484D),
+    Color(0xFF46A758),
+    Color(0xFF3E7BFA),
+  ];
+  static const _pad = 12.0, _height = 170.0;
+  int which = 0;
+  int? _held;
+  String _group = '';
+
+  static Offset place(int i, double y, Size s) => Offset(
+    _pad + i / 4 * (s.width - 2 * _pad),
+    s.height - _pad - y * (s.height - 2 * _pad),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final curves = [
+      for (final m in widget.c.props['curves'] as List)
+        [for (final v in m as List) (v as num).toDouble()],
+    ];
+    void set(List<double> v, String g) =>
+        widget.s.setPropRaw(widget.c, 'curves', [...curves]..[which] = v, g);
+    final now = curves[which];
+    return column([
+      const Label('Curves'),
+      Seg(_names, which, (v) => setState(() => which = v)),
+      LayoutBuilder(
+        builder: (context, box) {
+          final size = Size(box.maxWidth, _height);
+          int? near(Offset at) {
+            final i = ((at.dx - _pad) / (size.width - 2 * _pad) * 4)
+                .round()
+                .clamp(0, 4);
+            return (place(i, now[i], size) - at).distance < 28 ? i : null;
+          }
+
+          return Semantics(
+            label:
+                '${_names[which]} curve: ${[for (final v in now) percent(v)].join(', ')}',
+            child: RawGestureDetector(
+              behavior: HitTestBehavior.opaque,
+              gestures: {
+                _GrabPoint: GestureRecognizerFactoryWithHandlers<_GrabPoint>(
+                  _GrabPoint.new,
+                  (g) => g
+                    ..grabs = ((at) => near(at) != null)
+                    ..onDown = ((d) => setState(() {
+                      _held = near(d.localPosition);
+                      _group = widget.s.group();
+                    }))
+                    ..onUpdate = ((d) {
+                      final i = _held;
+                      if (i == null) return;
+                      final y =
+                          (size.height - _pad - d.localPosition.dy) /
+                          (size.height - 2 * _pad);
+                      set([...now]..[i] = y.clamp(0.0, 1.0), _group);
+                    })
+                    ..onEnd = ((_) => setState(() => _held = null)),
+                ),
+              },
+              child: CustomPaint(
+                size: size,
+                painter: _TonePainter(curves, which, _held),
+              ),
+            ),
+          );
+        },
+      ),
+      if (!listEquals(now, Tones.straight))
+        Btn('Straighten', icon: 'undo', onTap: () => set(Tones.straight, '')),
+    ]);
+  }
+}
+
+class _TonePainter extends CustomPainter {
+  _TonePainter(this.curves, this.which, this.held);
+  final List<List<double>> curves;
+  final int which;
+  final int? held;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(10)),
+      Paint()..color = C.raised,
+    );
+    final line = Paint()..color = C.line;
+    for (var i = 0; i < 5; i++) {
+      canvas.drawLine(
+        _TonesState.place(i, 0, size),
+        _TonesState.place(i, 1, size),
+        line,
+      );
+      canvas.drawLine(
+        _TonesState.place(0, i / 4, size),
+        _TonesState.place(4, i / 4, size),
+        line,
+      );
+    }
+    for (final k in [
+      for (var i = 0; i < 4; i++)
+        if (i != which && !listEquals(curves[i], Tones.straight)) i,
+      which,
+    ]) {
+      final a = _TonesState.place(0, 0, size),
+          b = _TonesState.place(4, 1, size);
+      final path = Path();
+      for (var n = 0; n <= 64; n++) {
+        final x = n / 64, y = Tones.at(curves[k], x);
+        final o = Offset(a.dx + (b.dx - a.dx) * x, a.dy + (b.dy - a.dy) * y);
+        n == 0 ? path.moveTo(o.dx, o.dy) : path.lineTo(o.dx, o.dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = _TonesState.colors[k].withValues(
+            alpha: k == which ? 1 : 0.35,
+          ),
+      );
+    }
+    for (final (i, y) in curves[which].indexed) {
+      canvas.drawCircle(
+        _TonesState.place(i, y, size),
+        i == held ? 8 : 6,
+        Paint()..color = _TonesState.colors[which],
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_TonePainter old) => true;
 }
 
 /// Changes one colour of the picture and leaves the others.
@@ -1365,6 +1599,7 @@ class Section extends StatelessWidget {
     dial(s, c, 'opacity', 'Opacity', 0, 1, percent, 1),
     if (s.trackOf(c).id != s.tracks.first.id) ..._follow(),
     if (c.media != null) ...[
+      _replace(),
       Seg(
         const {false: 'Fit frame', true: 'Fill frame'},
         c.props['fill'] as bool,
@@ -1409,6 +1644,44 @@ class Section extends StatelessWidget {
       (v) => _patch({'blend': v}),
     ),
   ];
+
+  Widget _replace() => Btn(
+    'Replace with another file',
+    icon: 'media',
+    onTap: () async {
+      final paths = await chooseMedia(
+        s,
+        soundOnly: isSound(s, c),
+        picturesOnly: !isSound(s, c),
+      );
+      if (paths.isNotEmpty) s.replace(c, paths.first);
+    },
+  );
+
+  /// A button for a search, which shows that one is running.
+  Widget _search(String label, String icon, VoidCallback go) =>
+      ValueListenableBuilder(
+        valueListenable: s.findingKeys,
+        builder: (_, busy, _) =>
+            Btn(label, icon: icon, onTap: busy ? null : go),
+      );
+
+  /// How far the search is, and a way to end it.
+  Widget _searching(String label) => ValueListenableBuilder(
+    valueListenable: s.findingKeys,
+    builder: (_, busy, _) => busy
+        ? column([
+            ValueListenableBuilder(
+              valueListenable: s.studying,
+              builder: (_, done, _) => Text(
+                done == null ? '$label…' : '$label… ${percent(done)}',
+                style: small,
+              ),
+            ),
+            Btn('Stop', icon: 'x', onTap: () => s.run('stop_finding')),
+          ])
+        : const SizedBox.shrink(),
+  );
 
   /// For things that lie over a video.
   List<Widget> _follow() => [
@@ -1581,14 +1854,33 @@ class Section extends StatelessWidget {
       ),
       if (c.props['denoise'] == true || c.props['voice'] != 'none')
         _soundNote(),
-      ValueListenableBuilder(
-        valueListenable: s.findingKeys,
-        builder: (_, busy, _) => Btn(
-          busy ? 'Listening…' : 'Lower while others sound',
-          icon: 'vol',
-          onTap: busy ? null : () => s.makeWay(c),
+      if (c.media!['frozen'] != true) ...[
+        if (c.keys('volume').isEmpty)
+          _search('Even out the loudness', 'vol', () => s.matchLevel(c)),
+        if (s.trackOf(c).clips.length > 1)
+          _search(
+            'Even out the whole track',
+            'vol',
+            () => s.matchLevel(c, all: true),
+          ),
+        ValueListenableBuilder(
+          valueListenable: pause,
+          builder: (_, least, _) => column([
+            _search(
+              'Cut out pauses in speech',
+              'split',
+              () => s.cutPauses(c, least),
+            ),
+            Seg(
+              {0.3: 'Over 0.3 s', 0.6: '0.6 s', 1.2: '1.2 s'},
+              least,
+              (v) => pause.value = v,
+            ),
+          ]),
         ),
-      ),
+      ],
+      _search('Lower while others sound', 'vol', () => s.makeWay(c)),
+      _searching('Listening'),
       if (c.keys('volume').isNotEmpty)
         Btn(
           'Same volume all the time',
@@ -1610,6 +1902,7 @@ class Section extends StatelessWidget {
           icon: 'x',
           onTap: () => s.edit('beats', {'clip': c.id, 'beats': <int>[]}),
         ),
+      if (isSound(s, c)) _replace(),
       if (!isSound(s, c))
         Btn(
           'Move sound to its own track',
@@ -1676,6 +1969,10 @@ class Section extends StatelessWidget {
       icon: 'reverse',
       onTap: () => s.edit('reverse', {'clip': c.id}),
     ),
+    if (!isSound(s, c)) ...[
+      _search('Split at every new shot', 'split', () => s.splitScenes(c)),
+      _searching('Looking'),
+    ],
     if (hasSound(s, c) && (c.speed != 1 || c.curve.isNotEmpty)) ...[
       _toggle('Keep the natural pitch', 'keep_pitch'),
       if (c.props['keep_pitch'] == true) _soundNote(),
@@ -1843,6 +2140,47 @@ class Section extends StatelessWidget {
           (v) => _style({'reveal_color': rgba(v)}),
         ),
       ColorRow('Fill', fromRgba(t['color']), (v) => _style({'color': rgba(v)})),
+      toggle(
+        'Fade to a second colour',
+        fromRgba(t['color2']).a > 0,
+        (v) => _style({
+          'color2': v
+              ? const [0.98, 0.36, 0.55, 1.0]
+              : const [0.0, 0.0, 0.0, 0.0],
+        }),
+      ),
+      if (fromRgba(t['color2']).a > 0)
+        ColorRow(
+          'Second colour',
+          fromRgba(t['color2']),
+          (v) => _style({'color2': rgba(v)}),
+        ),
+      Dial(
+        'Bend',
+        value: n('bend'),
+        min: -1,
+        max: 1,
+        reset: 0,
+        show: (v) => '${(v * 100).round()}',
+        group: s.group,
+        onChanged: (v, g) => _style({'bend': v.abs() < 0.03 ? 0 : v}, g),
+      ),
+      Dial(
+        'Glow',
+        value: n('glow'),
+        min: 0,
+        max: 1,
+        reset: 0,
+        show: percent,
+        group: s.group,
+        onChanged: (v, g) => _style({'glow': v}, g),
+      ),
+      if (n('glow') > 0)
+        ColorRow(
+          'Glow colour',
+          fromRgba(t['glow_color']),
+          (v) => _style({'glow_color': rgba(v)}),
+        ),
       Dial(
         'Outline',
         value: n('outline'),

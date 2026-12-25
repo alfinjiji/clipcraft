@@ -46,6 +46,7 @@ struct LayerUniform {
     more: [f32; 4],
     place: [f32; 4],
     mixer: [[f32; 4]; 6],
+    curves: [[f32; 4]; 5],
 }
 
 /// What one track shows at an instant.
@@ -206,6 +207,7 @@ impl Draw<'_> {
             brightness: own.brightness - 0.12,
             contrast: own.contrast,
             saturation: own.saturation,
+            curves: own.curves,
             temperature: own.temperature,
             tint: own.tint,
             filter: own.filter.clone(),
@@ -463,12 +465,13 @@ impl Renderer {
             mask: [index(MASKS, &p.mask), p.mask_size, p.mask_feather, p.mask_invert as u8 as f32],
             key: [p.chroma_color[0], p.chroma_color[1], p.chroma_color[2], d.people.is_some() as u8 as f32],
             look: d.look.1,
-            more: [p.sharpen, p.smooth, p.mixer.iter().flatten().any(|v| *v != 0.0) as u8 as f32, 0.0],
+            more: [p.sharpen, p.smooth, p.mixer.iter().flatten().any(|v| *v != 0.0) as u8 as f32, (p.curves != [STRAIGHT; 4]) as u8 as f32],
             place: {
                 let (sin, cos) = p.mask_rotation.to_radians().sin_cos();
                 [p.mask_x, p.mask_y, cos, sin]
             },
             mixer: p.mixer.map(|m| [m[0], m[1], m[2], 0.0]),
+            curves: std::array::from_fn(|i| [p.curves[1][i], p.curves[2][i], p.curves[3][i], p.curves[0][i]]),
         };
         let blur = p.blur * w.min(h) * 0.12;
         self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people)]);

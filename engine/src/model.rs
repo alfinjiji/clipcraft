@@ -147,6 +147,12 @@ pub struct TextStyle {
     pub reveal: String,
     /// The part of the clip in which they do.
     pub reveal_by: f32,
+    /// The colour at the foot of the text; transparent leaves it plain.
+    pub color2: [f32; 4],
+    pub glow: f32,
+    pub glow_color: [f32; 4],
+    /// Bends the line into an arc: 1 is a half circle upwards, -1 downwards.
+    pub bend: f32,
     /// The word being said, for "highlight".
     pub reveal_color: [f32; 4],
 }
@@ -170,6 +176,10 @@ impl Default for TextStyle {
             reveal: "none".into(),
             reveal_by: 1.0,
             reveal_color: [0.84, 0.93, 0.31, 1.0],
+            color2: [0.0; 4],
+            glow: 0.0,
+            glow_color: [0.35, 0.6, 1.0, 1.0],
+            bend: 0.0,
         }
     }
 }
@@ -220,6 +230,8 @@ pub struct Props {
     pub smooth: f32,
     /// Hue, saturation and lightness of the reds, yellows, greens, cyans, blues and magentas.
     pub mixer: [[f32; 3]; 6],
+    /// Brightness that 0, 1/4, 1/2, 3/4 and 1 become, for all light, red, green and blue.
+    pub curves: [[f32; 5]; 4],
     pub filter: String,
     pub filter_amount: f32,
 
@@ -287,6 +299,7 @@ impl Default for Props {
             sharpen: 0.0,
             smooth: 0.0,
             mixer: [[0.0; 3]; 6],
+            curves: [STRAIGHT; 4],
             filter: "none".into(),
             filter_amount: 1.0,
             effect: "none".into(),
@@ -312,6 +325,9 @@ impl Default for Props {
         }
     }
 }
+
+/// Colour curves that change nothing.
+pub const STRAIGHT: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 pub const BLENDS: &[&str] =
     &["normal", "multiply", "screen", "overlay", "add", "darken", "lighten", "difference"];
@@ -382,6 +398,9 @@ impl Props {
         }
         for v in self.mixer.iter().flatten() {
             check("colour mixer", *v, -1.0, 1.0)?;
+        }
+        for v in self.curves.iter().flatten() {
+            check("colour curve", *v, 0.0, 1.0)?;
         }
         if self.crop[0] + self.crop[2] > 0.98 || self.crop[1] + self.crop[3] > 0.98 {
             return Err("crop leaves nothing visible".into());
@@ -787,6 +806,11 @@ impl Project {
                 check("letter spacing", s.spacing, -0.2, 2.0)?;
                 check("line spacing", s.leading, 0.5, 4.0)?;
                 check("reveal time", s.reveal_by, 0.05, 1.0)?;
+                check("glow", s.glow, 0.0, 1.0)?;
+                check("bend", s.bend, -1.0, 1.0)?;
+                for v in s.color2.iter().chain(&s.glow_color) {
+                    check("colour", *v, 0.0, 1.0)?;
+                }
                 if !REVEALS.contains(&s.reveal.as_str()) {
                     return Err("unknown way to show text".into());
                 }

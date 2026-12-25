@@ -13,19 +13,23 @@ Flutter interface, Rust engine.
 
 - **Edit:** several tracks of video, photos, sound, text and stickers. Trim, split, snap,
   duplicate, freeze, reverse, speed curves, keyframes with a choice of easing, undo, autosave.
+  Copy a clip or only its look, and replace a file while keeping its edits.
+- **Cut faster:** take the pauses out of speech, and split a film at every new shot.
 - **Start fast:** 8 templates to fill with your own files, and templates of your own.
 - **Picture:** crop, masks to move and turn, blend modes, 16 filters, 19 effects, 18 transitions,
-  entrance, exit and continuous movement. Adjust light and colour, or one colour by itself;
-  sharpen, smooth skin, and fill empty edges with the blurred picture. HDR video is converted to
+  entrance, exit and continuous movement. Adjust light and colour, with curves, or one colour
+  by itself; sharpen, smooth skin, and fill empty edges with the blurred picture. HDR video is converted to
   look right.
 - **Follow:** text, stickers and overlays can stay on a thing that moves in the video.
 - **People:** cut them out of the background, or keep them in view when a wide video becomes a
   tall one. Shaky footage can be steadied.
-- **Text:** styles and fonts, letter and line spacing, text that types itself, comes word by word
+- **Text:** styles and fonts, letter and line spacing, two-colour fills, glow, text on an arc, text that types itself, comes word by word
   or lights up each word, colour emoji, captions written from speech, SRT and VTT files,
   reading aloud with the device's own voices.
-- **Sound:** voice-over, 6 voice changers, music that lowers itself under speech, 13 sound effects, noise removal, beat marks, fades, natural pitch at any
-  speed, listening before adding.
+- **Music:** 8 tunes composed on the device to the length of your film, free to use anywhere.
+- **Sound:** voice-over, 6 voice changers, music that lowers itself under speech, clips made
+  equally loud, 13 sound effects, noise removal, beat marks, fades, natural pitch at any speed,
+  listening before adding.
 - **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second. Also a GIF, only the
   sound (M4A), or one picture (PNG).
 
@@ -77,7 +81,8 @@ delete that folder.
 ## Shortcuts on the desktop
 
 Space plays. S splits. Delete removes. Arrows step a frame, with Shift ten. Ctrl+Z and
-Ctrl+Shift+Z undo and redo. Ctrl+D duplicates. Ctrl+E exports. Ctrl+wheel zooms the timeline.
+Ctrl+Shift+Z undo and redo. Ctrl+D duplicates. Ctrl+C and Ctrl+V copy and paste a clip;
+Ctrl+Shift+V pastes only its look. Ctrl+E exports. Ctrl+wheel zooms the timeline.
 
 Projects are in `~/.local/share/clipcraft`; previews and waveforms, which can be deleted, are
 in `~/.cache/clipcraft`.

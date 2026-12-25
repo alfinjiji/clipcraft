@@ -19,9 +19,10 @@ struct Layer {
   mask: vec4f,    // kind, size, feather, invert
   key: vec4f,     // colour, 1 = only people
   look: vec4f,    // steadied view: a, b, x, y in picture heights
-  more: vec4f,    // sharpen, smooth skin, 1 = colours are mixed
+  more: vec4f,    // sharpen, smooth skin, 1 = colours are mixed, 1 = curves
   place: vec4f,   // mask centre x, y, cos, sin
   mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta
+  curves: array<vec4f, 5>, // what 0, 1/4, 1/2, 3/4, 1 become, for red, green, blue and all light
 }
 @group(0) @binding(0) var<uniform> u: Layer;
 @group(0) @binding(1) var smp: sampler;
@@ -160,6 +161,27 @@ fn mixed(c0: vec3f) -> vec3f {
   c.y = clamp(c.y * (1.0 + m.y * sure), 0.0, 1.0);
   c.z = clamp(c.z + m.z * sure * 0.3, 0.0, 1.0);
   return from_hsl(c);
+}
+
+fn curve_slope(i: i32) -> vec4f {
+  if (i == 0) { return u.curves[1] - u.curves[0]; }
+  if (i == 4) { return u.curves[4] - u.curves[3]; }
+  let a = u.curves[i] - u.curves[i - 1];
+  let b = u.curves[i + 1] - u.curves[i];
+  // Flat at a turn, so the line never overshoots its points.
+  return select(vec4f(0.0), 2.0 * a * b / (a + b), a * b > vec4f(0.0));
+}
+fn curve_at(x: f32) -> vec4f {
+  let p = clamp(x, 0.0, 1.0) * 4.0;
+  let i = min(i32(p), 3);
+  let f = p - f32(i);
+  let g = f * f * (3.0 - 2.0 * f);
+  return mix(u.curves[i], u.curves[i + 1], g) + curve_slope(i) * f * (1.0 - f) * (1.0 - f)
+    - curve_slope(i + 1) * f * f * (1.0 - f);
+}
+fn curved(c: vec3f) -> vec3f {
+  let d = vec3f(curve_at(c.r).w, curve_at(c.g).w, curve_at(c.b).w);
+  return vec3f(curve_at(d.r).r, curve_at(d.g).g, curve_at(d.b).b);
 }
 
 // 1 for the colours skin has, whatever its depth.
@@ -321,6 +343,7 @@ fn mask_alpha(uv: vec2f) -> f32 {
   let l = clamp(dot(c, LUMA), 0.0, 1.0);
   c += u.adj1.y * 0.35 * l * l + u.adj1.z * 0.35 * (1.0 - l) * (1.0 - l);
   c = saturate_by(c, 1.0 + u.adj0.z * select(1.0, 1.5, u.adj0.z > 0.0));
+  if (u.more.w > 0.5) { c = curved(c); }
   if (u.more.z > 0.5) { c = mixed(c); }
   c += vec3f(0.12, 0.0, -0.12) * u.adj0.w + vec3f(0.06, -0.10, 0.06) * u.adj1.x;
   c *= 1.0 - u.adj1.w * smoothstep(0.35, 1.0, length((uv - 0.5) * 1.3));

@@ -56,11 +56,19 @@ enum Command {
     FollowObject { clip: String, at: Time, #[serde(default)] resize: bool },
     /// Lowers a sound while others play; answers with a `keys` event.
     MakeWay { clip: String },
+    /// Looks for stretches without speech; answers with a `found` event.
+    FindPauses { clip: String, least: Time },
+    /// Looks for the starts of new shots; answers with a `found` event.
+    FindScenes { clip: String },
+    /// Works out volumes that make a clip, or all on its track, equally loud.
+    MatchLevel { clip: String, #[serde(default)] all: bool },
     StopFinding,
-    /// Plays a sound file of the project, or a sound effect, on its own.
-    TryOut { #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String> },
+    /// Plays a sound file of the project, a sound effect or music, on its own.
+    TryOut { #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String>, #[serde(default)] music: Option<String> },
     StopTrial,
     AddSound { sound: String, at: Time },
+    /// Composes music of this length; answers with a `ready` event.
+    AddMusic { music: String, length: Time, at: Time },
     /// Writes captions for one clip, or for everything; answers with a `speech` event.
     Transcribe { #[serde(default)] clip: Option<String>, #[serde(default)] language: Option<String> },
     StopTranscribing,
@@ -104,6 +112,8 @@ struct Inner {
     prefs: Prefs,
     /// What is being tried out.
     trial: Option<String>,
+    /// Music that is being composed to be tried out.
+    wanted: Option<String>,
     transcript: Option<Arc<Transcript>>,
     /// Ends the search for keyframes that is running.
     finding: Option<Arc<AtomicBool>>,
@@ -617,13 +627,100 @@ impl Engine {
                 });
                 Value::Null
             }
+            Command::FindPauses { .. } | Command::FindScenes { .. } | Command::MatchLevel { .. } => {
+                if inner.finding.is_some() {
+                    return Err("wait for the current search to finish".into());
+                }
+                let p = inner.editor.as_ref().ok_or(none)?.project.clone();
+                let (Command::FindPauses { clip: id, .. } | Command::FindScenes { clip: id } | Command::MatchLevel { clip: id, .. }) = &c else { unreachable!() };
+                let id = id.clone();
+                let (ti, ci) = p.find(&id).ok_or("that clip no longer exists")?;
+                let target = p.tracks[ti].clips[ci].clone();
+                let asset = match &target.content {
+                    Content::Media { asset, frozen: false, .. } => p.assets.get(asset).cloned(),
+                    _ => None,
+                };
+                let asset = asset.filter(|a| if matches!(c, Command::FindScenes { .. }) { a.kind == AssetKind::Video } else { a.has_audio });
+                let asset = asset.ok_or("there is nothing to look for in this clip")?;
+                let halt = Arc::new(AtomicBool::new(false));
+                inner.finding = Some(halt.clone());
+                let me = self.clone();
+                in_background(move || {
+                    let gone = || halt.load(SeqCst) || me.open_project().is_none_or(|n| n.id != p.id);
+                    let sound = |clips: &[Clip]| {
+                        let used = |a: &&Asset| clips.iter().any(|c| matches!(&c.content, Content::Media { asset, .. } if *asset == a.id));
+                        p.assets.values().filter(|a| a.has_audio && Path::new(&a.path).is_file()).filter(used).try_for_each(|a| me.load_audio(a))
+                    };
+                    let r = match c {
+                        Command::FindPauses { least, .. } => sound(std::slice::from_ref(&target)).map(|_| {
+                            json!({ "spans": crate::find::pauses(&p, &me.sounds.snapshot(), &target, least.clamp(FLICKS / 5, 60 * FLICKS), &gone) })
+                        }),
+                        Command::MatchLevel { all, .. } => {
+                            let clips = if all { &p.tracks[ti].clips[..] } else { std::slice::from_ref(&target) };
+                            sound(clips).map(|_| {
+                                let bank = me.sounds.snapshot();
+                                let own = |c: &Clip| !c.keys.contains_key("volume") && c.props.volume > 0.0;
+                                let list = clips.iter().filter(|c| own(c)).filter_map(|c| Some((c.id.clone(), crate::find::level(&p, &bank, c, &gone)?)));
+                                json!({ "volumes": list.collect::<std::collections::BTreeMap<_, _>>() })
+                            })
+                        }
+                        _ => {
+                            let r = crate::find::scenes(&p, &target, &asset, &gone, &|x| *me.studying.lock().unwrap() = Some(x));
+                            *me.studying.lock().unwrap() = None;
+                            r.map(|t| json!({ "times": t }))
+                        }
+                    };
+                    let stopped = gone();
+                    let mut inner = me.inner.lock().unwrap();
+                    inner.finding.take_if(|f| Arc::ptr_eq(f, &halt));
+                    // Moments found in a clip are wrong once it has been moved or cut.
+                    let same = inner.editor.as_ref().is_some_and(|e| e.project.clip(&id) == Some(&target));
+                    drop(inner);
+                    let mut e = match r {
+                        _ if stopped => json!({}),
+                        Ok(_) if !same => json!({ "error": "the clip was changed meanwhile; try again" }),
+                        Ok(v) => v,
+                        Err(e) => json!({ "error": e }),
+                    };
+                    (e["type"], e["clip"]) = (json!("found"), json!(id));
+                    me.event(e);
+                });
+                Value::Null
+            }
             Command::StopFinding => {
                 if let Some(f) = &inner.finding {
                     f.store(true, SeqCst);
                 }
                 Value::Null
             }
-            Command::TryOut { asset, sound } => {
+            Command::TryOut { music: Some(m), .. } => {
+                if self.recorder.lock().unwrap().is_some() || inner.export.is_some() {
+                    return Err("finish what is running first".into());
+                }
+                if !crate::music::names().contains(&m.as_str()) {
+                    return Err("unknown music".into());
+                }
+                self.player.stop_trial();
+                inner.wanted = Some(m.clone());
+                let me = self.clone();
+                in_background(move || {
+                    let pcm = Arc::new(media::Pcm::made(crate::music::make(&m, 24.0)));
+                    let mut inner = me.inner.lock().unwrap();
+                    // Something else may have been chosen since.
+                    let busy = inner.editor.is_none() || inner.export.is_some() || me.recorder.lock().unwrap().is_some();
+                    if inner.wanted.as_ref() != Some(&m) || busy {
+                        return;
+                    }
+                    inner.wanted = None;
+                    match me.player.try_out(pcm) {
+                        Ok(()) => inner.trial = Some(m),
+                        Err(e) => me.event(json!({ "type": "notice", "error": e })),
+                    }
+                });
+                Value::Null
+            }
+            Command::TryOut { asset, sound, .. } => {
+                inner.wanted = None;
                 if self.recorder.lock().unwrap().is_some() || inner.export.is_some() {
                     return Err("finish what is running first".into());
                 }
@@ -640,6 +737,7 @@ impl Engine {
                 Value::Null
             }
             Command::StopTrial => {
+                inner.wanted = None;
                 self.player.stop_trial();
                 Value::Null
             }
@@ -668,6 +766,41 @@ impl Engine {
                 let select = ed.apply(Edit::AddMedia { asset: a.id, at, overlay: false }, "")?;
                 self.changed(ed);
                 Self::state(ed, select)
+            }
+            Command::AddMusic { music, length, at } => {
+                let id = inner.editor.as_ref().ok_or(none)?.project.id.clone();
+                if !crate::music::names().contains(&music.as_str()) {
+                    return Err("unknown music".into());
+                }
+                let me = self.clone();
+                in_background(move || {
+                    let name = format!("{}{}", music[..1].to_uppercase(), &music[1..]);
+                    let samples = crate::music::make(&music, seconds(length).clamp(5.0, 600.0) as f32);
+                    let dir = me.data.join("media").join(new_id());
+                    let path = dir.join(format!("{name}.wav"));
+                    let saved = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, crate::fx::wav(&samples)));
+                    let made = saved.map_err(|e| format!("cannot save the music: {e}")).and_then(|_| media::probe(&path.to_string_lossy()));
+                    let mut inner = me.inner.lock().unwrap();
+                    let ed = inner.editor.as_mut().filter(|e| e.project.id == id);
+                    match (made, ed) {
+                        (Ok(mut a), Some(ed)) => {
+                            a.name = name;
+                            ed.add_asset(a.clone());
+                            me.changed(ed);
+                            drop(inner);
+                            me.event(json!({ "type": "ready", "asset": a.id, "at": at }));
+                            me.analyse(a);
+                        }
+                        (r, _) => {
+                            drop(inner);
+                            let _ = std::fs::remove_dir_all(&dir);
+                            if let Err(e) = r {
+                                me.event(json!({ "type": "ready", "error": e }));
+                            }
+                        }
+                    }
+                });
+                Value::Null
             }
             Command::Transcribe { clip, language } => {
                 if inner.transcript.is_some() {
@@ -771,7 +904,7 @@ impl Engine {
             }
             Command::Options => json!({
                 "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
-                "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "voices": VOICES, "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
+                "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "voices": VOICES, "music": crate::music::names(), "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
                 "speech": if crate::speech::available() { crate::speech::LANGUAGES } else { &[] }, "fonts": crate::raster::font_families(),
                 "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(),
             }),

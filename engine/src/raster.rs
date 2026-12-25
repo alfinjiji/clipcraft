@@ -173,6 +173,11 @@ impl Raster {
     }
 
     fn draw_text(&mut self, s: &TextStyle, short: f32, wrap: f32, part: Reveal) -> Image {
+        let flat = self.draw_flat(s, short, wrap, part);
+        if s.bend.abs() < 0.01 { flat } else { bend(&flat, s.bend) }
+    }
+
+    fn draw_flat(&mut self, s: &TextStyle, short: f32, wrap: f32, part: Reveal) -> Image {
         let px = (s.size * short).max(2.0);
         let mut buf = Buffer::new(&mut self.fonts, Metrics::new(px, px * s.leading));
         buf.set_wrap(Wrap::WordOrGlyph);
@@ -190,7 +195,17 @@ impl Raster {
             _ => Align::Center,
         };
         let colour = Attrs::new().family(Family::Name(&self.emoji));
-        let parts = emoji_runs(&s.text).into_iter().map(|(t, e)| (t, if e { colour.clone() } else { attrs.clone() }));
+        let runs = emoji_runs(&s.text);
+        // Where the emoji are, which keep their own colours.
+        let mut pictures = vec![];
+        let mut n = 0;
+        for (t, emoji) in &runs {
+            if *emoji {
+                pictures.push(n..n + t.len());
+            }
+            n += t.len();
+        }
+        let parts = runs.into_iter().map(|(t, e)| (t, if e { colour.clone() } else { attrs.clone() }));
         buf.set_rich_text(parts, &attrs, Shaping::Advanced, Some(align));
         buf.shape_until_scroll(&mut self.fonts, false);
         let (mut x0, mut x1, mut y1) = (f32::MAX, 0f32, px * s.leading);
@@ -207,8 +222,9 @@ impl Raster {
         let outline = s.outline * px * 0.15;
         let shadow = s.shadow * px * 0.2;
         let boxed = s.background[3] > 0.0;
+        let glow = s.glow * px * 0.35;
         // Tight lines let letters reach beyond their own.
-        let pad = (px * if boxed { 0.35 } else { 0.15 + (1.2 - s.leading).max(0.0) / 2.0 } + outline + shadow * 2.0).ceil();
+        let pad = (px * if boxed { 0.35 } else { 0.15 + (1.2 - s.leading).max(0.0) / 2.0 } + outline + (shadow * 2.0).max(glow * 2.0)).ceil();
         let w = ((x1 - x0 + pad * 2.0).ceil() as usize).clamp(2, MAX_SIDE);
         let h = ((y1 + pad * 2.0).ceil() as usize).clamp(2, MAX_SIDE);
 
@@ -226,6 +242,7 @@ impl Raster {
                     continue;
                 }
                 let color = if (part.lit.0..part.lit.1).contains(&from) { Color::rgb(lr, lg, lb) } else { Color::rgb(red, green, blue) };
+                let fade = s.color2[3] > 0.0 && !(part.lit.0..part.lit.1).contains(&from) && !pictures.iter().any(|r| r.contains(&from));
                 let at = g.physical((0.0, run.line_y), 1.0);
                 self.glyphs.with_pixels(&mut self.fonts, at.cache_key, color, |x, y, c| {
                     let (xx, yy) = (x + at.x + ox, y + at.y + oy);
@@ -234,6 +251,13 @@ impl Raster {
                     }
                     let i = yy as usize * w + xx as usize;
                     let ca = c.a() as u32;
+                    let c = if fade {
+                        let f = ((yy as f32 - pad) / y1).clamp(0.0, 1.0);
+                        let [r, g, b] = [0, 1, 2].map(|k| to8(s.color[k] + (s.color2[k] - s.color[k]) * f));
+                        Color::rgb(r, g, b)
+                    } else {
+                        c
+                    };
                     for (k, v) in [c.r(), c.g(), c.b(), 255].into_iter().enumerate() {
                         let d = &mut ink[i * 4 + k];
                         *d = ((v as u32 * ca + *d as u32 * (255 - ca)) / 255) as u8;
@@ -245,7 +269,7 @@ impl Raster {
 
         let mut out = sk::Pixmap::new(w as u32, h as u32).expect("bounded size");
         if boxed {
-            let m = outline + shadow * 2.0;
+            let m = outline + (shadow * 2.0).max(glow * 2.0);
             let rect = sk::Rect::from_xywh(m, m, w as f32 - m * 2.0, h as f32 - m * 2.0);
             if let Some(path) = rect.and_then(|r| rounded(r, px * 0.2)) {
                 fill(&mut out, &path, s.background);
@@ -253,6 +277,18 @@ impl Raster {
         }
         let thick = if outline > 0.0 { dilate(&cover, w, h, outline) } else { cover };
         let out = out.data_mut();
+        if glow > 0.0 {
+            let c = s.glow_color.map(to8);
+            // A wide haze with a brighter rim.
+            for r in [glow, glow * 0.35] {
+                let soft = blur(&thick, w, h, r.ceil() as usize);
+                for (o, m) in out.chunks_exact_mut(4).zip(&soft) {
+                    let al = (*m as u32 * 3 / 2).min(255) * c[3] as u32 / 255;
+                    let [r, g, b] = [c[0], c[1], c[2]].map(|v| (v as u32 * al / 255) as u8);
+                    over(o, [r, g, b, al as u8]);
+                }
+            }
+        }
         if shadow > 0.0 {
             let soft = blur(&thick, w, h, (shadow * 0.7).ceil() as usize);
             let d = shadow.round() as usize;
@@ -277,6 +313,40 @@ impl Raster {
         }
         Image::new(w as u32, h as u32, 0, out.to_vec())
     }
+}
+
+/// Lays a picture along an arc. `amount` 1 is a half circle upwards, -1 one downwards.
+fn bend(img: &Image, amount: f32) -> Image {
+    let (w, h) = (img.width as f32, img.height as f32);
+    // The inner edge must not reach the centre.
+    let angle = (amount.abs() * std::f32::consts::PI).min(w / (h * 0.65));
+    let r = w / angle;
+    let (far, near) = (r + h / 2.0, r - h / 2.0);
+    let ow = ((2.0 * far * (angle / 2.0).min(std::f32::consts::FRAC_PI_2).sin()).ceil() as usize).clamp(2, MAX_SIDE);
+    let oh = ((far - near * (angle / 2.0).cos()).ceil() as usize).clamp(2, MAX_SIDE);
+    let (iw, ih) = (img.width as i32, img.height as i32);
+    let get = |x: i32, y: i32, k: usize| if x < 0 || y < 0 || x >= iw || y >= ih { 0.0 } else { img.data[(y * iw + x) as usize * 4 + k] as f32 };
+    let mut out = vec![0u8; ow * oh * 4];
+    for (y, row) in out.chunks_exact_mut(ow * 4).enumerate() {
+        let up = far - if amount > 0.0 { y as f32 + 0.5 } else { oh as f32 - y as f32 - 0.5 };
+        for (x, o) in row.chunks_exact_mut(4).enumerate() {
+            let across = x as f32 + 0.5 - ow as f32 / 2.0;
+            let d = across.hypot(up);
+            let sx = w / 2.0 + across.atan2(up) * r - 0.5;
+            let sy = if amount > 0.0 { far - d } else { d - near } - 0.5;
+            if sx < -1.0 || sy < -1.0 || sx > w || sy > h {
+                continue;
+            }
+            let (ix, iy) = (sx.floor(), sy.floor());
+            let (fx, fy, ix, iy) = (sx - ix, sy - iy, ix as i32, iy as i32);
+            for (k, o) in o.iter_mut().enumerate() {
+                let top = get(ix, iy, k) * (1.0 - fx) + get(ix + 1, iy, k) * fx;
+                let low = get(ix, iy + 1, k) * (1.0 - fx) + get(ix + 1, iy + 1, k) * fx;
+                *o = (top * (1.0 - fy) + low * fy + 0.5) as u8;
+            }
+        }
+    }
+    Image::new(ow as u32, oh as u32, 0, out)
 }
 
 fn to8(v: f32) -> u8 {
@@ -468,6 +538,40 @@ mod tests {
         let lit = r.text(&TextStyle { reveal_color: [1.0, 0.0, 0.0, 1.0], ..s("highlight", "ab\ncd") }, 300.0, 900.0, 0.9);
         let red: Vec<usize> = lit.data.chunks_exact(4).enumerate().filter(|(_, p)| p[0] > 200 && p[1] < 50).map(|x| x.0 / lit.width as usize).collect();
         assert!(!red.is_empty() && red.iter().all(|y| *y > lit.height as usize / 2));
+    }
+
+    #[test]
+    fn text_fades_glows_and_bends() {
+        let mut r = Raster::default();
+        let s = TextStyle { text: "HHHHHHHH".into(), color: [1.0, 0.0, 0.0, 1.0], ..Default::default() };
+        let solid = |i: &Image, y: usize| -> Vec<[u8; 4]> { i.data[y * i.width as usize * 4..][..i.width as usize * 4].chunks_exact(4).filter(|p| p[3] == 255).map(|p| [p[0], p[1], p[2], p[3]]).collect() };
+        let plain = r.text(&s, 800.0, 2000.0, 0.0);
+        let fade = r.text(&TextStyle { color2: [0.0, 0.0, 1.0, 1.0], ..s.clone() }, 800.0, 2000.0, 0.0);
+        let rows: Vec<usize> = (0..fade.height as usize).filter(|y| solid(&fade, *y).len() > 20).collect();
+        let (top, low) = (solid(&fade, rows[2])[0], solid(&fade, rows[rows.len() - 3])[0]);
+        assert!(top[0] > top[2] + 60 && low[2] > low[0] + 60, "{top:?} {low:?}");
+        let glow = r.text(&TextStyle { glow: 1.0, glow_color: [0.0, 1.0, 0.0, 1.0], ..s.clone() }, 800.0, 2000.0, 0.0);
+        let green = |i: &Image| i.data.chunks_exact(4).filter(|p| p[1] > 60).count();
+        assert!(glow.width > plain.width && green(&glow) > 2000 && green(&plain) == 0);
+        // Upwards, the middle is higher than the ends; downwards, lower. Nothing is cut off.
+        let ink = |i: &Image| i.data.chunks_exact(4).map(|p| p[3] as f64).sum::<f64>();
+        let centre = |i: &Image, from: u32, to: u32| {
+            let (mut sum, mut n) = (0.0, 0.0);
+            for (k, p) in i.data.chunks_exact(4).enumerate().filter(|(k, _)| (from..to).contains(&(*k as u32 % i.width))) {
+                sum += (k as u32 / i.width) as f64 * p[3] as f64;
+                n += p[3] as f64;
+            }
+            sum / n
+        };
+        for amount in [0.1, 0.5, 1.0, -0.5, -1.0] {
+            let b = r.text(&TextStyle { bend: amount, ..s.clone() }, 800.0, 2000.0, 0.0);
+            let (end, mid) = (centre(&b, 0, b.width / 5), centre(&b, b.width * 2 / 5, b.width * 3 / 5));
+            assert!((end - mid) * amount as f64 > 0.0, "{amount}: {end} {mid}");
+            assert!((ink(&b) / ink(&plain) - 1.0).abs() < 0.05, "{amount}: {}", ink(&b) / ink(&plain));
+        }
+        // One letter cannot be bent into itself.
+        let one = r.text(&TextStyle { bend: 1.0, text: "I".into(), ..s }, 800.0, 2000.0, 0.0);
+        assert!(ink(&one) > 0.0);
     }
 
     #[test]

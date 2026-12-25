@@ -94,6 +94,8 @@ class _EditorPageState extends State<EditorPage>
         LogicalKeyboardKey.keyB => s.splitHere,
         LogicalKeyboardKey.keyD => _duplicate,
         LogicalKeyboardKey.keyE => _export,
+        LogicalKeyboardKey.keyC => s.copy,
+        LogicalKeyboardKey.keyV => shift ? s.pasteLook : s.paste,
         _ => null,
       };
     } else {
@@ -527,7 +529,7 @@ class _EditorPageState extends State<EditorPage>
   );
 
   Widget _toolbar() => ListenableBuilder(
-    listenable: Listenable.merge([s, view]),
+    listenable: Listenable.merge([s, view, s.copied]),
     builder: (context, _) {
       final c = s.clip;
       final main = c != null && s.trackOf(c).kind == 'main';
@@ -563,6 +565,27 @@ class _EditorPageState extends State<EditorPage>
               'copy',
               'Duplicate (Ctrl+D)',
               onTap: c == null ? null : _duplicate,
+            ),
+            PopupMenuButton<VoidCallback>(
+              tooltip: 'Copy and paste',
+              icon: const Ico('paste', size: 18),
+              onSelected: (act) => act(),
+              itemBuilder: (_) => [
+                for (final (label, act) in [
+                  ('Copy (Ctrl+C)', c == null ? null : s.copy),
+                  ('Paste (Ctrl+V)', s.copied.value == null ? null : s.paste),
+                  (
+                    'Paste the look (Ctrl+Shift+V)',
+                    c == null || s.copied.value == null ? null : s.pasteLook,
+                  ),
+                ])
+                  PopupMenuItem(
+                    value: act,
+                    enabled: act != null,
+                    height: 40,
+                    child: Text(label),
+                  ),
+              ],
             ),
             IconBtn(
               'freeze',
@@ -699,7 +722,7 @@ class _EditorPageState extends State<EditorPage>
   }
 
   Widget _phoneTools() => ListenableBuilder(
-    listenable: s,
+    listenable: Listenable.merge([s, s.copied]),
     builder: (context, _) {
       final c = s.clip;
       Widget item(String icon, String label, VoidCallback tap) =>
@@ -711,6 +734,7 @@ class _EditorPageState extends State<EditorPage>
               for (final e in _tools.entries)
                 if (e.key != 'media') item(e.key, e.value, go(e.key)),
               item('crop', 'Canvas', go('project')),
+              if (s.copied.value != null) item('paste', 'Paste', s.paste),
             ]
           : [
               item('back', 'Done', () => s.selected = null),
@@ -731,6 +755,11 @@ class _EditorPageState extends State<EditorPage>
                 ),
               ],
               item('copy', 'Duplicate', _duplicate),
+              item('copy', 'Copy', s.copy),
+              if (s.copied.value != null) ...[
+                item('paste', 'Paste', s.paste),
+                item('brush', 'Paste look', s.pasteLook),
+              ],
               item('trash', 'Delete', s.deleteSelected),
             ];
       return Container(

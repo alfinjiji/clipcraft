@@ -47,6 +47,15 @@ pub enum Edit {
     Background { color: [f32; 3] },
     Backdrop { amount: f32 },
     Rename { name: String },
+    /// Takes these stretches of the timeline out of a clip and closes the gaps.
+    CutOut { clip: String, spans: Vec<(Time, Time)> },
+    SplitMany { clip: String, times: Vec<Time> },
+    /// Another file in the same place, with the same look.
+    Replace { clip: String, asset: String },
+    /// A copy of an earlier state of a clip.
+    Paste { from: Box<Clip>, at: Time, #[serde(default)] main: bool },
+    /// Everything about how `from` looks, but not where it is or how it sounds.
+    PasteLook { clip: String, from: Box<Clip> },
 }
 
 #[derive(Debug, Deserialize)]
@@ -344,6 +353,14 @@ fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time
         keys.dedup_by_key(|k| k.t);
     }
 }
+
+/// What `PasteLook` carries over.
+const LOOK: &[&str] = &[
+    "opacity", "blend", "brightness", "contrast", "saturation", "temperature", "tint", "highlights", "shadows", "vignette", "grain",
+    "sharpen", "smooth", "mixer", "curves", "filter", "filter_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
+    "mask_feather", "mask_invert", "mask_x", "mask_y", "mask_rotation", "chroma", "chroma_color", "chroma_range", "anim_in",
+    "anim_in_time", "anim_out", "anim_out_time", "anim_loop",
+];
 
 fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
     let mut select = None;
@@ -721,6 +738,109 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             }
             p.name = name.into();
         }
+        Edit::CutOut { clip, mut spans } => {
+            let (ti, ci) = locate(p, &clip)?;
+            let (start, end) = (p.tracks[ti].clips[ci].start, p.tracks[ti].clips[ci].end());
+            spans.iter_mut().for_each(|s| *s = (p.snap(s.0.clamp(start, end)), p.snap(s.1.clamp(start, end))));
+            spans.retain(|s| s.0 < s.1);
+            spans.sort_unstable();
+            if spans.len() > 2_000 || spans.windows(2).any(|w| w[1].0 < w[0].1) {
+                return Err("those cuts overlap".into());
+            }
+            if spans.iter().map(|s| s.1 - s.0).sum::<Time>() >= end - start {
+                return Err("that would leave nothing of the clip".into());
+            }
+            for (from, to) in spans.into_iter().rev() {
+                let mut i = ci;
+                if to < end {
+                    split_at(p, ti, ci, to)?;
+                }
+                if from > start {
+                    split_at(p, ti, ci, from)?;
+                    i += 1;
+                }
+                p.tracks[ti].clips.remove(i);
+                // What came after in this clip moves up; its neighbours stay where they are.
+                for c in p.tracks[ti].clips[i..].iter_mut().filter(|c| c.end() <= end) {
+                    c.start -= to - from;
+                }
+            }
+            select = p.tracks[ti].clips.get(ci).map(|c| c.id.clone());
+        }
+        Edit::SplitMany { clip, mut times } => {
+            let (ti, ci) = locate(p, &clip)?;
+            let (start, end) = (p.tracks[ti].clips[ci].start, p.tracks[ti].clips[ci].end());
+            times.iter_mut().for_each(|t| *t = p.snap(*t));
+            times.retain(|t| *t > start && *t < end);
+            times.sort_unstable();
+            times.dedup();
+            if times.is_empty() || times.len() > 2_000 {
+                return Err("there is nothing to split there".into());
+            }
+            for t in times.into_iter().rev() {
+                split_at(p, ti, ci, t)?;
+            }
+            select = Some(clip);
+        }
+        Edit::Replace { clip, asset } => {
+            let (ti, ci) = locate(p, &clip)?;
+            let a = p.assets.get(&asset).ok_or("import the file first")?.clone();
+            let sound = p.tracks[ti].kind == TrackKind::Audio;
+            if sound && !a.has_audio || !sound && a.kind == AssetKind::Audio {
+                return Err(if sound { "choose a file with sound" } else { "choose a video or a photo" }.into());
+            }
+            let frame = p.frame();
+            let c = &mut p.tracks[ti].clips[ci];
+            let needs = c.source_offset(c.duration);
+            let Content::Media { asset, source_in, speed, curve, reversed, frozen } = &mut c.content else {
+                return Err("only videos, photos and sounds can be replaced".into());
+            };
+            (*asset, *source_in) = (a.id.clone(), 0);
+            c.beats.clear();
+            if a.kind == AssetKind::Image {
+                (*speed, *reversed, *frozen) = (1.0, false, false);
+                curve.clear();
+            } else if !*frozen && needs > a.duration as f64 {
+                *speed = 1.0;
+                curve.clear();
+                c.duration = c.duration.min(a.duration.div_euclid(frame) * frame).max(frame);
+                c.keys.values_mut().for_each(|k| k.retain(|k| k.t <= c.duration));
+                c.keys.retain(|_, k| !k.is_empty());
+            }
+            select = Some(clip);
+        }
+        Edit::Paste { from, at, main } => {
+            let mut c = *from;
+            if let Content::Media { asset, .. } = &c.content
+                && !p.assets.contains_key(asset)
+            {
+                return Err("the copied clip's file is not in this project".into());
+            }
+            c.id = new_id();
+            c.start = at.clamp(0, MAX_TIME);
+            c.transition = None;
+            // Checked before its length is used to find a place.
+            p.validate_clip(&c)?;
+            let main = main && kind_for(p, &c.content) == TrackKind::Overlay && matches!(c.content, Content::Media { .. });
+            if main && p.tracks[0].locked {
+                return Err("the track is locked".into());
+            }
+            select = Some(place(p, c, main.then_some(0)));
+        }
+        Edit::PasteLook { clip, from } => {
+            let (ti, ci) = locate(p, &clip)?;
+            let c = &mut p.tracks[ti].clips[ci];
+            let mut look = serde_json::to_value(&from.props).map_err(|e| e.to_string())?;
+            if let Value::Object(m) = &mut look {
+                m.retain(|k, _| LOOK.contains(&k.as_str()));
+            }
+            c.props = patched(&c.props, look)?;
+            match (&mut c.content, from.content) {
+                (Content::Text(to), Content::Text(s)) => *to = TextStyle { text: std::mem::take(&mut to.text), ..s },
+                (Content::Shape { color, .. }, Content::Shape { color: s, .. }) => *color = s,
+                _ => {}
+            }
+        }
     }
     tidy(p);
     Ok(select)
@@ -764,6 +884,72 @@ mod tests {
             let want = if reverse { (10 * FLICKS, 0) } else { (0, 10 * FLICKS) };
             assert_eq!((src(&cs[0]).0, src(&cs[1]).1), want);
         }
+    }
+
+    #[test]
+    fn stretches_can_be_cut_out() {
+        for reverse in [false, true] {
+            let (mut e, a) = editor();
+            let b = go(&mut e, json!({"op":"duplicate","clip":a})).unwrap();
+            if reverse {
+                go(&mut e, json!({"op":"reverse","clip":a})).unwrap();
+            }
+            let s = FLICKS;
+            go(&mut e, json!({"op":"cut_out","clip":a,"spans":[[4*s,5*s],[0,s],[9*s,10*s]]})).unwrap();
+            let cs = e.project.tracks[0].clips.clone();
+            assert_eq!(cs.iter().map(|c| c.duration / s).collect::<Vec<_>>(), [3, 4, 10]);
+            let want = if reverse { [(9 * s, 6 * s), (5 * s, s)] } else { [(s, 4 * s), (5 * s, 9 * s)] };
+            assert_eq!([src(&cs[0]), src(&cs[1])], want);
+            assert_eq!((cs[2].id.clone(), cs[2].start), (b, 7 * s));
+            assert!(e.undo());
+            assert_eq!(e.project.tracks[0].clips.len(), 2);
+            for bad in [json!([[0, 10 * s]]), json!([[0, 3 * s], [2 * s, 4 * s]])] {
+                assert!(go(&mut e, json!({"op":"cut_out","clip":a,"spans":bad})).is_err());
+            }
+        }
+        // On a sound track the rest closes up, but a later sound stays in place.
+        let (mut e, _) = editor();
+        let a = go(&mut e, json!({"op":"add_media","asset":"a","at":FLICKS})).unwrap();
+        let copied = e.project.clip(&a).unwrap().clone();
+        let b = go(&mut e, json!({"op":"paste","from":copied,"at":11*FLICKS})).unwrap();
+        go(&mut e, json!({"op":"cut_out","clip":a,"spans":[[3*FLICKS,5*FLICKS]]})).unwrap();
+        let t = e.project.tracks.last().unwrap();
+        assert_eq!(t.clips.iter().map(|c| (c.start / FLICKS, c.end() / FLICKS)).collect::<Vec<_>>(), [(1, 3), (3, 9), (11, 21)]);
+        assert_eq!(t.clips[2].id, b);
+        let first = t.clips[0].id.clone();
+        go(&mut e, json!({"op":"split_many","clip":first,"times":[2*FLICKS, 2*FLICKS, 99*FLICKS, 0]})).unwrap();
+        assert_eq!(e.project.tracks.last().unwrap().clips.len(), 4);
+        assert!(go(&mut e, json!({"op":"split_many","clip":first,"times":[]})).is_err());
+    }
+
+    #[test]
+    fn copies_looks_and_replacements() {
+        let (mut e, a) = editor();
+        go(&mut e, json!({"op":"props","clip":a,"patch":{"filter":"noir","x":0.3,"volume":0.5,"curves":[[0.1,0.25,0.5,0.75,1.0],[0,0.25,0.5,0.75,1],[0,0.25,0.5,0.75,1],[0,0.25,0.5,0.75,1]]}})).unwrap();
+        let copied = e.project.clip(&a).unwrap().clone();
+        let b = go(&mut e, json!({"op":"paste","from":copied,"at":FLICKS,"main":true})).unwrap();
+        assert_eq!(e.project.tracks[0].clips.len(), 2);
+        assert_eq!(e.project.clip(&b).unwrap().props, copied.props);
+        let over = go(&mut e, json!({"op":"add_media","asset":"i","at":0,"overlay":true})).unwrap();
+        go(&mut e, json!({"op":"paste_look","clip":over,"from":copied})).unwrap();
+        let p = &e.project.clip(&over).unwrap().props;
+        assert_eq!((p.filter.as_str(), p.curves[0][0], p.x, p.volume), ("noir", 0.1, 0.0, 1.0));
+        // Hostile copies are refused.
+        for (k, v) in [("duration", json!(-5)), ("duration", json!(i64::MAX)), ("start", json!(i64::MIN)), ("content", json!({"type":"media","asset":"nope"}))] {
+            let mut c = serde_json::to_value(&copied).unwrap();
+            c[k] = v.clone();
+            let r = go(&mut e, json!({"op":"paste","from":c,"at":0}));
+            assert!(k == "start" || r.is_err(), "{k} {v}");
+        }
+        // Too short a file ends the clip earlier; a photo keeps the length.
+        e.add_asset(Asset { id: "s".into(), duration: 3 * FLICKS, ..e.project.assets["v"].clone() });
+        go(&mut e, json!({"op":"speed","clip":a,"speed":0.5})).unwrap();
+        go(&mut e, json!({"op":"replace","clip":a,"asset":"i"})).unwrap();
+        assert_eq!(e.project.clip(&a).unwrap().duration, 20 * FLICKS);
+        go(&mut e, json!({"op":"replace","clip":a,"asset":"s"})).unwrap();
+        let c = e.project.clip(&a).unwrap();
+        assert_eq!((c.duration, c.props.filter.as_str()), (3 * FLICKS, "noir"));
+        assert!(go(&mut e, json!({"op":"replace","clip":a,"asset":"a"})).is_err());
     }
 
     #[test]

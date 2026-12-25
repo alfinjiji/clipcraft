@@ -751,18 +751,23 @@ Future<String?> askName(
   return ok == true && name.isNotEmpty ? name : null;
 }
 
-/// A labelled switch.
+/// A labelled switch. Its label works too.
 Widget toggle(String label, bool value, ValueChanged<bool> onChanged) =>
     MergeSemantics(
-      child: Row(
-        children: [
-          Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
-          Switch(
-            value: value,
-            activeThumbColor: C.onAccent,
-            activeTrackColor: C.accent,
-            onChanged: onChanged,
-          ),
-        ],
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: () => onChanged(!value),
+        child: Row(
+          children: [
+            Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+            Switch(
+              value: value,
+              activeThumbColor: C.onAccent,
+              activeTrackColor: C.accent,
+              onChanged: onChanged,
+            ),
+          ],
+        ),
       ),
     );
