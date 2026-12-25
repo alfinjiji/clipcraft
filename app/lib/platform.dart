@@ -152,20 +152,27 @@ Future<String> speak(String text, String? language) async {
 }
 
 /// The text of a caption file, or null if none was chosen.
-Future<String?> pickCaptions() async {
-  const limit = 4 << 20;
+Future<String?> pickCaptions() async =>
+    (await _pickText('Captions', ['srt', 'vtt'], 4 << 20))?.$2;
+
+/// The name and text of a colour look, or null if none was chosen.
+Future<(String, String)?> pickLook() => _pickText('Looks', ['cube'], 8 << 20);
+
+Future<(String, String)?> _pickText(
+  String label,
+  List<String> types,
+  int limit,
+) async {
   if (Platform.isAndroid) {
     final bytes = await _ask<Uint8List>('read', limit);
-    return bytes == null ? null : utf8.decode(bytes);
+    return bytes == null ? null : ('', utf8.decode(bytes));
   }
   final f = await openFile(
-    acceptedTypeGroups: [
-      XTypeGroup(label: 'Captions', extensions: _anyCase(['srt', 'vtt'])),
-    ],
+    acceptedTypeGroups: [XTypeGroup(label: label, extensions: _anyCase(types))],
   );
   if (f == null) return null;
   if (await f.length() > limit) throw const FormatException();
-  return f.readAsString();
+  return (p.basenameWithoutExtension(f.name), await f.readAsString());
 }
 
 /// Asks where to save [text]. False if the user changed their mind.

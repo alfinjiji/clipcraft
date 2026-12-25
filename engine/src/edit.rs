@@ -54,6 +54,11 @@ pub enum Edit {
     Replace { clip: String, asset: String },
     /// A copy of an earlier state of a clip.
     Paste { from: Box<Clip>, at: Time, #[serde(default)] main: bool },
+    /// Moves clips together. Those on the main track go to their new place as one block.
+    MoveMany { clips: Vec<String>, by: Time },
+    /// Sets a marker, or removes the one that is there.
+    Marker { at: Time },
+    ClearMarkers,
     /// Everything about how `from` looks, but not where it is or how it sounds.
     PasteLook { clip: String, from: Box<Clip> },
 }
@@ -357,7 +362,7 @@ fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time
 /// What `PasteLook` carries over.
 const LOOK: &[&str] = &[
     "opacity", "blend", "brightness", "contrast", "saturation", "temperature", "tint", "highlights", "shadows", "vignette", "grain",
-    "sharpen", "smooth", "mixer", "curves", "filter", "filter_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
+    "sharpen", "smooth", "mixer", "curves", "filter", "filter_amount", "lut", "lut_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
     "mask_feather", "mask_invert", "mask_x", "mask_y", "mask_rotation", "chroma", "chroma_color", "chroma_range", "anim_in",
     "anim_in_time", "anim_out", "anim_out_time", "anim_loop",
 ];
@@ -827,6 +832,43 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             }
             select = Some(place(p, c, main.then_some(0)));
         }
+        Edit::MoveMany { clips, by } => {
+            let by = p.snap(by.clamp(-MAX_TIME, MAX_TIME));
+            let chosen: std::collections::HashSet<String> = clips.into_iter().collect();
+            for id in &chosen {
+                locate(p, id)?;
+            }
+            // Nothing goes before the beginning, and all keep their distances.
+            let first = p.tracks[1..].iter().flat_map(|t| &t.clips).filter(|c| chosen.contains(&c.id)).map(|c| c.start).min();
+            let by = by.max(-first.unwrap_or(MAX_TIME));
+            for t in &mut p.tracks[1..] {
+                let mut moved = false;
+                for c in t.clips.iter_mut().filter(|c| chosen.contains(&c.id)) {
+                    c.start += by;
+                    moved = true;
+                }
+                if moved {
+                    t.clips.sort_by_key(|c| c.start);
+                    if t.clips.windows(2).any(|w| w[0].end() > w[1].start) {
+                        return Err("another clip is in the way".into());
+                    }
+                }
+            }
+            let (block, rest): (Vec<Clip>, Vec<Clip>) = p.tracks[0].clips.drain(..).partition(|c| chosen.contains(&c.id));
+            let want = block.first().map_or(0, |c| c.start + by);
+            p.tracks[0].clips = rest;
+            pack(p);
+            let i = p.tracks[0].clips.iter().position(|o| want < o.start + o.duration / 2).unwrap_or(p.tracks[0].clips.len());
+            p.tracks[0].clips.splice(i..i, block);
+        }
+        Edit::Marker { at } => {
+            let at = p.snap(at.clamp(0, MAX_TIME));
+            match p.markers.binary_search(&at) {
+                Ok(i) => drop(p.markers.remove(i)),
+                Err(i) => p.markers.insert(i, at),
+            }
+        }
+        Edit::ClearMarkers => p.markers.clear(),
         Edit::PasteLook { clip, from } => {
             let (ti, ci) = locate(p, &clip)?;
             let c = &mut p.tracks[ti].clips[ci];
@@ -920,6 +962,44 @@ mod tests {
         go(&mut e, json!({"op":"split_many","clip":first,"times":[2*FLICKS, 2*FLICKS, 99*FLICKS, 0]})).unwrap();
         assert_eq!(e.project.tracks.last().unwrap().clips.len(), 4);
         assert!(go(&mut e, json!({"op":"split_many","clip":first,"times":[]})).is_err());
+    }
+
+    #[test]
+    fn several_clips_move_together() {
+        let (mut e, a) = editor();
+        let b = go(&mut e, json!({"op":"duplicate","clip":a})).unwrap();
+        let c = go(&mut e, json!({"op":"duplicate","clip":b})).unwrap();
+        let s = FLICKS;
+        let text = |e: &mut Editor, at: Time| go(e, json!({"op":"add_text","at":at,"style":{"text":"x"}})).unwrap();
+        let (x, y) = (text(&mut e, 2 * s), text(&mut e, 6 * s));
+        go(&mut e, json!({"op":"move_many","clips":[a, b, x],"by":11 * s})).unwrap();
+        let main: Vec<_> = e.project.tracks[0].clips.iter().map(|c| c.id.clone()).collect();
+        assert_eq!(main, [c.clone(), a.clone(), b]);
+        assert_eq!(e.project.clip(&x).unwrap().start, 13 * s);
+        go(&mut e, json!({"op":"move_many","clips":[x, y],"by":-99 * s})).unwrap();
+        assert_eq!((e.project.clip(&y).unwrap().start, e.project.clip(&x).unwrap().start), (0, 7 * s));
+        // Into another clip, a clip that is gone, or absurdly far: nothing changes.
+        let before = e.project.clone();
+        for v in [json!({"op":"move_many","clips":[y],"by":6 * s}), json!({"op":"move_many","clips":[y, "nope"],"by":s}), json!({"op":"move_many","clips":[y],"by":6 * s + 1})] {
+            assert!(go(&mut e, v).is_err());
+            assert_eq!(e.project, before);
+        }
+        go(&mut e, json!({"op":"move_many","clips":[],"by":i64::MIN})).unwrap();
+        let _ = go(&mut e, json!({"op":"move_many","clips":[x],"by":i64::MAX}));
+        assert!(e.project.clip(&x).unwrap().start <= MAX_TIME);
+    }
+
+    #[test]
+    fn markers_stay_in_order_and_toggle() {
+        let (mut e, _) = editor();
+        for t in [5, 1, 3, 1] {
+            go(&mut e, json!({"op":"marker","at":t * FLICKS + 7})).unwrap();
+        }
+        assert_eq!(e.project.markers, [3 * FLICKS, 5 * FLICKS]);
+        go(&mut e, json!({"op":"marker","at":-9})).unwrap();
+        assert_eq!(e.project.markers[0], 0);
+        go(&mut e, json!({"op":"clear_markers"})).unwrap();
+        assert!(e.project.markers.is_empty());
     }
 
     #[test]

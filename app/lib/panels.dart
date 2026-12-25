@@ -953,6 +953,7 @@ class LookPanel extends StatelessWidget {
           group: s.group,
           onChanged: (v, g) => s.setProp(c, '${kind}_amount', v, g),
         ),
+      if (kind == 'filter') _FileLooks(s, c),
       TileGrid([
         for (final x in (s.options['${kind}s'] as List).cast<String>())
           Tile(
@@ -964,6 +965,89 @@ class LookPanel extends StatelessWidget {
       ]),
     ]);
   }
+}
+
+/// Looks the user brought along as `.cube` files.
+class _FileLooks extends StatelessWidget {
+  const _FileLooks(this.s, this.c);
+  final Session s;
+  final Clip c;
+
+  Future<void> _add() async {
+    try {
+      if (await pickLook() case (final name, final text)) {
+        s.addLook(name, text, s.find(c.id));
+      }
+    } on Exception {
+      s.say('That file could not be read');
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: s.looks,
+    builder: (_, looks, _) {
+      final now = looks.where((l) => l.id == c.props['lut']).firstOrNull;
+      return column([
+        if (looks.isNotEmpty)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Pick(
+                  'Look from a file',
+                  ['', for (final l in looks) l.id],
+                  now?.id ?? '',
+                  (v) => s.setPropRaw(c, 'lut', v),
+                  name: (id) =>
+                      looks.where((l) => l.id == id).firstOrNull?.name ??
+                      'None',
+                ),
+              ),
+              if (now != null)
+                IconBtn(
+                  'trash',
+                  'Delete ${now.name} from the app',
+                  onTap: () => s.deleteLook(now.id),
+                ),
+            ],
+          ),
+        if (now != null)
+          Dial(
+            'Strength of the look',
+            value: c.prop('lut_amount'),
+            min: 0,
+            max: 1,
+            reset: 1,
+            show: percent,
+            group: s.group,
+            onChanged: (v, g) => s.setPropRaw(c, 'lut_amount', v, g),
+          ),
+        Btn('Add a look (.cube)', icon: 'plus', onTap: _add),
+      ]);
+    },
+  );
+}
+
+/// What can be done to several clips at once.
+class ManyPanel extends StatelessWidget {
+  const ManyPanel(this.s, {super.key});
+  final Session s;
+  @override
+  Widget build(BuildContext context) => column([
+    const Empty('Drag one of them to move them all.'),
+    Btn('Copy', icon: 'copy', onTap: s.copy),
+    ValueListenableBuilder(
+      valueListenable: s.copied,
+      builder: (_, list, _) => Btn(
+        'Paste the copied look',
+        icon: 'brush',
+        onTap: list.isEmpty ? null : s.pasteLook,
+      ),
+    ),
+    Btn('Delete', icon: 'trash', onTap: s.deleteSelected),
+    Btn('Select only one', icon: 'x', onTap: () => s.selected = s.selected),
+  ]);
 }
 
 class FilterPanel extends StatefulWidget {
@@ -1841,10 +1925,25 @@ class Section extends StatelessWidget {
 
   List<Widget> _sound() {
     final half = (secondsOf(c.duration) / 2).clamp(0.1, 10.0);
+    final eq = [for (final v in c.props['eq'] as List) (v as num).toDouble()];
     return [
       dial(s, c, 'volume', 'Volume', 0, 2, percent, 1),
       _time(s, c, 'fade_in', 'Fade in', half),
       _time(s, c, 'fade_out', 'Fade out', half),
+      const Label('Equaliser'),
+      for (final (i, what) in ['Bass', 'Middle', 'Treble'].indexed)
+        Dial(
+          what,
+          value: eq[i],
+          min: -1,
+          max: 1,
+          reset: 0,
+          show: (v) => '${(v * 15).round()} dB',
+          group: s.group,
+          onChanged: (v, g) => _patch({
+            'eq': [...eq]..[i] = v,
+          }, g),
+        ),
       _toggle('Remove background noise', 'denoise'),
       Pick(
         'Voice',

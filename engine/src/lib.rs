@@ -11,6 +11,7 @@ pub mod ffi;
 pub mod find;
 pub mod follow;
 pub mod fx;
+pub mod lut;
 pub mod media;
 pub mod model;
 pub mod music;

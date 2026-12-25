@@ -6,6 +6,7 @@ import 'package:clipcraft/engine.dart';
 import 'package:clipcraft/main.dart';
 import 'package:clipcraft/panels.dart';
 import 'package:clipcraft/session.dart';
+import 'package:clipcraft/timeline.dart';
 import 'package:clipcraft/ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -500,6 +501,91 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('desktop: several clips, markers, looks and the equaliser', (
+    t,
+  ) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    Future<void> press(LogicalKeyboardKey k, {bool ctrl = true}) async {
+      if (ctrl) await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await t.sendKeyEvent(k);
+      if (ctrl) await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await pump(t);
+    }
+
+    s.edit('add_text', {
+      'at': 0,
+      'style': {'text': 'one'},
+    });
+    await press(LogicalKeyboardKey.keyA);
+    expect(s.selection.length, 3);
+    expect(find.text('3 clips'), findsOne);
+    await press(LogicalKeyboardKey.keyC);
+    s.seek(s.duration);
+    await press(LogicalKeyboardKey.keyV);
+    expect(s.clips.length, 6);
+    expect(s.selection.length, 3);
+    expect(s.tracks.first.clips.length, 4);
+    await tapOn(t, find.text('Delete'));
+    expect(s.clips.length, 3);
+    expect(s.selected, isNull);
+
+    // Control and a click adds to the selection; dragging one moves both.
+    s.edit('add_text', {
+      'at': 0,
+      'style': {'text': 'two'},
+    });
+    final texts = [
+      for (final c in s.clips)
+        if (c.text != null) c.id,
+    ];
+    s.selected = texts.first;
+    s.toggle(texts.last);
+    await pump(t);
+    final lanes = t.getRect(find.byType(Timeline));
+    final at = lanes.topLeft + const Offset(112 + 10 + 60, 26 + 4 + 15);
+    final g = await t.startGesture(at);
+    for (var i = 0; i < 6; i++) {
+      await g.moveBy(const Offset(10, 0));
+      await t.pump();
+    }
+    await g.up();
+    await pump(t);
+    final starts = {for (final id in texts) s.find(id)!.start};
+    expect(starts.length, 1);
+    expect(starts.first, greaterThan(flicks ~/ 2));
+    s.undo();
+
+    s.selected = null;
+    s.seek(flicks);
+    await press(LogicalKeyboardKey.keyM, ctrl: false);
+    s.seek(2 * flicks);
+    await press(LogicalKeyboardKey.keyM, ctrl: false);
+    expect(s.markers, [flicks, 2 * flicks]);
+    await press(LogicalKeyboardKey.arrowUp, ctrl: false);
+    expect(s.playhead.value, flicks);
+    await press(LogicalKeyboardKey.keyM, ctrl: false);
+    expect(s.markers, [2 * flicks]);
+
+    final first = s.tracks.first.clips.first;
+    s.selected = first.id;
+    s.addLook('Mine', 'LUT_1D_SIZE 2\n1 1 1\n0 0 0', first);
+    await tapOn(t, find.text('Filters'));
+    expect(s.clip!.props['lut'], isNotEmpty);
+    expect(find.text('Mine'), findsOne);
+    await tapOn(t, tip('Delete Mine from the app'));
+    expect(s.clip!.props['lut'], '');
+    expect(find.text('Mine'), findsNothing);
+
+    await tapOn(t, find.text('Sound').last);
+    await t.ensureVisible(dialOf('Bass'));
+    await t.drag(dialOf('Bass'), const Offset(40, 0));
+    await pump(t);
+    expect((s.clip!.props['eq'] as List).first, greaterThan(0));
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('phone: copy and paste, and text that bends and glows', (
     t,
   ) async {
@@ -515,6 +601,15 @@ void main() {
     await tapOn(t, find.text('Copy'));
     await tapOn(t, find.text('Paste'));
     expect(s.clips.where((c) => c.text != null).length, 2);
+    await tapOn(t, find.text('Select more'));
+    s.toggle(s.tracks.first.clips.first.id);
+    await pump(t);
+    await tapOn(t, find.text('Delete'));
+    expect(s.clips.length, 2);
+    expect(s.picking.value, isFalse);
+    s.undo();
+    s.selected = s.clips.last.id;
+    await pump(t);
     await tapOn(t, find.text('Text').last);
     await t.ensureVisible(dialOf('Bend'));
     await t.drag(dialOf('Bend'), const Offset(40, 0));

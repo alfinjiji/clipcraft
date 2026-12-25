@@ -13,12 +13,13 @@ Flutter interface, Rust engine.
 
 - **Edit:** several tracks of video, photos, sound, text and stickers. Trim, split, snap,
   duplicate, freeze, reverse, speed curves, keyframes with a choice of easing, undo, autosave.
-  Copy a clip or only its look, and replace a file while keeping its edits.
+  Select several clips to move, copy or delete them together, and set markers. Copy only a
+  clip's look, and replace a file while keeping its edits.
 - **Cut faster:** take the pauses out of speech, and split a film at every new shot.
 - **Start fast:** 8 templates to fill with your own files, and templates of your own.
 - **Picture:** crop, masks to move and turn, blend modes, 16 filters, 19 effects, 18 transitions,
-  entrance, exit and continuous movement. Adjust light and colour, with curves, or one colour
-  by itself; sharpen, smooth skin, and fill empty edges with the blurred picture. HDR video is converted to
+  entrance, exit and continuous movement. Adjust light and colour, with curves, looks from
+  `.cube` files, or one colour by itself; sharpen, smooth skin, and fill empty edges with the blurred picture. HDR video is converted to
   look right.
 - **Follow:** text, stickers and overlays can stay on a thing that moves in the video.
 - **People:** cut them out of the background, or keep them in view when a wide video becomes a
@@ -28,7 +29,7 @@ Flutter interface, Rust engine.
   reading aloud with the device's own voices.
 - **Music:** 8 tunes composed on the device to the length of your film, free to use anywhere.
 - **Sound:** voice-over, 6 voice changers, music that lowers itself under speech, clips made
-  equally loud, 13 sound effects, noise removal, beat marks, fades, natural pitch at any speed,
+  equally loud, 13 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed,
   listening before adding.
 - **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second. Also a GIF, only the
   sound (M4A), or one picture (PNG).
@@ -82,7 +83,8 @@ delete that folder.
 
 Space plays. S splits. Delete removes. Arrows step a frame, with Shift ten. Ctrl+Z and
 Ctrl+Shift+Z undo and redo. Ctrl+D duplicates. Ctrl+C and Ctrl+V copy and paste a clip;
-Ctrl+Shift+V pastes only its look. Ctrl+E exports. Ctrl+wheel zooms the timeline.
+Ctrl+Shift+V pastes only its look. Ctrl+A selects everything; Ctrl or Shift with a click adds
+one clip. M sets or removes a marker, and the up and down arrows jump between markers. Ctrl+E exports. Ctrl+wheel zooms the timeline.
 
 Projects are in `~/.local/share/clipcraft`; previews and waveforms, which can be deleted, are
 in `~/.cache/clipcraft`.

@@ -958,3 +958,42 @@ fn curves_change_the_picture_as_drawn() {
     let red = row(json!([straight, [0.0, 0.1, 0.2, 0.6, 1.0], straight, straight]));
     assert!(red[128][0].abs_diff(51) <= 3 && red[128][1].abs_diff(128) <= 2 && red[128][2].abs_diff(128) <= 2, "{:?}", red[128]);
 }
+
+#[test]
+fn looks_from_files_are_drawn_kept_and_deleted() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "s", "width": 64, "height": 64, "fps": 30 }));
+    let file = app.1.join("flat.png");
+    std::fs::create_dir_all(&app.1).unwrap();
+    let ok = std::process::Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "color=c=0x30a0f0:s=64x64", "-frames:v", "1"]).arg(&file).status().unwrap();
+    assert!(ok.success());
+    app.call(json!({ "cmd": "import", "paths": [file] }));
+    let a = app.wait("imported", 1).remove(0)["asset"].clone();
+    let clip = app.edit(json!({ "asset": a, "at": 0 }), "add_media")["select"].clone();
+    // Red becomes blue, blue becomes red.
+    let mut text = String::from("LUT_3D_SIZE 2\n");
+    for i in 0..8 {
+        text += &format!("{} {} {}\n", i >> 2 & 1, i >> 1 & 1, i & 1);
+    }
+    let id = app.call(json!({ "cmd": "add_look", "name": "Swap", "text": text }));
+    assert_eq!(app.call(json!({ "cmd": "looks" })), json!([{ "id": id, "name": "Swap" }]));
+    let mut r = Renderer::new().unwrap();
+    let mut pool = FramePool::new((64, 64));
+    let mut colour = |amount: f32| -> [u8; 3] {
+        let p = project(&app.edit(json!({ "clip": clip, "patch": { "lut": id, "lut_amount": amount } }), "props"));
+        let (f, e) = r.render(&p, 0, (64, 64), &mut pool, 0).unwrap();
+        assert!(e.is_empty(), "{e:?}");
+        let i = (32 * 64 + 32) * 4;
+        [f.data[i], f.data[i + 1], f.data[i + 2]]
+    };
+    let near = |a: [u8; 3], b: [u8; 3]| assert!(a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3), "{a:?} is not {b:?}");
+    near(colour(1.0), [0xf0, 0xa0, 0x30]);
+    near(colour(0.5), [0x90, 0xa0, 0x90]);
+    near(colour(0.0), [0x30, 0xa0, 0xf0]);
+    app.call(json!({ "cmd": "delete_look", "id": id }));
+    near(colour(1.0), [0x30, 0xa0, 0xf0]);
+    for bad in ["../x", "", "0"] {
+        assert!(app.raw(json!({ "cmd": "delete_look", "id": bad })).get("error").is_some());
+    }
+    assert!(app.raw(json!({ "cmd": "edit", "edit": { "op": "props", "clip": clip, "patch": { "lut": "../../x" } } })).get("error").is_some());
+}

@@ -131,9 +131,9 @@ class _TimelineState extends State<Timeline> {
     for (final r in _layout(s.tracks)) {
       if (p.dy + v.y < r.top || p.dy + v.y > r.top + r.height) continue;
       // The selected clip's handles reach a little outside it.
-      final sel = r.track.clips.where((c) => c.id == s.selected);
+      final sel = r.track.clips.where((c) => c.id == s.selected && !s.several);
       for (final c in [...sel, ...r.track.clips]) {
-        final reach = c.id == s.selected ? _handle : 0.0;
+        final reach = c.id == s.selected && !s.several ? _handle : 0.0;
         if (p.dx >= _xOf(c.start) - reach && p.dx <= _xOf(c.end) + reach) {
           return (c, r);
         }
@@ -156,7 +156,7 @@ class _TimelineState extends State<Timeline> {
   _Drag _edge(Offset p, Clip c) {
     final a = _xOf(c.start), b = _xOf(c.end);
     final reach = math.min(phone ? 22.0 : 9.0, (b - a) / 3);
-    if (phone && c.id != s.selected) return _Drag.none;
+    if (s.several || (phone && c.id != s.selected)) return _Drag.none;
     if (p.dx < a + reach) return _Drag.trimStart;
     if (p.dx > b - reach) return _Drag.trimEnd;
     return _Drag.none;
@@ -164,6 +164,17 @@ class _TimelineState extends State<Timeline> {
 
   void _tap(TapUpDetails d) {
     final p = d.localPosition;
+    if (p.dy < _ruler) {
+      final near = s.markers.where((t) => (_xOf(t) - p.dx).abs() < 14);
+      s.seek(near.firstOrNull ?? _timeAt(p.dx));
+      return;
+    }
+    final keys = HardwareKeyboard.instance;
+    if (s.picking.value || keys.isShiftPressed || primaryModifier) {
+      final hit = _hit(p);
+      if (hit != null && !hit.$2.track.locked) s.toggle(hit.$1.id);
+      return;
+    }
     final cut = _hitTransition(p);
     if (cut != null) return widget.onTransition(cut);
     final hit = _hit(p);
@@ -176,7 +187,7 @@ class _TimelineState extends State<Timeline> {
     _grabbed = c;
     _moved = Offset.zero;
     _group = s.group();
-    if (c != null) s.selected = c.id;
+    if (c != null && !s.isSelected(c.id)) s.selected = c.id;
     if (s.playing.value) s.togglePlay();
   }
 
@@ -233,8 +244,9 @@ class _TimelineState extends State<Timeline> {
     for (final x in [
       0,
       s.playhead.value,
+      ...s.markers,
       for (final c in s.clips)
-        if (c.id != ignore) ...[
+        if (c.id != ignore && !(_drag == _Drag.move && s.isSelected(c.id))) ...[
           c.start,
           c.end,
           ...c.beatsBetween(t - reach, t + reach),
@@ -295,8 +307,15 @@ class _TimelineState extends State<Timeline> {
       final c = _grabbed!;
       final from = s.trackOf(c);
       final (start, _) = _moveTarget();
-      final row = _rowFor(c, from);
-      s.edit('move', {'clip': c.id, 'track': row, 'start': start});
+      if (s.several) {
+        s.edit('move_many', {
+          'clips': [for (final x in s.selection) x.id],
+          'by': start - c.start,
+        });
+      } else {
+        final row = _rowFor(c, from);
+        s.edit('move', {'clip': c.id, 'track': row, 'start': start});
+      }
     }
     _drag = _Drag.none;
     _grabbed = null;
@@ -537,7 +556,7 @@ class _LanesPainter extends CustomPainter {
         );
       }
       for (final c in r.track.clips) {
-        if (t._drag == _Drag.move && c.id == t._grabbed?.id) continue;
+        if (t._drag == _Drag.move && s.isSelected(c.id)) continue;
         final box = Rect.fromLTRB(
           t._xOf(c.start),
           top,
@@ -560,22 +579,25 @@ class _LanesPainter extends CustomPainter {
     }
     final moving = t._grabbed;
     if (t._drag == _Drag.move && moving != null) {
-      final from = s.trackOf(moving);
-      final row = rows.firstWhere((r) => r.track.id == from.id);
-      final (start, _) = t._moveTarget();
-      final x = t._xOf(start);
-      _clip(
-        canvas,
-        size,
-        moving,
-        from,
-        Rect.fromLTWH(
-          x,
-          row.top - v.y + t._moved.dy,
-          secondsOf(moving.duration) * v.perSecond,
-          row.height,
-        ),
-      );
+      final by = t._moveTarget().$1 - moving.start;
+      // Several clips keep their tracks, so only one follows the pointer up and down.
+      final down = s.several ? 0.0 : t._moved.dy;
+      for (final row in rows) {
+        for (final c in row.track.clips.where((c) => s.isSelected(c.id))) {
+          _clip(
+            canvas,
+            size,
+            c,
+            row.track,
+            Rect.fromLTWH(
+              t._xOf(c.start + by),
+              row.top - v.y + down,
+              secondsOf(c.duration) * v.perSecond,
+              row.height,
+            ),
+          );
+        }
+      }
     }
     if (v.snapLine case final double x) {
       final px = t._left + x * v.perSecond - v.x;
@@ -622,11 +644,31 @@ class _LanesPainter extends CustomPainter {
           : short(timeOf(at.toDouble()));
       _text(label, C.quiet, 72).paint(canvas, Offset(x + 5, 5));
     }
+    final flag = Paint()..color = C.title;
+    for (final m in t.s.markers) {
+      final x = t._xOf(m);
+      if (x < -10 || x > size.width + 10) continue;
+      canvas.drawLine(
+        Offset(x, 14),
+        Offset(x, size.height),
+        Paint()..color = C.title.withValues(alpha: 0.35),
+      );
+      canvas.drawPath(
+        Path()
+          ..moveTo(x - 5, 12)
+          ..lineTo(x + 5, 12)
+          ..lineTo(x + 5, 19)
+          ..lineTo(x, 25)
+          ..lineTo(x - 5, 19)
+          ..close(),
+        flag,
+      );
+    }
   }
 
   void _clip(Canvas canvas, Size size, Clip c, Track track, Rect box) {
     final s = t.s;
-    final selected = c.id == s.selected;
+    final selected = s.isSelected(c.id);
     final asset = s.assetOf(c);
     final sound = track.kind == 'audio';
     final color = switch (track.kind) {
@@ -701,7 +743,7 @@ class _LanesPainter extends CustomPainter {
           ..strokeWidth = 2
           ..color = C.accent,
       );
-      if (!track.locked && box.width > 24) {
+      if (!track.locked && !s.several && box.width > 24) {
         for (final left in [true, false]) {
           final x = left ? box.left : box.right - _handle;
           canvas.drawRRect(

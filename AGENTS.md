@@ -9,8 +9,8 @@ Scope and status: `docs/flutter/PLAN.md`.
   `player`, `record` and `export` own native resources. `sound` prepares cleaned and stretched
   sound ahead of playback, `voice` changes voices and lowers music, `study` finds people and
   measures camera motion, `follow` follows objects, `find` finds pauses, new shots and loudness,
-  `music` composes tunes, `speech` writes captions, `proxy` makes light copies for the preview.
-  `api` and `ffi` are the only boundary.
+  `music` composes tunes, `lut` keeps colour looks from files, `speech` writes captions, `proxy`
+  makes light copies for the preview. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
   `Session.edit`. The interface never decides editing rules.
 - `app/lib/platform.dart`: everything that differs between phone and desktop.

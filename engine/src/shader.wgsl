@@ -21,13 +21,14 @@ struct Layer {
   look: vec4f,    // steadied view: a, b, x, y in picture heights
   more: vec4f,    // sharpen, smooth skin, 1 = colours are mixed, 1 = curves
   place: vec4f,   // mask centre x, y, cos, sin
-  mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta
+  mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta; first w: strength of the look
   curves: array<vec4f, 5>, // what 0, 1/4, 1/2, 3/4, 1 become, for red, green, blue and all light
 }
 @group(0) @binding(0) var<uniform> u: Layer;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var src: texture_2d<f32>;
 @group(0) @binding(5) var people: texture_2d<f32>;
+@group(0) @binding(6) var table: texture_2d<f32>;
 
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 
@@ -161,6 +162,16 @@ fn mixed(c0: vec3f) -> vec3f {
   c.y = clamp(c.y * (1.0 + m.y * sure), 0.0, 1.0);
   c.z = clamp(c.z + m.z * sure * 0.3, 0.0, 1.0);
   return from_hsl(c);
+}
+
+// A look: 33 squares side by side, one for each blue.
+fn looked(c: vec3f) -> vec3f {
+  let q = clamp(c, vec3f(0.0), vec3f(1.0)) * 32.0;
+  let square = min(floor(q.b), 31.0);
+  let at = vec2f((q.r + 0.5) / 1089.0, (q.g + 0.5) / 33.0);
+  let a = textureSampleLevel(table, smp, at + vec2f(square / 33.0, 0.0), 0.0).rgb;
+  let b = textureSampleLevel(table, smp, at + vec2f((square + 1.0) / 33.0, 0.0), 0.0).rgb;
+  return mix(a, b, q.b - square);
 }
 
 fn curve_slope(i: i32) -> vec4f {
@@ -346,6 +357,7 @@ fn mask_alpha(uv: vec2f) -> f32 {
   if (u.more.w > 0.5) { c = curved(c); }
   if (u.more.z > 0.5) { c = mixed(c); }
   c += vec3f(0.12, 0.0, -0.12) * u.adj0.w + vec3f(0.06, -0.10, 0.06) * u.adj1.x;
+  if (u.mixer[0].w > 0.0) { c = mix(c, looked(c), u.mixer[0].w); }
   c *= 1.0 - u.adj1.w * smoothstep(0.35, 1.0, length((uv - 0.5) * 1.3));
   c += (hash(floor(in.uv * u.canvas.xy) + fract(t * 7.13) * 911.0) - 0.5) * u.adj2.x * 0.4;
 

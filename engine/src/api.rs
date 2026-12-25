@@ -49,6 +49,10 @@ enum Command {
     Export { settings: Settings },
     CancelExport,
     Options,
+    /// Looks from files, for the whole app.
+    Looks,
+    AddLook { name: String, text: String },
+    DeleteLook { id: String },
     FindBeats { clip: String },
     /// Looks for people in a clip; answers with a `subject` event.
     FindSubject { clip: String },
@@ -145,6 +149,8 @@ impl Engine {
         ffmpeg_next::log::set_level(ffmpeg_next::log::Level::Fatal);
         std::fs::create_dir_all(&cache).map_err(|e| format!("cannot create the cache folder: {e}"))?;
         let shelves = Arc::new(Shelves::new(&data)?);
+        // Read once now, so that drawing never waits for a file.
+        crate::lut::list(&data.join("looks"));
         let prefs: Prefs = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         let sounds = Sounds::default();
         let studies = Studies::default();
@@ -544,6 +550,18 @@ impl Engine {
                 if let Some(p) = &inner.export {
                     p.cancel.store(true, SeqCst);
                 }
+                Value::Null
+            }
+            Command::Looks => {
+                let all = crate::lut::list(&self.data.join("looks"));
+                json!(all.into_iter().map(|(id, name)| json!({ "id": id, "name": name })).collect::<Vec<_>>())
+            }
+            Command::AddLook { name, text } => {
+                drop(inner);
+                json!(crate::lut::add(&self.data.join("looks"), &name, &text)?)
+            }
+            Command::DeleteLook { id } => {
+                crate::lut::delete(&self.data.join("looks"), &id)?;
                 Value::Null
             }
             Command::FindBeats { clip } => {

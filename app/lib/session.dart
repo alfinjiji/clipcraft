@@ -188,6 +188,7 @@ class Session extends ChangeNotifier {
     final chosen = engine.call('settings') as Map;
     previewQuality = ValueNotifier(chosen['quality']);
     lightCopies = ValueNotifier(chosen['proxies']);
+    _readLooks();
     _timer = Timer.periodic(const Duration(milliseconds: 120), (_) => poll());
   }
 
@@ -241,8 +242,14 @@ class Session extends ChangeNotifier {
   /// Whether music is being composed.
   final composing = ValueNotifier<bool>(false);
 
-  /// The clip as it was when it was copied. It may go into another project.
-  final copied = ValueNotifier<Clip?>(null);
+  /// Clips as they were when they were copied. They may go into another project.
+  final copied = ValueNotifier<List<Clip>>(const []);
+
+  /// Colour looks from files, for all projects.
+  final looks = ValueNotifier<List<({String id, String name})>>(const []);
+
+  /// On a phone: whether a tap adds a clip to the selection.
+  final picking = ValueNotifier<bool>(false);
 
   final thumbs = <String, Strip>{};
   final peaks = <String, Uint8List>{};
@@ -266,8 +273,50 @@ class Session extends ChangeNotifier {
 
   String? get selected => _selected;
   set selected(String? id) {
-    if (id == _selected) return;
+    if (id == _selected && _others.isEmpty) return;
     _selected = id;
+    _others.clear();
+    if (id == null) picking.value = false;
+    notifyListeners();
+  }
+
+  /// Clips selected besides [selected].
+  final _others = <String>{};
+  bool isSelected(String id) => id == _selected || _others.contains(id);
+  bool get several => _others.isNotEmpty;
+
+  /// Everything selected, in the order it plays.
+  List<Clip> get selection => [
+    for (final t in project == null ? const <Track>[] : tracks)
+      for (final c in t.clips)
+        if (isSelected(c.id)) c,
+  ]..sort((a, b) => a.start.compareTo(b.start));
+
+  /// Adds a clip to the selection or takes it out.
+  void toggle(String id) {
+    if (_selected == null) {
+      _selected = id;
+    } else if (id == _selected) {
+      _selected = _others.firstOrNull;
+      _others.remove(_selected);
+    } else if (!_others.remove(id)) {
+      _others.add(id);
+    }
+    notifyListeners();
+  }
+
+  void selectAll() {
+    final all = [
+      for (final t in tracks)
+        if (!t.locked)
+          for (final c in t.clips) c.id,
+    ];
+    if (all.isEmpty) return;
+    if (!all.contains(_selected)) _selected = all.first;
+    _others
+      ..clear()
+      ..addAll(all)
+      ..remove(_selected);
     notifyListeners();
   }
 
@@ -296,6 +345,43 @@ class Session extends ChangeNotifier {
     return tracks.first.clips.lastOrNull;
   }
 
+  // ---- Looks from files ----
+
+  void _readLooks() => looks.value = [
+    for (final l in (run('looks') as List?) ?? const [])
+      (id: l['id'], name: l['name']),
+  ];
+
+  /// Keeps a `.cube` file as a look and gives it to [c].
+  void addLook(String name, String text, Clip? c) {
+    final id = run('add_look', {'name': name, 'text': text});
+    if (id == null) return;
+    _readLooks();
+    if (c != null) setPropRaw(c, 'lut', id as String);
+  }
+
+  void deleteLook(String id) {
+    if (run('delete_look', {'id': id}, true) == null) return;
+    _readLooks();
+    for (final c in project == null ? const <Clip>[] : [...clips]) {
+      if (c.props['lut'] == id) setPropRaw(c, 'lut', '');
+    }
+  }
+
+  // ---- Markers ----
+
+  List<int> get markers => (project!['markers'] as List).cast();
+  void toggleMarker() => edit('marker', {'at': playhead.value});
+
+  /// Goes to the next marker, or the one before.
+  void toMarker({required bool back}) {
+    final now = playhead.value;
+    final to = back
+        ? markers.where((t) => t < now).lastOrNull
+        : markers.where((t) => t > now).firstOrNull;
+    if (to != null) seek(to);
+  }
+
   // ---- Commands ----
 
   /// Runs a command, turning engine refusals into a message.
@@ -321,8 +407,16 @@ class Session extends ChangeNotifier {
     frame = s['frame'];
     canUndo = s['undo'];
     canRedo = s['redo'];
-    if (s['select'] case final String id) _selected = id;
-    if (find(_selected) == null) _selected = null;
+    if (s['select'] case final String id) {
+      _selected = id;
+      _others.clear();
+    }
+    _others.removeWhere((id) => find(id) == null);
+    if (find(_selected) == null) {
+      _selected = _others.firstOrNull;
+      _others.remove(_selected);
+      if (_selected == null) picking.value = false;
+    }
     notifyListeners();
     return true;
   }
@@ -399,43 +493,57 @@ class Session extends ChangeNotifier {
   }
 
   void deleteSelected() {
-    if (_selected case final id?) {
+    if (_selected != null) {
       edit('delete', {
-        'clips': [id],
+        'clips': [for (final c in selection) c.id],
       });
     }
   }
 
   void copy() {
-    if (clip case final c?) {
-      copied.value = c;
-      _copiedFromMain = trackOf(c).kind == 'main';
-      say('Copied');
-    }
+    final list = selection;
+    if (list.isEmpty) return;
+    copied.value = list;
+    _copiedFromMain = {
+      for (final c in list)
+        if (trackOf(c).kind == 'main') c.id,
+    };
+    say(list.length == 1 ? 'Copied' : 'Copied ${list.length} clips');
   }
 
+  Set<String> _copiedFromMain = {};
+
+  /// Puts copies at the playhead, as far from each other as they were.
   void paste() {
-    final c = copied.value;
-    if (c == null) return;
-    final kind = c.media == null ? null : assets[c.media!['asset']]?.kind;
-    // A copy goes back to the main track unless something else is being worked on.
-    final main =
-        kind != null &&
-        kind != 'audio' &&
-        (clip == null || trackOf(clip!).kind == 'main') &&
-        _copiedFromMain;
-    edit('paste', {
-      'from': c,
-      'at': main ? _insertAt() : playhead.value,
-      'main': main,
-    });
+    final list = copied.value;
+    if (list.isEmpty) return;
+    final g = group(), first = list.first.start, now = playhead.value;
+    // One clip from the main track goes over it if something there is being worked on.
+    final over =
+        list.length == 1 && clip != null && trackOf(clip!).kind != 'main';
+    var at = _insertAt();
+    final made = <String>[];
+    for (final c in list) {
+      final main = _copiedFromMain.contains(c.id) && !over;
+      final done = edit('paste', {
+        'from': c,
+        'at': main ? at : now + c.start - first,
+        'main': main,
+      }, g);
+      if (!done) break;
+      made.add(_selected!);
+      if (main) at = clip!.end;
+    }
+    _others.addAll(made.where((id) => id != _selected));
+    notifyListeners();
   }
-
-  bool _copiedFromMain = false;
 
   void pasteLook() {
-    final c = copied.value, to = clip;
-    if (c != null && to != null) edit('paste_look', {'clip': to.id, 'from': c});
+    if (copied.value.isEmpty) return;
+    final g = group();
+    for (final c in selection) {
+      edit('paste_look', {'clip': c.id, 'from': copied.value.first}, g);
+    }
   }
 
   // ---- Projects ----
@@ -468,6 +576,8 @@ class Session extends ChangeNotifier {
     studying.value = null;
     transcribing.value = null;
     _selected = null;
+    _others.clear();
+    picking.value = false;
     playhead.value = 0;
     saved = true;
     return _apply(s);
@@ -478,6 +588,7 @@ class Session extends ChangeNotifier {
     run('close');
     project = null;
     _selected = null;
+    _others.clear();
     bounds.value = const [];
     notifyListeners();
   }

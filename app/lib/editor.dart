@@ -94,6 +94,7 @@ class _EditorPageState extends State<EditorPage>
         LogicalKeyboardKey.keyB => s.splitHere,
         LogicalKeyboardKey.keyD => _duplicate,
         LogicalKeyboardKey.keyE => _export,
+        LogicalKeyboardKey.keyA => s.selectAll,
         LogicalKeyboardKey.keyC => s.copy,
         LogicalKeyboardKey.keyV => shift ? s.pasteLook : s.paste,
         _ => null,
@@ -102,6 +103,9 @@ class _EditorPageState extends State<EditorPage>
       act = switch (k) {
         LogicalKeyboardKey.space => e is KeyDownEvent ? s.togglePlay : () {},
         LogicalKeyboardKey.keyS => s.splitHere,
+        LogicalKeyboardKey.keyM => s.toggleMarker,
+        LogicalKeyboardKey.arrowUp => () => s.toMarker(back: true),
+        LogicalKeyboardKey.arrowDown => () => s.toMarker(back: false),
         LogicalKeyboardKey.delete ||
         LogicalKeyboardKey.backspace => s.deleteSelected,
         LogicalKeyboardKey.arrowLeft => () => s.step(shift ? -10 : -1),
@@ -477,6 +481,9 @@ class _EditorPageState extends State<EditorPage>
   Widget _inspector() {
     final c = s.clip;
     if (c == null) return _scroll('Project', ProjectPanel(s));
+    if (s.several) {
+      return _scroll('${s.selection.length} clips', ManyPanel(s));
+    }
     final tabs = sectionsFor(s, c);
     final kind = '${c.content['type']}${s.trackOf(c).kind}';
     final last = _tabs[kind];
@@ -573,10 +580,10 @@ class _EditorPageState extends State<EditorPage>
               itemBuilder: (_) => [
                 for (final (label, act) in [
                   ('Copy (Ctrl+C)', c == null ? null : s.copy),
-                  ('Paste (Ctrl+V)', s.copied.value == null ? null : s.paste),
+                  ('Paste (Ctrl+V)', s.copied.value.isEmpty ? null : s.paste),
                   (
                     'Paste the look (Ctrl+Shift+V)',
-                    c == null || s.copied.value == null ? null : s.pasteLook,
+                    c == null || s.copied.value.isEmpty ? null : s.pasteLook,
                   ),
                 ])
                   PopupMenuItem(
@@ -596,6 +603,11 @@ class _EditorPageState extends State<EditorPage>
               'reverse',
               'Reverse',
               onTap: moving ? () => s.edit('reverse', {'clip': c.id}) : null,
+            ),
+            IconBtn(
+              'flag',
+              'Set or remove a marker (M)',
+              onTap: s.isEmpty ? null : s.toggleMarker,
             ),
             const Spacer(),
             IconBtn(
@@ -722,7 +734,7 @@ class _EditorPageState extends State<EditorPage>
   }
 
   Widget _phoneTools() => ListenableBuilder(
-    listenable: Listenable.merge([s, s.copied]),
+    listenable: Listenable.merge([s, s.copied, s.picking]),
     builder: (context, _) {
       final c = s.clip;
       Widget item(String icon, String label, VoidCallback tap) =>
@@ -734,11 +746,24 @@ class _EditorPageState extends State<EditorPage>
               for (final e in _tools.entries)
                 if (e.key != 'media') item(e.key, e.value, go(e.key)),
               item('crop', 'Canvas', go('project')),
-              if (s.copied.value != null) item('paste', 'Paste', s.paste),
+              if (s.copied.value.isNotEmpty) item('paste', 'Paste', s.paste),
+              if (!s.isEmpty) item('flag', 'Marker', s.toggleMarker),
+            ]
+          : s.picking.value || s.several
+          ? [
+              item('back', 'Done', () => s.selected = null),
+              item('copy', 'Copy', s.copy),
+              if (s.copied.value.isNotEmpty)
+                item('brush', 'Paste look', s.pasteLook),
+              item('trash', 'Delete', s.deleteSelected),
             ]
           : [
               item('back', 'Done', () => s.selected = null),
               item('split', 'Split', s.splitHere),
+              item('many', 'Select more', () {
+                s.picking.value = true;
+                s.say('Tap other clips to select them too');
+              }),
               for (final e in sectionsFor(s, c).entries)
                 item(_sectionIcon(e.key, c), e.value, go(e.key)),
               if (!isSound(s, c)) ...[
@@ -756,7 +781,7 @@ class _EditorPageState extends State<EditorPage>
               ],
               item('copy', 'Duplicate', _duplicate),
               item('copy', 'Copy', s.copy),
-              if (s.copied.value != null) ...[
+              if (s.copied.value.isNotEmpty) ...[
                 item('paste', 'Paste', s.paste),
                 item('brush', 'Paste look', s.pasteLook),
               ],

@@ -635,7 +635,17 @@ class _FieldState extends State<Field> {
 }
 
 class Pick extends StatelessWidget {
-  const Pick(this.label, this.items, this.value, this.onChanged, {super.key});
+  const Pick(
+    this.label,
+    this.items,
+    this.value,
+    this.onChanged, {
+    super.key,
+    this.name = title,
+  });
+
+  /// What an item is called on screen.
+  final String Function(String) name;
   final String label, value;
   final List<String> items;
   final ValueChanged<String> onChanged;
@@ -651,7 +661,7 @@ class Pick extends StatelessWidget {
         onSelected: onChanged,
         itemBuilder: (_) => [
           for (final i in items)
-            PopupMenuItem(value: i, height: 36, child: Text(title(i))),
+            PopupMenuItem(value: i, height: 36, child: Text(name(i))),
         ],
         child: Container(
           height: 36,
@@ -665,7 +675,7 @@ class Pick extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  title(value),
+                  name(value),
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13),
                 ),
