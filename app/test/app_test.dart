@@ -85,7 +85,11 @@ void main() {
   });
   tearDownAll(() {
     s.dispose();
-    dir.deleteSync(recursive: true);
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows refuses while the engine still has a file open.
+    }
   });
 
   for (final (name, size) in [

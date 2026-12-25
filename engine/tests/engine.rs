@@ -677,7 +677,8 @@ fn hdr_and_large_videos() {
     assert!(pool.request("c", &a, 0, 0).wait().is_err());
     pool.proxies = Some(dir.clone());
     assert!(pool.request("c", &a, 0, 0).wait().is_ok());
-    std::fs::remove_dir_all(dir).unwrap();
+    drop((y, pool));
+    let _ = std::fs::remove_dir_all(dir); // Windows refuses while a thread is still letting go.
 }
 
 #[test]
