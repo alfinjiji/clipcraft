@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:clipcraft/update.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 
 void main() {
   late HttpServer server;
@@ -79,7 +80,7 @@ void main() {
       parts.add,
     );
     expect(await got.readAsBytes(), file);
-    expect(got.path, endsWith('/clipcraft_1.10.0_amd64.deb'));
+    expect(p.basename(got.path), 'clipcraft_1.10.0_amd64.deb');
     expect(parts.last, 1);
   });
 
