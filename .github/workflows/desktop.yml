@@ -1,0 +1,135 @@
+name: Windows and Mac
+# Builds, tests and packs the Windows and Mac apps. Used by CI and by Release.
+on:
+  workflow_call:
+    inputs:
+      version: { type: string, default: "0.0.1" }
+      number: { type: string, default: "1" }
+      ref: { type: string, default: "" }
+permissions:
+  contents: read
+env:
+  VERSION: ${{ inputs.version }}
+  NUMBER: ${{ inputs.number }}
+jobs:
+  # The engine for Windows is built on Linux, like the one for Android.
+  windows-engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: ./.github/actions/tools
+        with:
+          system: windows-engine
+      - name: Build engine and its tests
+        run: engine/windows.sh tests
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: part-windows-engine
+          path: app/windows/engine
+          retention-days: 1
+          if-no-files-found: error
+  windows:
+    needs: windows-engine
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: ./.github/actions/tools
+        with:
+          system: windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: part-windows-engine
+          path: app/windows/engine
+      - name: Engine tests
+        run: |
+          export CC_MEDIA="$(cygpath -w "$PWD/engine/tests/media")"
+          mkdir -p engine/tests/media
+          mv app/windows/engine/{unit,journeys}.exe .
+          export PATH="$PWD/app/windows/engine:$PATH"
+          ./unit.exe
+          ./journeys.exe --skip speech_becomes_captions # needs espeak-ng
+      - name: Build and test the app
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter test
+          flutter build windows --release --build-name="$VERSION" --build-number="$NUMBER" --dart-define=VERSION="$VERSION"
+      - name: Pack, install and start it
+        shell: pwsh
+        run: |
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Qp "/DVersion=$env:VERSION" packaging\windows.iss
+          if ($LASTEXITCODE) { exit 1 }
+          Start-Process -Wait "dist\clipcraft_${env:VERSION}_windows_setup.exe" "/VERYSILENT /SUPPRESSMSGBOXES"
+          Start-Process -FilePath "$env:LOCALAPPDATA\Programs\ClipCraft\clipcraft.exe" -ArgumentList "engine\tests\media\bars.mp4"
+          Start-Sleep 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $s = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $b = New-Object Drawing.Bitmap $s.Width, $s.Height
+          [Drawing.Graphics]::FromImage($b).CopyFromScreen(0, 0, 0, 0, $b.Size)
+          $b.Save("$pwd\screen.png")
+          Get-Process clipcraft | Stop-Process
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: screen-windows
+          path: screen.png
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows
+          path: dist/*.exe
+          if-no-files-found: error
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: ./.github/actions/tools
+        with:
+          system: macos
+      - name: Engine
+        run: engine/macos.sh
+      - name: Engine tests
+        working-directory: engine
+        run: |
+          out="$PWD/target/ffmpeg-$(sed -n 's/^VERSION=\([0-9.]*\).*/\1/p' ffmpeg.sh)/macos"
+          FFMPEG_DIR="$out" MACOSX_DEPLOYMENT_TARGET=12.0 RUSTFLAGS="-C link-arg=-Wl,-rpath,$out/lib" \
+            cargo test --locked --target-dir target/tests
+      - name: Build and test the app
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter test
+          flutter build macos --release --build-name="$VERSION" --build-number="$NUMBER" --dart-define=VERSION="$VERSION"
+      - name: Pack and start it
+        run: |
+          app=app/build/macos/Build/Products/Release/ClipCraft.app
+          engine/macos.sh "$app"
+          mkdir -p dist disk && cp -R "$app" disk/ && ln -s /Applications disk/Applications
+          hdiutil create -volname ClipCraft -srcfolder disk -format UDZO -ov "dist/clipcraft_${VERSION}_macos_arm64.dmg"
+          rm -rf engine/target/ffmpeg-* # It must not need anything of the building computer.
+          "disk/ClipCraft.app/Contents/MacOS/ClipCraft" > run.log 2>&1 &
+          sleep 20
+          screencapture -x screen.png || true
+          cat run.log
+          kill %1 # Fails if it is no longer running.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: screen-macos
+          path: screen.png
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: macos
+          path: dist/*.dmg
+          if-no-files-found: error

@@ -269,11 +269,11 @@ class _ExportViewState extends State<ExportView> {
       style: const TextStyle(fontSize: 13),
     ),
     const SizedBox(height: 20),
-    if (Platform.isLinux) ...[
+    if (!Platform.isAndroid) ...[
       Btn(
         'Open folder',
         icon: 'folder',
-        onTap: () => Process.run('xdg-open', [p.dirname(widget.s.exportNote)]),
+        onTap: () => reveal(widget.s.exportNote),
       ),
       const SizedBox(height: 8),
     ],

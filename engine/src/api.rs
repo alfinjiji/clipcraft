@@ -1054,7 +1054,7 @@ impl Engine {
 fn in_background(work: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         // SAFETY: plain numbers; on Linux and Android 0 means the calling thread. Failing is harmless.
-        #[cfg(unix)]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         unsafe {
             libc::setpriority(libc::PRIO_PROCESS, 0, 5)
         };

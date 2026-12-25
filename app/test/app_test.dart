@@ -75,9 +75,11 @@ void main() {
       NativeEngine(
         '${dir.path}/data',
         '${dir.path}/cache',
-        library: File('../engine/target/release/libclipcraft_engine.so')
-            .absolute
-            .path,
+        library: File(switch (Platform.operatingSystem) {
+          'windows' => r'windows\engine\clipcraft_engine.dll',
+          'macos' => '../engine/target/release/libclipcraft_engine.dylib',
+          _ => '../engine/target/release/libclipcraft_engine.so',
+        }).absolute.path,
       ),
     );
   });

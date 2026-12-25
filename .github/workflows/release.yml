@@ -1,6 +1,6 @@
 name: Release
 # Every merge to main becomes a version: once CI has passed there, this builds the Android app
-# and the Ubuntu package, then makes the tag and the release with both attached. If another merge
+# and the Ubuntu, Windows and Mac packages, then makes the tag and the release with all attached. If another merge
 # lands meanwhile, its release contains both. "Run workflow" builds the files without releasing.
 on:
   workflow_run:
@@ -113,8 +113,16 @@ jobs:
           name: apk
           path: dist/*.apk
           if-no-files-found: error
+  desktop:
+    needs: version
+    if: needs.version.outputs.version != ''
+    uses: ./.github/workflows/desktop.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+      number: ${{ needs.version.outputs.number }}
+      ref: ${{ github.event.workflow_run.head_sha || github.sha }}
   release:
-    needs: [version, linux, android]
+    needs: [version, linux, android, desktop]
     if: github.event_name == 'workflow_run'
     runs-on: ubuntu-24.04
     permissions:
@@ -130,6 +138,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
+          pattern: "{deb,apk,windows,macos}"
           merge-multiple: true
       - name: Tag and publish
         run: |

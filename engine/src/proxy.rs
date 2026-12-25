@@ -50,9 +50,9 @@ fn encode(a: &Asset, tmp: &Path, stop: &dyn Fn() -> bool) -> Res<bool> {
 
     let mut out = ff::format::output_as(tmp, "mp4").map_err(e)?;
     let mut opened = None;
-    for name in ["libx264", "h264_mediacodec", "libopenh264"] {
+    for name in ["libx264", "h264_mediacodec", "h264_videotoolbox", "h264_mf", "libopenh264"] {
         let Some(codec) = ff::encoder::find_by_name(name) else { continue };
-        let pixels = if name.ends_with("mediacodec") { Pixel::NV12 } else { Pixel::YUV420P };
+        let pixels = if crate::export::system(name) { Pixel::NV12 } else { Pixel::YUV420P };
         let mut v = ff::codec::context::Context::new_with_codec(codec).encoder().video().map_err(e)?;
         v.set_width(w);
         v.set_height(h);
@@ -70,6 +70,7 @@ fn encode(a: &Asset, tmp: &Path, stop: &dyn Fn() -> bool) -> Res<bool> {
             o.set("tune", "fastdecode");
             o.set("crf", "20");
         } else {
+            o.set("allow_sw", "1");
             v.set_bit_rate((w * h * 6) as usize);
         }
         if !name.ends_with("mediacodec") {

@@ -133,7 +133,7 @@ pub fn font_families() -> Vec<String> {
 impl Default for Raster {
     fn default() -> Self {
         let db = font_db();
-        let named = |f: &cosmic_text::fontdb::FaceInfo| f.families.iter().find(|n| n.0.contains("Color Emoji")).map(|n| n.0.clone());
+        let named = |f: &cosmic_text::fontdb::FaceInfo| f.families.iter().find(|n| n.0.contains("Color Emoji") || n.0 == "Segoe UI Emoji").map(|n| n.0.clone());
         let emoji = db.faces().find_map(named).unwrap_or_else(|| "Noto Color Emoji".into());
         Raster {
             emoji,

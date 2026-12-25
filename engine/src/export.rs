@@ -255,21 +255,26 @@ struct VideoOut {
     name: String,
 }
 
+/// Whether an encoder is one of the operating system.
+pub fn system(name: &str) -> bool {
+    ["_mediacodec", "_videotoolbox", "_mf"].iter().any(|e| name.ends_with(e))
+}
+
 fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
     let hdr = s.codec == "hdr";
     let hevc = s.codec == "hevc" || hdr;
     // Hardware first; each candidate must really open before it is used.
     let names: &[&str] = if hevc {
-        &["hevc_nvenc", "hevc_mediacodec", "libx265"]
+        &["hevc_nvenc", "hevc_mediacodec", "hevc_videotoolbox", "hevc_mf", "libx265"]
     } else {
-        &["h264_nvenc", "h264_mediacodec", "libx264", "libopenh264"]
+        &["h264_nvenc", "h264_mediacodec", "h264_videotoolbox", "h264_mf", "libx264", "libopenh264"]
     };
     let mut last = "no video encoder is installed".to_string();
     for name in names {
         let Some(codec) = ff::encoder::find_by_name(name) else { continue };
-        // Phone encoders reliably take only interleaved chroma.
+        // The encoders of phones, Macs and Windows reliably take only interleaved chroma.
         use ff::format::Pixel;
-        let pixels = match (name.ends_with("mediacodec"), hdr) {
+        let pixels = match (system(name), hdr) {
             (true, false) => Pixel::NV12,
             (false, false) => Pixel::YUV420P,
             (_, true) if *name == "libx265" => Pixel::YUV420P10LE,
@@ -306,6 +311,8 @@ fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
             o.set("rc", "vbr");
             o.set("cq", crf);
         } else {
+            // Without graphics hardware a Mac encodes with its processor.
+            o.set("allow_sw", "1");
             v.set_bit_rate((size.0 as f64 * size.1 as f64 * s.fps as f64 * bpp) as usize);
         }
         unsafe {

@@ -4,6 +4,7 @@
 .idea/
 /app/android/app/.cxx/
 /app/android/app/src/main/jniLibs/
+/app/windows/engine/
 /engine/target/
 /engine/tests/media/
 build/

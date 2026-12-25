@@ -13,7 +13,8 @@ use std::sync::{Arc, Once};
 use std::time::{Duration, Instant};
 
 fn media() -> PathBuf {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media");
+    // On Windows the tests run on another computer than the one that built them.
+    let dir = std::env::var_os("CC_MEDIA").map_or(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/media"), PathBuf::from);
     static ONCE: Once = Once::new();
     ONCE.call_once(|| {
         ffmpeg_next::init().unwrap();
