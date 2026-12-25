@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 
 import 'engine.dart';
+import 'platform.dart';
 
 const int flicks = 705600000;
 double secondsOf(int t) => t / flicks;
@@ -420,8 +421,7 @@ class Session extends ChangeNotifier {
           notifyListeners();
         }, onError: (_) {});
       case 'exported':
-        exportNote = e['path'];
-        exportPhase.value = ExportPhase.done;
+        unawaited(_publish(e['path']));
       case 'export_failed':
         exportNote = e['error'];
         exportPhase.value = e['cancelled'] == true
@@ -454,6 +454,16 @@ class Session extends ChangeNotifier {
       exportPhase.value = ExportPhase.running;
     } on EngineError catch (e) {
       exportNote = e.message;
+      exportPhase.value = ExportPhase.failed;
+    }
+  }
+
+  Future<void> _publish(String path) async {
+    try {
+      exportNote = await publish(path);
+      exportPhase.value = ExportPhase.done;
+    } on FileSystemException catch (e) {
+      exportNote = 'The gallery refused the video. ${e.message}';
       exportPhase.value = ExportPhase.failed;
     }
   }

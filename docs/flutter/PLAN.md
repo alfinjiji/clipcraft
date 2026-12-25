@@ -18,7 +18,7 @@ platform documentation, and general editing conventions (timeline, trim handles,
 
 ## 2. Where it stands
 
-| Area | Works on Linux today | Not built yet |
+| Area | Works today | Not built yet |
 | --- | --- | --- |
 | Timeline | Multi-track, trim, split, move, snap, duplicate, freeze, reverse, undo, autosave | Speed curves, templates, proxies |
 | Picture | Scale, move, rotate, crop, flip, blend, 5 masks, key colour, 8 filters, 9 adjustments, blur, 11 effects, 10 transitions, 8 entrance and exit animations, keyframes | Stabilisation, background removal, auto reframe |
@@ -26,7 +26,7 @@ platform documentation, and general editing conventions (timeline, trim handles,
 | Sound | Tracks, volume keyframes, fades, detach, waveforms | Voice-over recording, beat markers, noise reduction, pitch-preserving speed |
 | Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps | HDR; it is not tone mapped |
 | Projects | Atomic saves with a backup, reopen, relink moved media, delete | Recently deleted, settings screen |
-| Platforms | Linux | Android runner and FFmpeg build, then the rest |
+| Platforms | Linux; Android 10 and newer, run so far only in an emulator | Windows, macOS, iOS, web |
 
 The design shows some of the unbuilt items. The app must not show a control before it works.
 
@@ -60,8 +60,8 @@ personal use; distributing the app would need a licence review.
 ## 4. Order of work
 
 1. **Linux, first slice:** done, see section 2.
-2. **Android:** SDK and NDK, FFmpeg with MediaCodec, texture bridge, system photo picker,
-   saving to the gallery, then tests on the owner's phone.
+2. **Android:** build, preview, file chooser and gallery done. Next: tests on the owner's
+   phone, then decoding with the phone's hardware. Today only encoding uses it.
 3. **Measure** on real hardware and fix what misses section 5: GPU-side colour conversion,
    hardware decoding, shared textures, proxies for 4K.
 4. **Creator tools:** voice-over, speed curves, pitch-preserving speed, beat markers,
@@ -95,10 +95,11 @@ In place:
 - Project ids and export names cannot leave their folders.
 - A damaged project falls back to its backup; a failed or cancelled export leaves no file.
 - Source metadata, including location, is not copied to exports.
+- The Android app asks for no permissions and is left out of cloud backups.
 - Effects flash at most twice a second.
 
 To do: fuzz the project and caption parsers, run FFmpeg in a separate low-privilege
-process, and review Android permissions when that build exists.
+process.
 
 ## 7. Testing
 

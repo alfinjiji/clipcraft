@@ -1,0 +1,132 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
+
+/// What differs between a phone and a desktop: folders, choosing files, saving results.
+const _runner = MethodChannel('clipcraft/preview');
+
+Future<T?> _ask<T>(String method, [Object? arguments]) async {
+  try {
+    return await _runner.invokeMethod<T>(method, arguments);
+  } on MissingPluginException {
+    return null;
+  } on PlatformException catch (e) {
+    throw FileSystemException(e.message ?? 'The system refused');
+  }
+}
+
+/// The texture the engine draws into.
+Future<int?> attachTexture() => _ask<int>('attach');
+
+/// Folders for projects and for previews that can be made again.
+Future<(String, String)> folders() async {
+  if (Platform.isAndroid) {
+    final dirs = await _runner.invokeListMethod<String>('paths');
+    return (dirs![0], dirs[1]);
+  }
+  final env = Platform.environment;
+  final home = env['HOME'] ?? Directory.systemTemp.path;
+  return (
+    p.join(
+      env['XDG_DATA_HOME'] ?? p.join(home, '.local', 'share'),
+      'clipcraft',
+    ),
+    p.join(env['XDG_CACHE_HOME'] ?? p.join(home, '.cache'), 'clipcraft'),
+  );
+}
+
+/// Stops the phone's screen from sleeping during playback and export.
+Future<void> keepAwake(bool on) async {
+  if (Platform.isAndroid) await _ask<void>('awake', on);
+}
+
+const videoTypes = [
+  'mp4',
+  'mov',
+  'mkv',
+  'webm',
+  'avi',
+  'm4v',
+  '3gp',
+  'mts',
+  'ts',
+  'mpg',
+  'mpeg',
+  'wmv',
+  'flv', //
+];
+const imageTypes = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tif', 'tiff'];
+const soundTypes = ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'wma'];
+
+List<String> _anyCase(List<String> x) => [
+  ...x,
+  ...x.map((e) => e.toUpperCase()),
+];
+
+/// Phones copy what is chosen into the app, because the original may be moved or deleted.
+Future<List<String>> pickMedia({bool soundOnly = false}) async {
+  if (Platform.isAndroid) {
+    final kinds = soundOnly ? ['audio/*'] : ['video/*', 'image/*', 'audio/*'];
+    return (await _ask<List<Object?>>('pick', kinds))?.cast<String>() ?? [];
+  }
+  final files = await openFiles(
+    acceptedTypeGroups: [
+      if (!soundOnly)
+        XTypeGroup(
+          label: 'Media',
+          extensions: _anyCase([...videoTypes, ...imageTypes, ...soundTypes]),
+        ),
+      XTypeGroup(label: 'Sound', extensions: _anyCase(soundTypes)),
+    ],
+  );
+  return [for (final f in files) f.path];
+}
+
+/// The text of a caption file, or null if none was chosen.
+Future<String?> pickCaptions() async {
+  const limit = 4 << 20;
+  if (Platform.isAndroid) {
+    final bytes = await _ask<Uint8List>('read', limit);
+    return bytes == null ? null : utf8.decode(bytes);
+  }
+  final f = await openFile(
+    acceptedTypeGroups: [
+      XTypeGroup(label: 'Captions', extensions: _anyCase(['srt', 'vtt'])),
+    ],
+  );
+  if (f == null) return null;
+  if (await f.length() > limit) throw const FormatException();
+  return f.readAsString();
+}
+
+/// Asks where to save [text]. False if the user changed their mind.
+Future<bool> saveText(String name, String text) async {
+  if (Platform.isAndroid) {
+    return await _ask<bool>('write', [name, utf8.encode(text)]) ?? false;
+  }
+  final to = await getSaveLocation(suggestedName: name);
+  if (to == null) return false;
+  await File(to.path).writeAsString(text);
+  return true;
+}
+
+/// Where finished videos go unless the user picks another folder.
+Future<String> videosFolder() async {
+  if (Platform.isAndroid) {
+    final dir = Directory(p.join((await folders()).$1, 'exports'));
+    return (await dir.create(recursive: true)).path;
+  }
+  final home =
+      Platform.environment['HOME'] ??
+      Platform.environment['USERPROFILE'] ??
+      Directory.systemTemp.path;
+  final videos = p.join(home, Platform.isMacOS ? 'Movies' : 'Videos');
+  return Directory(videos).existsSync() ? videos : home;
+}
+
+/// Moves a finished video into the phone's gallery. Returns where it can be found.
+Future<String> publish(String path) async =>
+    Platform.isAndroid ? await _ask<String>('publish', path) ?? path : path;

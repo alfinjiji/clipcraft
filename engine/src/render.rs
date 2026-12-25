@@ -171,7 +171,8 @@ impl Renderer {
         }))
         .map_err(|e| format!("no usable graphics driver: {e}"))?;
         let info = adapter.get_info();
-        let limits = wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits());
+        // Nothing here needs compute, so OpenGL ES 3.0 phones work too.
+        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
         let max_side = limits.max_texture_dimension_2d;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("clipcraft"),

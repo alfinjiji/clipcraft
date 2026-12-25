@@ -8,26 +8,24 @@ import 'package:path/path.dart' as p;
 import 'editor.dart';
 import 'engine.dart';
 import 'home.dart';
+import 'platform.dart';
 import 'session.dart';
 import 'ui.dart';
 
 /// Files given on the command line open in a new project.
-void main(List<String> files) {
+Future<void> main(List<String> files) async {
   WidgetsFlutterBinding.ensureInitialized();
   Session? session;
   String? problem;
   try {
-    final env = Platform.environment;
-    final home = env['HOME'] ?? Directory.systemTemp.path;
-    session = Session(
-      NativeEngine(
-        p.join(
-          env['XDG_DATA_HOME'] ?? p.join(home, '.local', 'share'),
-          'clipcraft',
-        ),
-        p.join(env['XDG_CACHE_HOME'] ?? p.join(home, '.cache'), 'clipcraft'),
-      ),
+    final (data, cache) = await folders();
+    session = Session(NativeEngine(data, cache));
+    final s = session;
+    void awake() => keepAwake(
+      s.playing.value || s.exportPhase.value == ExportPhase.running,
     );
+    s.playing.addListener(awake);
+    s.exportPhase.addListener(awake);
   } on Object catch (e) {
     problem = '$e';
   }

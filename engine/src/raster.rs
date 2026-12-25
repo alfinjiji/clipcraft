@@ -19,6 +19,8 @@ const MAX_SIDE: usize = 4096;
 fn font_db() -> cosmic_text::fontdb::Database {
     let mut db = cosmic_text::fontdb::Database::new();
     db.load_system_fonts();
+    #[cfg(target_os = "android")]
+    db.load_fonts_dir("/system/fonts");
     for f in [
         &include_bytes!("../assets/Roboto-Regular.ttf")[..],
         include_bytes!("../assets/Roboto-Bold.ttf"),

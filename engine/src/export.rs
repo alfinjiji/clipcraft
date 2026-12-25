@@ -106,6 +106,7 @@ fn run(p: &Arc<Project>, sounds: &Sounds, s: &Settings, progress: &Arc<Progress>
 
 struct VideoOut {
     enc: ff::encoder::video::Encoder,
+    pixels: ff::format::Pixel,
     name: String,
 }
 
@@ -120,10 +121,12 @@ fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
     let mut last = "no video encoder is installed".to_string();
     for name in names {
         let Some(codec) = ff::encoder::find_by_name(name) else { continue };
+        // Phone encoders reliably take only interleaved chroma.
+        let pixels = if name.ends_with("mediacodec") { ff::format::Pixel::NV12 } else { ff::format::Pixel::YUV420P };
         let mut v = ff::codec::context::Context::new_with_codec(codec).encoder().video().map_err(err("encoder"))?;
         v.set_width(size.0);
         v.set_height(size.1);
-        v.set_format(ff::format::Pixel::YUV420P);
+        v.set_format(pixels);
         v.set_time_base((1, s.fps as i32));
         v.set_frame_rate(Some((s.fps as i32, 1)));
         v.set_gop(s.fps * 2);
@@ -155,12 +158,12 @@ fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
                 // 'hvc1' is the tag Apple players require.
                 (*v.as_mut_ptr()).codec_tag = u32::from_le_bytes(*b"hvc1");
             }
-            if global {
+            if global && !name.ends_with("mediacodec") {
                 (*v.as_mut_ptr()).flags |= ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32;
             }
         }
         match v.open_with(o) {
-            Ok(enc) => return Ok(VideoOut { enc, name: name.to_string() }),
+            Ok(enc) => return Ok(VideoOut { enc, pixels, name: name.to_string() }),
             Err(e) => last = format!("cannot start the video encoder: {e}"),
         }
     }
@@ -171,7 +174,7 @@ fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
 fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u32), frames: i64, rx: Receiver<Frame>, progress: &Progress) -> Res<String> {
     let mut out = ff::format::output_as(tmp, "mp4").map_err(err("cannot write to that folder"))?;
     let global = out.format().flags().contains(ff::format::flag::Flags::GLOBAL_HEADER);
-    let VideoOut { enc: mut video, name } = open_video(s, size, global)?;
+    let VideoOut { enc: mut video, pixels, name } = open_video(s, size, global)?;
     let vtb = ff::Rational(1, s.fps as i32);
     out.add_stream_with(&video).map_err(err("encoder"))?.set_time_base(vtb);
 
@@ -195,7 +198,7 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
     let bases = [out.stream(0).unwrap().time_base(), out.stream(1).unwrap().time_base()];
 
     let mut sws = ff::software::scaling::Context::get(
-        ff::format::Pixel::RGBA, size.0, size.1, ff::format::Pixel::YUV420P, size.0, size.1,
+        ff::format::Pixel::RGBA, size.0, size.1, pixels, size.0, size.1,
         ff::software::scaling::Flags::BILINEAR | ff::software::scaling::Flags::ACCURATE_RND,
     )
     .map_err(err("encoder"))?;

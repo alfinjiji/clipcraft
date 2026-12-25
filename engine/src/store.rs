@@ -45,7 +45,28 @@ impl Store {
     pub fn new(root: &Path) -> Result<Self, String> {
         let dir = root.join("projects");
         fs::create_dir_all(&dir).map_err(e)?;
-        Ok(Store { dir })
+        let s = Store { dir };
+        s.tidy(&root.join("media"));
+        Ok(s)
+    }
+    /// On phones, chosen media is copied to `media/<id>/`. Removes copies no project uses.
+    fn tidy(&self, media: &Path) {
+        let Ok(copies) = fs::read_dir(media) else { return };
+        let mut text = String::new();
+        for f in fs::read_dir(&self.dir).into_iter().flatten() {
+            // Unsure what is used: keep everything.
+            let Ok(f) = f else { return };
+            if f.path().extension().is_some_and(|x| x == "json" || x == "bak") {
+                let Ok(s) = fs::read(f.path()) else { return };
+                text.push_str(&String::from_utf8_lossy(&s));
+            }
+        }
+        for c in copies.flatten() {
+            let name = c.file_name().to_string_lossy().into_owned();
+            if valid_id(&name) && !text.contains(&name) {
+                let _ = fs::remove_dir_all(c.path());
+            }
+        }
     }
     fn path(&self, id: &str, ext: &str) -> Result<PathBuf, String> {
         if valid_id(id) { Ok(self.dir.join(format!("{id}.{ext}"))) } else { Err("invalid project id".into()) }
@@ -121,6 +142,16 @@ mod tests {
         q.width = 1 << 30;
         s.save(&q).unwrap();
         assert!(s.load(&q.id).is_err());
+        // Copies of media go only once no project mentions them.
+        let (used, unused) = (crate::model::new_id(), crate::model::new_id());
+        for d in [&used, &unused, &"holiday".to_string()] {
+            fs::create_dir_all(dir.join("media").join(d)).unwrap();
+        }
+        p.name = format!("/media/{used}/a.mp4");
+        s.save(&p).unwrap();
+        Store::new(&dir).unwrap();
+        let left = |d: &str| dir.join("media").join(d).exists();
+        assert!(left(&used) && !left(&unused) && left("holiday"));
         s.delete(&p.id).unwrap();
         assert!(s.load(&p.id).is_err());
         fs::remove_dir_all(dir).unwrap();

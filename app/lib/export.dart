@@ -4,19 +4,9 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import 'platform.dart';
 import 'session.dart';
 import 'ui.dart';
-
-/// Where finished videos go unless the user picks another folder.
-String videosFolder() {
-  if (Platform.isAndroid) return '/storage/emulated/0/Movies';
-  final home =
-      Platform.environment['HOME'] ??
-      Platform.environment['USERPROFILE'] ??
-      Directory.systemTemp.path;
-  final videos = p.join(home, Platform.isMacOS ? 'Movies' : 'Videos');
-  return Directory(videos).existsSync() ? videos : home;
-}
 
 /// Keeps letters of any language but nothing a file system rejects.
 String safeName(String name) {
@@ -47,10 +37,18 @@ class ExportView extends StatefulWidget {
 
 class _ExportViewState extends State<ExportView> {
   late String name = safeName(widget.s.name);
-  late String folder = videosFolder();
+  String folder = '';
   int size = 1080;
   late int fps = widget.s.fps.round();
   String quality = 'balanced', codec = 'h264';
+
+  @override
+  void initState() {
+    super.initState();
+    videosFolder().then((f) {
+      if (mounted) setState(() => folder = f);
+    });
+  }
 
   void _begin() {
     FocusManager.instance.primaryFocus?.unfocus();
@@ -177,7 +175,12 @@ class _ExportViewState extends State<ExportView> {
           style: small,
         ),
       ),
-      Btn('Export video', primary: true, height: 44, onTap: _begin),
+      Btn(
+        'Export video',
+        primary: true,
+        height: 44,
+        onTap: folder.isEmpty ? null : _begin,
+      ),
     ];
   }
 
@@ -211,7 +214,12 @@ class _ExportViewState extends State<ExportView> {
 
   List<Widget> _done() => [
     _head('Your video is ready'),
-    SelectableText(widget.s.exportNote, style: const TextStyle(fontSize: 13)),
+    SelectableText(
+      Platform.isAndroid
+          ? 'Saved in your gallery: ${widget.s.exportNote}'
+          : widget.s.exportNote,
+      style: const TextStyle(fontSize: 13),
+    ),
     const SizedBox(height: 20),
     if (Platform.isLinux) ...[
       Btn(

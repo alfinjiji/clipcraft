@@ -1,6 +1,6 @@
 # ClipCraft
 
-A private, offline video editor for Linux, with Android next. Flutter interface, Rust engine.
+A private, offline video editor for Linux and Android. Flutter interface, Rust engine.
 
 ## Build on Ubuntu or Debian
 
@@ -16,6 +16,20 @@ flutter build linux --release
 ```
 
 You can also pass files: `clipcraft one.mp4 two.mp4 song.mp3`.
+
+## Build for Android 10 or newer
+
+With `ANDROID_HOME` set and NDK 28.2 installed:
+
+```sh
+rustup target add aarch64-linux-android
+engine/android.sh arm64-v8a
+cd app && flutter build apk --release --target-platform android-arm64
+```
+
+Each push also builds this file; see the `clipcraft-android` artifact of the CI run. It is
+signed with the building machine's debug key, so an app from another machine must be
+uninstalled first, which deletes its projects.
 
 ## Shortcuts
 

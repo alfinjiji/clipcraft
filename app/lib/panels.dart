@@ -1,47 +1,20 @@
 import 'dart:io';
 
-import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart' hide Clip;
 
 import 'captions.dart';
+import 'platform.dart';
 import 'session.dart';
 import 'ui.dart';
 
-const videoTypes = [
-  'mp4',
-  'mov',
-  'mkv',
-  'webm',
-  'avi',
-  'm4v',
-  '3gp',
-  'mts',
-  'ts',
-  'mpg',
-  'mpeg',
-  'wmv',
-  'flv',
-];
-const imageTypes = ['png', 'jpg', 'jpeg', 'webp', 'bmp', 'gif', 'tif', 'tiff'];
-const soundTypes = ['mp3', 'wav', 'm4a', 'aac', 'flac', 'ogg', 'opus', 'wma'];
-
-List<String> _anyCase(List<String> x) => [
-  ...x,
-  ...x.map((e) => e.toUpperCase()),
-];
-
-Future<List<String>> pickMedia({bool soundOnly = false}) async {
-  final files = await openFiles(
-    acceptedTypeGroups: [
-      if (!soundOnly)
-        XTypeGroup(
-          label: 'Media',
-          extensions: _anyCase([...videoTypes, ...imageTypes, ...soundTypes]),
-        ),
-      XTypeGroup(label: 'Sound', extensions: _anyCase(soundTypes)),
-    ],
-  );
-  return [for (final f in files) f.path];
+/// The files the user picked; says so if they could not be fetched.
+Future<List<String>> chooseMedia(Session s, {bool soundOnly = false}) async {
+  try {
+    return await pickMedia(soundOnly: soundOnly);
+  } on FileSystemException catch (e) {
+    s.say(e.message);
+    return [];
+  }
 }
 
 /// Which property editors make sense for a clip.
@@ -96,10 +69,10 @@ class _MediaPanelState extends State<MediaPanel> {
   String kind = 'all', query = '';
 
   Future<void> _import() async =>
-      widget.s.import(await pickMedia(soundOnly: widget.soundOnly));
+      widget.s.import(await chooseMedia(widget.s, soundOnly: widget.soundOnly));
 
   Future<void> _relink(Asset a) async {
-    final paths = await pickMedia();
+    final paths = await chooseMedia(widget.s);
     if (paths.isEmpty) return;
     if (widget.s.run('relink', {'asset': a.id, 'path': paths.first}) != null) {
       widget.s.relinked(a.id);
@@ -424,15 +397,10 @@ class CaptionsPanel extends StatelessWidget {
   };
 
   Future<void> _import() async {
-    final f = await openFile(
-      acceptedTypeGroups: [
-        XTypeGroup(label: 'Captions', extensions: _anyCase(['srt', 'vtt'])),
-      ],
-    );
-    if (f == null) return;
     try {
-      if (await f.length() > 4 << 20) throw const FormatException();
-      final cues = parseCaptions(await f.readAsString());
+      final text = await pickCaptions();
+      if (text == null) return;
+      final cues = parseCaptions(text);
       s.edit('add_captions', {
         'items': [
           for (final c in cues)
@@ -446,15 +414,14 @@ class CaptionsPanel extends StatelessWidget {
   }
 
   Future<void> _export(Track t) async {
-    final to = await getSaveLocation(suggestedName: '${s.name}.srt');
-    if (to == null) return;
     try {
-      await File(to.path).writeAsString(
+      final done = await saveText(
+        '${s.name}.srt',
         writeSrt([
           for (final c in t.clips) Cue(c.start, c.end, c.text!['text']),
         ]),
       );
-      s.say('Captions saved');
+      if (done) s.say('Captions saved');
     } on FileSystemException {
       s.say('Could not write to that folder');
     }

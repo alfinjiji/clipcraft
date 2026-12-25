@@ -25,7 +25,7 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> _create({bool pick = true}) async {
-    final files = pick ? await pickMedia() : const <String>[];
+    final files = pick ? await chooseMedia(widget.s) : const <String>[];
     if (pick && files.isEmpty) return;
     final (w, h) = ratios[ratio]!;
     if (widget.s.create(_nextName(), w, h)) {

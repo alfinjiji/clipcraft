@@ -1,7 +1,9 @@
-/engine/target/
-/engine/tests/media/
-.dart_tool/
-build/
-.idea/
 *.iml
 .DS_Store
+.dart_tool/
+.idea/
+/app/android/app/.cxx/
+/app/android/app/src/main/jniLibs/
+/engine/target/
+/engine/tests/media/
+build/

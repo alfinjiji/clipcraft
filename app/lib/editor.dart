@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart' hide Clip;
 import 'export.dart';
 import 'panels.dart';
 import 'preview.dart';
+import 'platform.dart';
 import 'session.dart';
 import 'timeline.dart';
 import 'ui.dart';
@@ -305,35 +306,7 @@ class _EditorPageState extends State<EditorPage>
                 padding: const EdgeInsets.all(12),
                 child: Preview(s, _texture),
               ),
-              ListenableBuilder(
-                listenable: Listenable.merge([s, s.status]),
-                builder: (context, _) {
-                  final e = s.status.value.errors.firstOrNull;
-                  if (s.isEmpty) {
-                    return const IgnorePointer(
-                      child: Center(
-                        child: Text('Add a clip to begin', style: small),
-                      ),
-                    );
-                  }
-                  if (e == null) return const SizedBox();
-                  return Align(
-                    alignment: Alignment.topCenter,
-                    child: Container(
-                      margin: const EdgeInsets.all(20),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: C.raised,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        title(e),
-                        style: const TextStyle(fontSize: 12, color: C.danger),
-                      ),
-                    ),
-                  );
-                },
-              ),
+              PreviewNote(s),
             ],
           ),
         ),
@@ -659,7 +632,13 @@ class _EditorPageState extends State<EditorPage>
       children: [
         _bar(),
         Expanded(
-          child: ColoredBox(color: C.stage, child: Preview(s, _texture)),
+          child: ColoredBox(
+            color: C.stage,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [Preview(s, _texture), PreviewNote(s)],
+            ),
+          ),
         ),
         ListenableBuilder(
           listenable: s,
@@ -839,6 +818,40 @@ class _EditorPageState extends State<EditorPage>
               ),
             ),
           ],
+        ),
+      );
+    },
+  );
+}
+
+/// What to know about the picture: nothing added yet, or why it cannot be drawn.
+class PreviewNote extends StatelessWidget {
+  const PreviewNote(this.s, {super.key});
+  final Session s;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([s, s.status]),
+    builder: (context, _) {
+      final e = s.status.value.errors.firstOrNull;
+      if (s.isEmpty) {
+        return const IgnorePointer(
+          child: Center(child: Text('Add a clip to begin', style: small)),
+        );
+      }
+      if (e == null) return const SizedBox();
+      return Align(
+        alignment: Alignment.topCenter,
+        child: Container(
+          margin: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: C.raised,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            title(e),
+            style: const TextStyle(fontSize: 12, color: C.danger),
+          ),
         ),
       );
     },

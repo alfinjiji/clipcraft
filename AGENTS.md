@@ -9,7 +9,10 @@ Scope and status: `docs/flutter/PLAN.md`.
   `player` and `export` own native resources. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
   `Session.edit`. The interface never decides editing rules.
-- `app/linux/runner/preview.cc`: shows engine frames as a Flutter texture.
+- `app/lib/platform.dart`: everything that differs between phone and desktop.
+- `app/linux/runner/preview.cc`, `app/android/app/src/main/cpp/preview.cpp`: show engine
+  frames as a Flutter texture.
+- `engine/android.sh`: builds FFmpeg and the engine for Android.
 
 ## Rules
 
@@ -17,6 +20,7 @@ Scope and status: `docs/flutter/PLAN.md`.
 - Preview and export use the same renderer. Never add an effect to only one.
 - Nothing slow on the interface thread, and nothing that waits in the audio callback.
 - Treat media, captions and project files as hostile. Keep the limits.
+- Kotlin called by name from C++ needs `@Keep`; release builds strip it otherwise.
 - No network access. No control in the interface before it works.
 - A new filter, effect, transition or shape goes in the list in `model.rs`, then the shader or
   raster code, then regenerate its picture with the `looks` example.
@@ -28,4 +32,5 @@ cd engine && cargo test                 # needs ffmpeg tools and a Vulkan device
 cd engine && cargo build --release --lib
 cd app && flutter analyze && flutter test   # uses the release engine
 cd app && flutter build linux --release
+engine/android.sh arm64-v8a && cd app && flutter build apk --release --target-platform android-arm64
 ```

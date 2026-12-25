@@ -69,7 +69,8 @@ pub struct Shared {
 pub struct Player {
     pub shared: Arc<Shared>,
     sounds: Sounds,
-    stream: Option<cpal::Stream>,
+    /// Runs only while playing, so an idle app does not keep the sound hardware awake.
+    stream: Mutex<Option<cpal::Stream>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -109,7 +110,6 @@ fn output(shared: Arc<Shared>) -> Option<cpal::Stream> {
             None,
         )
         .ok()?;
-    stream.play().ok()?;
     Some(stream)
 }
 
@@ -136,11 +136,14 @@ impl Player {
             dropped: AtomicU64::new(0),
             render_us: AtomicU64::new(0),
         });
-        let stream = output(shared.clone());
-        shared.clock.device.store(stream.is_some(), SeqCst);
         let s = shared.clone();
-        let thread = std::thread::Builder::new().name("preview".into()).spawn(move || run(s)).ok();
-        Player { shared, sounds, stream, thread }
+        let thread = std::thread::Builder::new().name("preview".into()).spawn(move || {
+            let (s2, r) = (s.clone(), std::panic::AssertUnwindSafe(|| run(s)));
+            if std::panic::catch_unwind(r).is_err() {
+                s2.errors.lock().unwrap().push("The preview stopped. Save and restart ClipCraft".into());
+            }
+        }).ok();
+        Player { shared, sounds, stream: Default::default(), thread }
     }
 
     pub fn set_project(&self, p: Option<Arc<Project>>) {
@@ -151,7 +154,7 @@ impl Player {
         self.shared.wake.notify_one();
     }
     pub fn has_audio_device(&self) -> bool {
-        self.stream.is_some()
+        self.shared.clock.device.load(SeqCst)
     }
     pub fn playing(&self) -> bool {
         self.shared.clock.playing.load(SeqCst)
@@ -168,6 +171,7 @@ impl Player {
         self.shared.clock.set(if at >= end - FLICKS / 60 { 0 } else { at });
         self.shared.dropped.store(0, SeqCst);
         self.shared.shown.store(0, SeqCst);
+        self.start_sound();
         self.shared.clock.playing.store(true, SeqCst);
         self.refresh();
     }
@@ -175,7 +179,22 @@ impl Player {
         let at = self.position();
         self.shared.clock.playing.store(false, SeqCst);
         self.shared.clock.set(at);
+        if let Some(s) = &*self.stream.lock().unwrap() {
+            let _ = s.pause(); // Some devices cannot; they go on playing silence.
+        }
         self.refresh();
+    }
+    /// Reopens the output if it was lost, for example when headphones were unplugged.
+    fn start_sound(&self) {
+        let device = &self.shared.clock.device;
+        let mut stream = self.stream.lock().unwrap();
+        if !device.load(SeqCst) {
+            *stream = None;
+            *stream = output(self.shared.clone());
+        }
+        device.store(stream.as_ref().is_some_and(|s| s.play().is_ok()), SeqCst);
+        // Started late: count from now, not from when play was pressed.
+        self.shared.clock.set(self.shared.clock.sample.load(SeqCst) * SAMPLE);
     }
     pub fn seek(&self, t: Time) {
         self.shared.clock.set(t.clamp(0, MAX_TIME));
@@ -189,7 +208,7 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
-        self.stream = None;
+        *self.stream.lock().unwrap() = None;
         self.shared.wanted.lock().unwrap().quit = true;
         self.shared.wake.notify_one();
         if let Some(t) = self.thread.take() {
