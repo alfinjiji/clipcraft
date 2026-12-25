@@ -160,13 +160,22 @@ fn whole_journey() {
     // Playback advances in step with the wall clock.
     app.call(json!({ "cmd": "quality", "short": 240 }));
     app.call(json!({ "cmd": "seek", "t": FLICKS }));
+    // The first frame waits for the graphics device; playback is judged after that.
+    let shown = |more_than: u64| {
+        let began = Instant::now();
+        while app.0.player.shared.shown.load(std::sync::atomic::Ordering::SeqCst) <= more_than {
+            assert!(began.elapsed() < Duration::from_secs(20), "no frames are drawn");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    shown(0);
     app.call(json!({ "cmd": "play" }));
     std::thread::sleep(Duration::from_millis(1500));
     let s = app.call(json!({ "cmd": "poll" }));
     let t = seconds(s["t"].as_i64().unwrap());
     assert!((2.3..2.7).contains(&t), "{t}");
     assert_eq!(s["errors"], json!([]));
-    assert!(s["shown"].as_u64().unwrap() > 5, "{s}");
+    shown(5); // Counted from the start of playback.
     app.call(json!({ "cmd": "pause" }));
 
     let out = app.1.join("trip.mp4");
