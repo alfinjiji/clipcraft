@@ -97,11 +97,9 @@ In place:
 - Source metadata, including location, is not copied to exports.
 - The Android app asks for no permissions and is left out of cloud backups.
 - Effects flash at most twice a second.
-
 - Damaged media and project files are run through the parsers with the `corrupt` example.
 
-To do: run FFmpeg in a separate low-privilege
-process.
+To do: run FFmpeg in a separate low-privilege process.
 
 ## 7. Testing
 
