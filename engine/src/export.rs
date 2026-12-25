@@ -27,7 +27,7 @@ pub struct Settings {
     pub fps: u32,
     /// "small", "balanced" or "best".
     pub quality: String,
-    /// "h264", "hevc", "gif", "sound" or "picture".
+    /// "h264", "hevc", "hdr" (HEVC in 10 bits, HLG), "gif", "sound" or "picture".
     pub codec: String,
     /// The moment a picture shows.
     #[serde(default)]
@@ -47,7 +47,7 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings,
     if p.duration() == 0 {
         return Err("add a clip before exporting".into());
     }
-    if !(120..=2160).contains(&s.short) || !(1..=120).contains(&s.fps) || !["h264", "hevc", "gif", "sound", "picture"].contains(&s.codec.as_str()) {
+    if !(120..=2160).contains(&s.short) || !(1..=120).contains(&s.fps) || !["h264", "hevc", "hdr", "gif", "sound", "picture"].contains(&s.codec.as_str()) {
         return Err("unsupported export size, frame rate or format".into());
     }
     if s.codec == "gif" && (s.short > 720 || p.duration() > 60 * FLICKS) {
@@ -209,8 +209,9 @@ fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progr
     let step = FLICKS / s.fps as i64;
     let frames = (p.duration() + step - 1) / step;
     progress.total.store(frames as u64, SeqCst);
-    let mut renderer = Renderer::new()?;
+    let mut renderer = Renderer::with(s.codec == "hdr")?;
     let mut pool = FramePool::new(size);
+    pool.keep = s.codec == "hdr";
     pool.studies = studies.clone();
     let (tx, rx) = sync_channel::<Frame>(3);
     let (p2, sounds2, s2, tmp2, prog2) = (p.clone(), sounds.clone(), s.clone(), tmp.to_path_buf(), progress.clone());
@@ -254,19 +255,38 @@ struct VideoOut {
     name: String,
 }
 
+/// Whether an encoder is one of the operating system.
+pub fn system(name: &str) -> bool {
+    ["_mediacodec", "_videotoolbox", "_mf"].iter().any(|e| name.ends_with(e))
+}
+
+const HEVC: &[&str] = &["hevc_nvenc", "hevc_mediacodec", "hevc_videotoolbox", "hevc_mf", "libx265"];
+
+/// Whether an encoder is there that may take ten bits. The one of Windows never does.
+pub fn hdr() -> bool {
+    HEVC.iter().any(|n| !n.ends_with("_mf") && ff::encoder::find_by_name(n).is_some())
+}
+
 fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
-    let hevc = s.codec == "hevc";
+    let hdr = s.codec == "hdr";
+    let hevc = s.codec == "hevc" || hdr;
     // Hardware first; each candidate must really open before it is used.
     let names: &[&str] = if hevc {
-        &["hevc_nvenc", "hevc_mediacodec", "libx265"]
+        HEVC
     } else {
-        &["h264_nvenc", "h264_mediacodec", "libx264", "libopenh264"]
+        &["h264_nvenc", "h264_mediacodec", "h264_videotoolbox", "h264_mf", "libx264", "libopenh264"]
     };
     let mut last = "no video encoder is installed".to_string();
     for name in names {
-        let Some(codec) = ff::encoder::find_by_name(name) else { continue };
-        // Phone encoders reliably take only interleaved chroma.
-        let pixels = if name.ends_with("mediacodec") { ff::format::Pixel::NV12 } else { ff::format::Pixel::YUV420P };
+        let Some(codec) = ff::encoder::find_by_name(name).filter(|_| !(hdr && name.ends_with("_mf"))) else { continue };
+        // The encoders of phones, Macs and Windows reliably take only interleaved chroma.
+        use ff::format::Pixel;
+        let pixels = match (system(name), hdr) {
+            (true, false) => Pixel::NV12,
+            (false, false) => Pixel::YUV420P,
+            (_, true) if *name == "libx265" => Pixel::YUV420P10LE,
+            (_, true) => Pixel::P010LE,
+        };
         let mut v = ff::codec::context::Context::new_with_codec(codec).encoder().video().map_err(err("encoder"))?;
         v.set_width(size.0);
         v.set_height(size.1);
@@ -274,16 +294,19 @@ fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
         v.set_time_base((1, s.fps as i32));
         v.set_frame_rate(Some((s.fps as i32, 1)));
         v.set_gop(s.fps * 2);
-        v.set_colorspace(ff::color::Space::BT709);
+        v.set_colorspace(space(hdr));
         v.set_color_range(ff::color::Range::MPEG);
-        v.set_color_primaries(ff::color::Primaries::BT709);
-        v.set_color_transfer_characteristic(ff::color::TransferCharacteristic::BT709);
+        v.set_color_primaries(if hdr { ff::color::Primaries::BT2020 } else { ff::color::Primaries::BT709 });
+        v.set_color_transfer_characteristic(if hdr { ff::color::TransferCharacteristic::ARIB_STD_B67 } else { ff::color::TransferCharacteristic::BT709 });
         let (crf, bpp) = match s.quality.as_str() {
             "small" => ("27", 0.05),
             "best" => ("17", 0.2),
             _ => ("21", 0.1),
         };
         let mut o = ff::Dictionary::new();
+        if hdr {
+            o.set("profile", "main10");
+        }
         if name.starts_with("libx26") {
             o.set("preset", "veryfast");
             o.set("crf", crf);
@@ -295,6 +318,8 @@ fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
             o.set("rc", "vbr");
             o.set("cq", crf);
         } else {
+            // Without graphics hardware a Mac encodes with its processor.
+            o.set("allow_sw", "1");
             v.set_bit_rate((size.0 as f64 * size.1 as f64 * s.fps as f64 * bpp) as usize);
         }
         unsafe {
@@ -311,7 +336,11 @@ fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
             Err(e) => last = format!("cannot start the video encoder: {e}"),
         }
     }
-    Err(last)
+    Err(if hdr { format!("this device cannot make HDR video; choose HEVC instead ({last})") } else { last })
+}
+
+fn space(hdr: bool) -> ff::color::Space {
+    if hdr { ff::color::Space::BT2020NCL } else { ff::color::Space::BT709 }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -328,31 +357,33 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
     drop(out.write_header_with(o).map_err(err("cannot write the video"))?);
     let bases = [out.stream(0).unwrap().time_base(), out.stream(1).unwrap().time_base()];
 
+    let hdr = s.codec == "hdr";
+    let from = if hdr { ff::format::Pixel::RGBA64LE } else { ff::format::Pixel::RGBA };
     let mut sws = ff::software::scaling::Context::get(
-        ff::format::Pixel::RGBA, size.0, size.1, pixels, size.0, size.1,
+        from, size.0, size.1, pixels, size.0, size.1,
         ff::software::scaling::Flags::BILINEAR | ff::software::scaling::Flags::ACCURATE_RND,
     )
     .map_err(err("encoder"))?;
     unsafe {
-        let c = ffi::sws_getCoefficients(ffi::SWS_CS_ITU709 as i32);
+        let c = ffi::sws_getCoefficients(if hdr { ffi::SWS_CS_BT2020 } else { ffi::SWS_CS_ITU709 } as i32);
         ffi::sws_setColorspaceDetails(sws.as_mut_ptr(), c, 1, c, 0, 0, 1 << 16, 1 << 16);
     }
 
     let pcm = sounds.snapshot();
     let total_samples = frames * (FLICKS / s.fps as i64) / SAMPLE;
-    let mut rgba = ff::frame::Video::new(ff::format::Pixel::RGBA, size.0, size.1);
+    let mut rgba = ff::frame::Video::new(from, size.0, size.1);
 
     let mut n = 0i64;
     for f in rx {
         let stride = rgba.stride(0);
-        for (d, l) in rgba.data_mut(0).chunks_mut(stride).zip(f.data.chunks(size.0 as usize * 4)) {
+        for (d, l) in rgba.data_mut(0).chunks_mut(stride).zip(f.data.chunks(size.0 as usize * if hdr { 8 } else { 4 })) {
             d[..l.len()].copy_from_slice(l);
         }
         let mut yuv = ff::frame::Video::empty();
         sws.run(&rgba, &mut yuv).map_err(err("encoder"))?;
         yuv.set_pts(Some(n));
         yuv.set_color_range(ff::color::Range::MPEG);
-        yuv.set_color_space(ff::color::Space::BT709);
+        yuv.set_color_space(space(hdr));
         video.send_frame(&yuv).map_err(err("the video encoder failed"))?;
         drain(&mut video, &mut out, 0, vtb, bases[0])?;
         n += 1;

@@ -20,11 +20,21 @@ typedef _Call = Pointer<Utf8> Function(Pointer<Utf8>);
 typedef _Init = Pointer<Utf8> Function(Pointer<Utf8>, Pointer<Utf8>);
 
 class NativeEngine implements Engine {
-  /// [library] is only given by tests; the Linux runner links the engine itself.
+  /// Where the engine is; the Linux runner links it itself.
+  static String? get _bundled => switch (Platform.operatingSystem) {
+    'android' => 'libclipcraft_engine.so',
+    'windows' => 'clipcraft_engine.dll',
+    'macos' =>
+      '${File(Platform.resolvedExecutable).parent.parent.path}/Frameworks/libclipcraft_engine.dylib',
+    _ => null,
+  };
+
+  /// [library] is only given by tests.
   NativeEngine(String data, String cache, {String? library}) {
-    final lib = library != null || Platform.isAndroid
-        ? DynamicLibrary.open(library ?? 'libclipcraft_engine.so')
-        : DynamicLibrary.process();
+    final file = library ?? _bundled;
+    final lib = file == null
+        ? DynamicLibrary.process()
+        : DynamicLibrary.open(file);
     _call = lib.lookupFunction<_Call, _Call>('cc_call');
     _free = lib
         .lookupFunction<

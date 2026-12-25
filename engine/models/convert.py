@@ -1,11 +1,11 @@
-"""Converts MediaPipe's selfie segmenter to ONNX: convert.py in.tflite out.onnx
+"""Converts MediaPipe's networks to ONNX: convert.py in.tflite out.onnx
 
-Needs the packages tflite, onnx and numpy. Handles only what that network uses."""
+Needs the packages tflite, onnx and numpy. Handles only what these networks use."""
 import sys, numpy as np, onnx, tflite
 from onnx import helper as h, numpy_helper as nh, TensorProto as T
 m = tflite.Model.GetRootAsModel(open(sys.argv[1], 'rb').read(), 0); g = m.Subgraphs(0)
 ops = {v: k for k, v in vars(tflite.BuiltinOperator).items() if isinstance(v, int)}
-nodes, inits, const = [], [], {}
+nodes, inits, const, flat = [], [], {}, set()
 def data(i):
     t = g.Tensors(i); b = m.Buffers(t.Buffer()).DataAsNumpy()
     if isinstance(b, int) or len(b) == 0: return None
@@ -46,6 +46,20 @@ for k in range(g.OperatorsLength()):
     elif n in ('ADD', 'MUL'):
         q = opt(o, tflite.AddOptions if n == 'ADD' else tflite.MulOptions); a, f = act(q.FusedActivationFunction(), name)
         nodes.append(h.make_node(n.title(), [inp(i) for i in I], [a])); f()
+    elif n == 'PRELU':
+        nodes.append(h.make_node('PRelu', [inp(I[0]), w(f'p{k}', val(I[1]).reshape(-1, 1, 1))], [name]))
+    elif n == 'MAX_POOL_2D':
+        q = opt(o, tflite.Pool2DOptions)
+        nodes.append(h.make_node('MaxPool', [inp(I[0])], [name], kernel_shape=[q.FilterHeight(), q.FilterWidth()],
+            strides=[q.StrideH(), q.StrideW()], auto_pad='VALID' if q.Padding() else 'SAME_UPPER'))
+    elif n == 'PAD':
+        p = val(I[1])[[0, 3, 1, 2]]
+        inits.append(nh.from_array(np.concatenate([p[:, 0], p[:, 1]]).astype(np.int64), f'pad{k}'))
+        nodes.append(h.make_node('Pad', [inp(I[0]), f'pad{k}'], [name]))
+    elif n == 'RESHAPE':  # keeps the original order of values
+        inits.append(nh.from_array(np.array(g.Tensors(out).ShapeAsNumpy(), np.int64), f'shape{k}'))
+        nodes.append(h.make_node('Transpose', [inp(I[0])], [name + 'n'], perm=[0, 2, 3, 1]))
+        nodes.append(h.make_node('Reshape', [name + 'n', f'shape{k}'], [name])); flat.add(out)
     elif n == 'RELU': nodes.append(h.make_node('Relu', [inp(I[0])], [name]))
     elif n == 'LOGISTIC': nodes.append(h.make_node('Sigmoid', [inp(I[0])], [name]))
     elif n == 'HARD_SWISH':
@@ -62,7 +76,10 @@ for k in range(g.OperatorsLength()):
         k_ = val(I[1])
         nodes.append(h.make_node('ConvTranspose', [inp(I[0]), w(f'w{k}', k_.transpose(3, 0, 1, 2)), w(f'b{k}', val(I[2]).reshape(-1))], [name], strides=[2, 2]))
     else: raise SystemExit(n)
-si, so = g.Tensors(g.Inputs(0)).ShapeAsNumpy(), g.Tensors(g.Outputs(0)).ShapeAsNumpy()
-v = lambda i, s: h.make_tensor_value_info(f't{i}', T.FLOAT, [int(s[0]), int(s[3]), int(s[1]), int(s[2])])
-mod = h.make_model(h.make_graph(nodes, 'selfie', [v(g.Inputs(0), si)], [v(g.Outputs(0), so)], inits), opset_imports=[h.make_opsetid('', 13)], ir_version=8)
+def v(i):
+    s = [int(x) for x in g.Tensors(i).ShapeAsNumpy()]
+    if len(s) == 2: s = [s[0], 1, 1, s[1]]
+    return h.make_tensor_value_info(f't{i}', T.FLOAT, s if i in flat else [s[0], s[3], s[1], s[2]])
+graph = h.make_graph(nodes, 'net', [v(g.Inputs(0))], [v(g.Outputs(i)) for i in range(g.OutputsLength())], inits)
+mod = h.make_model(graph, opset_imports=[h.make_opsetid('', 13)], ir_version=8)
 onnx.checker.check_model(mod); onnx.save(mod, sys.argv[2])

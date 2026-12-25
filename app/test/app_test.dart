@@ -1,5 +1,6 @@
 // Drives the real interface and the real engine together.
 // Build the engine first: cargo build --release --lib (in ../engine).
+import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 
 import 'package:clipcraft/engine.dart';
@@ -43,7 +44,7 @@ Future<void> start(WidgetTester t, Size size) async {
 /// Waits, in real time, for background work in the engine.
 Future<void> until(WidgetTester t, bool Function() done) async {
   for (var i = 0; !done(); i++) {
-    expect(i < 300, isTrue, reason: 'the engine did not answer');
+    expect(i < 1200, isTrue, reason: 'the engine did not answer');
     await t.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
     await pump(t);
   }
@@ -71,19 +72,47 @@ void main() {
       ]);
       expect(r.exitCode, 0, reason: '${r.stderr}');
     }
+    if (Platform.isWindows) {
+      // The app has these beside its program, where Windows looks. The test program is
+      // elsewhere, so they are loaded first, each after those it needs.
+      final files = [
+        for (final f in Directory(r'windows\engine').absolute.listSync())
+          f.path,
+      ];
+      for (final part in [
+        'libwinpthread',
+        'libgcc_s',
+        'libstdc++',
+        'avutil',
+        'swresample',
+        'swscale',
+        'avcodec',
+        'avformat',
+      ]) {
+        DynamicLibrary.open(
+          files.firstWhere((f) => f.split(r'\').last.startsWith(part)),
+        );
+      }
+    }
     s = Session(
       NativeEngine(
         '${dir.path}/data',
         '${dir.path}/cache',
-        library: File('../engine/target/release/libclipcraft_engine.so')
-            .absolute
-            .path,
+        library: File(switch (Platform.operatingSystem) {
+          'windows' => r'windows\engine\clipcraft_engine.dll',
+          'macos' => '../engine/target/release/libclipcraft_engine.dylib',
+          _ => '../engine/target/release/libclipcraft_engine.so',
+        }).absolute.path,
       ),
     );
   });
   tearDownAll(() {
     s.dispose();
-    dir.deleteSync(recursive: true);
+    try {
+      dir.deleteSync(recursive: true);
+    } on FileSystemException {
+      // Windows refuses while the engine still has a file open.
+    }
   });
 
   for (final (name, size) in [
@@ -583,6 +612,46 @@ void main() {
     await t.drag(dialOf('Bass'), const Offset(40, 0));
     await pump(t);
     expect((s.clip!.props['eq'] as List).first, greaterThan(0));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('desktop: faces, turning, languages and HDR', (t) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Filters').first);
+    await tapOn(t, find.text('Face'));
+    await t.drag(dialOf('Bigger eyes'), const Offset(40, 0));
+    await pump(t);
+    expect((s.clip!.props['face'] as List)[1], greaterThan(0));
+    await t.ensureVisible(find.text('Reset'));
+    await tapOn(t, find.text('Reset'));
+    expect(s.clip!.props['face'], everyElement(0));
+
+    // A language that needs its file asks for it; a wrong file is refused.
+    await tapOn(t, find.text('Captions'));
+    if ((s.options['more_speech'] as List).contains('ml')) {
+      spoken.value = 'ml';
+      await pump(t);
+      expect(find.text('Add the Malayalam file'), findsOne);
+      s.addLanguage('${dir.path}/one.mp4');
+      await until(t, () => !s.adding.value);
+      expect(s.adding.value, isFalse);
+      expect(find.text('Add the Malayalam file'), findsOne);
+      spoken.value = '';
+      await pump(t);
+      expect(find.textContaining('Write captions'), findsOne);
+    }
+
+    await tapOn(t, find.text('Export'));
+    // Windows cannot make it, so it must not be offered there.
+    expect(s.options['hdr'], !Platform.isWindows);
+    expect(find.text('HDR'), Platform.isWindows ? findsNothing : findsOne);
+    if (!Platform.isWindows) await tapOn(t, find.text('HDR'));
+    expect(find.text('Export video'), findsOne);
+    await tapOn(t, tip('Close'));
     expect(t.takeException(), isNull);
   });
 

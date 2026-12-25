@@ -4,22 +4,11 @@
 # Needs ANDROID_HOME with NDK 28.2, make, curl, cmake, ninja and the matching Rust targets.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION=6.1.7 # Take the newest 6.1 patch release: it reads untrusted files.
-SHA=c04e4d8bce99c05fa039355ec2789eeb7a4dbf2f9ba37669081df6b16412889b
+. ./ffmpeg.sh
 API=29
 NDK="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
 BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-WORK="$PWD/target/ffmpeg-$VERSION"
 JNI="$PWD/../app/android/app/src/main/jniLibs"
-LIBS="avutil swresample swscale avcodec avformat"
-mkdir -p "$WORK"
-
-if [ ! -d "$WORK/src" ]; then
-  curl -sSfL "https://codeload.github.com/FFmpeg/FFmpeg/tar.gz/refs/tags/n$VERSION" -o "$WORK/src.tgz"
-  echo "$SHA  $WORK/src.tgz" | sha256sum -c -
-  mkdir "$WORK/part" && tar xzf "$WORK/src.tgz" -C "$WORK/part" --strip-components=1
-  mv "$WORK/part" "$WORK/src"
-fi
 
 for abi in "${@:-arm64-v8a}"; do
   case $abi in
@@ -33,12 +22,8 @@ for abi in "${@:-arm64-v8a}"; do
     "$WORK/src/configure" --prefix="$out" --target-os=android --enable-cross-compile \
       "${arch[@]}" --cc="$BIN/$triple$API-clang" --cxx="$BIN/$triple$API-clang++" \
       --ar="$BIN/llvm-ar" --nm="$BIN/llvm-nm" --ranlib="$BIN/llvm-ranlib" --strip="$BIN/llvm-strip" \
-      --enable-shared --disable-static --enable-pic --enable-jni --enable-mediacodec \
-      --disable-programs --disable-doc --disable-debug --disable-autodetect --enable-zlib \
-      --disable-network --disable-avdevice --disable-avfilter --disable-postproc \
-      --disable-protocols --enable-protocol=file \
-      --disable-encoders --enable-encoder=aac,h264_mediacodec,hevc_mediacodec \
-      --disable-muxers --enable-muxer=mp4,mov > configure.log
+      "${PARTS[@]}" --enable-jni --enable-mediacodec \
+      --enable-encoder=aac,h264_mediacodec,hevc_mediacodec > configure.log
     make -j"$(nproc)" install > make.log 2>&1 || { tail -30 make.log; exit 1; }
     cd - > /dev/null
   fi

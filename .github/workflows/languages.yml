@@ -1,0 +1,54 @@
+name: Caption languages
+# Makes the files for languages that the built-in speech model writes badly, and publishes them
+# once as their own release. The app accepts only these exact files; the sums are in speech.rs.
+on:
+  push:
+    branches: [main]
+    paths: [engine/models/language.py, .github/workflows/languages.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: languages
+env:
+  TAG: languages-1
+jobs:
+  make:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write # the release
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Make and check
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then echo "Already published."; exit 0; fi
+          python3 -m venv venv
+          venv/bin/pip install --quiet numpy==2.5.5
+          get() { curl -sSfL --retry 4 "https://huggingface.co/$1" -o "$2"; }
+          plain=ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
+          get $plain/ggml-small-q5_1.bin small.bin
+          get sanchit-gandhi/whisper-small-hi/resolve/ed47324b1a2a8da5f5d142f26677b76bd4eaba97/model.safetensors hi.safetensors
+          get vrclc/Whisper-small-Malayalam/resolve/1cbdfda14b7f2f237fc5044f63a49754aa1c1374/model.safetensors ml.safetensors
+          mkdir dist
+          for l in hi ml; do venv/bin/python engine/models/language.py $l.safetensors small.bin dist/clipcraft-captions-$l.bin; done
+          cd dist
+          for l in hi ml; do
+            grep -q "\"$(sha256sum clipcraft-captions-$l.bin | cut -d' ' -f1)\"" ../engine/src/speech.rs || { echo "The $l file is not the expected one."; exit 1; }
+          done
+          sha256sum -- * > SHA256SUMS
+      - name: Publish
+        run: |
+          [ -d dist ] || exit 0
+          gh release create "$TAG" --latest=false --title "Caption languages" --notes-file - dist/* <<'EOF'
+          Extra files for writing captions from speech. Download the one you need, then in ClipCraft
+          open Captions, choose the language and press "Add the ... file". This is needed once.
+
+          - `clipcraft-captions-hi.bin`: Hindi, from [whisper-small-hi](https://huggingface.co/sanchit-gandhi/whisper-small-hi) by Sanchit Gandhi
+          - `clipcraft-captions-ml.bin`: Malayalam, from [Whisper-small-Malayalam](https://huggingface.co/vrclc/Whisper-small-Malayalam) by the Virtual Resource Centre for Language Computing
+
+          Both build on Whisper by OpenAI and are under the Apache License 2.0. ClipCraft only changed
+          their format and made them smaller.
+          EOF

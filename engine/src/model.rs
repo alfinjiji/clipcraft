@@ -212,6 +212,8 @@ pub struct Props {
     pub volume: f32,
     /// Removes steady background noise from speech.
     pub denoise: bool,
+    /// Reshapes faces: slimmer, bigger eyes, smaller nose, shorter chin, smile; 0 leaves them.
+    pub face: [f32; 5],
     /// Bass, middle and treble: 1 is much louder, -1 much quieter.
     pub eq: [f32; 3],
     /// Changes how the sound is heard; one of `VOICES`.
@@ -291,6 +293,7 @@ impl Default for Props {
             blend: "normal".into(),
             volume: 1.0,
             denoise: false,
+            face: [0.0; 5],
             eq: [0.0; 3],
             voice: "none".into(),
             keep_pitch: true,
@@ -410,6 +413,9 @@ impl Props {
         }
         for v in self.mixer.iter().flatten() {
             check("colour mixer", *v, -1.0, 1.0)?;
+        }
+        for v in self.face {
+            check("face", v, -1.0, 1.0)?;
         }
         for v in self.eq {
             check("equaliser", v, -1.0, 1.0)?;

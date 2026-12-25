@@ -26,6 +26,10 @@ jobs:
           flutter analyze
           flutter test
           flutter build linux --release
+  desktop:
+    # Not twice for a pull request: Macs are scarce.
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/desktop.yml
   android:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

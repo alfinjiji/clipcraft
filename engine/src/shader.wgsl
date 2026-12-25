@@ -1,4 +1,12 @@
 // All colours are gamma-encoded sRGB; layers are premultiplied.
+// In HDR, 1 is ordinary white and light goes up to about 2.06.
+const DEEP: bool = false; // render.rs turns this on
+
+// How far a colour is beyond white. Colours are changed without that and get it back after.
+fn beyond(c: vec3f) -> f32 {
+  if (!DEEP) { return 1.0; }
+  return max(1.0, max(c.r, max(c.g, c.b)));
+}
 
 struct Vs { @builtin(position) pos: vec4f, @location(0) uv: vec2f }
 
@@ -21,8 +29,9 @@ struct Layer {
   look: vec4f,    // steadied view: a, b, x, y in picture heights
   more: vec4f,    // sharpen, smooth skin, 1 = colours are mixed, 1 = curves
   place: vec4f,   // mask centre x, y, cos, sin
-  mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta; first w: strength of the look
+  mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta; w: strength of the look, number of warps
   curves: array<vec4f, 5>, // what 0, 1/4, 1/2, 3/4, 1 become, for red, green, blue and all light
+  warps: array<vec4f, 78>, // in pairs: centre, reach, growth; shift. In picture heights
 }
 @group(0) @binding(0) var<uniform> u: Layer;
 @group(0) @binding(1) var smp: sampler;
@@ -44,12 +53,25 @@ fn person(uv: vec2f) -> f32 {
   return sum / 9.0;
 }
 
+// Where to look so that parts of a face seem moved. `face.rs` checks that this never folds.
+fn reshaped(q: vec2f) -> vec2f {
+  var out = q;
+  let n = i32(u.mixer[1].w);
+  for (var i = 0; i < n; i++) {
+    let w = u.warps[i * 2];
+    let d = (q - w.xy) / w.z;
+    let k = max(1.0 - dot(d, d), 0.0);
+    out -= (u.warps[i * 2 + 1].xy + w.w * (q - w.xy)) * k * k;
+  }
+  return out;
+}
+
 fn fetch(uv_in: vec2f) -> vec4f {
   var uv = clamp(uv_in, u.crop.xy, 1.0 - u.crop.zw);
   uv = select(uv, 1.0 - uv, u.flip.xy > vec2f(0.5));
   let q = (uv - 0.5) * vec2f(u.canvas.w, 1.0);
-  uv = vec2f(u.look.x * q.x - u.look.y * q.y + u.look.z, u.look.y * q.x + u.look.x * q.y + u.look.w)
-    / vec2f(u.canvas.w, 1.0) + 0.5;
+  let seen = vec2f(u.look.x * q.x - u.look.y * q.y + u.look.z, u.look.y * q.x + u.look.x * q.y + u.look.w);
+  uv = reshaped(seen) / vec2f(u.canvas.w, 1.0) + 0.5;
   let there = select(1.0, smoothstep(0.4, 0.75, person(uv)), u.key.w > 0.5);
   let turns = i32(u.rot.z);
   if (turns == 1) { uv = vec2f(uv.y, 1.0 - uv.x); }
@@ -98,7 +120,7 @@ fn effect_sample(uv0: vec2f) -> vec4f {
         let s = fetch(uv + vec2f(cos(an) / aspect, sin(an)) * r).rgb;
         soft += max(s - 0.45, vec3f(0.0)) * 1.8 / 24.0;
       }
-      return vec4f(min(1.0 - (1.0 - base.rgb) * (1.0 - soft * a * 1.6 * base.a), vec3f(base.a)), base.a);
+      return vec4f(max(base.rgb, min(1.0 - (1.0 - base.rgb) * (1.0 - soft * a * 1.6 * base.a), vec3f(base.a))), base.a);
     }
     case 13 { // zoom blur
       var sum = vec4f(0.0);
@@ -302,10 +324,12 @@ fn mask_alpha(uv: vec2f) -> f32 {
     // A fixed part of the picture, so preview and export agree.
     let e = vec2f(min(u.canvas.x, u.canvas.y) / 900.0) / (u.rect.zw * 2.0);
     let near = fetch(uv + vec2f(e.x, 0.0)) + fetch(uv - vec2f(e.x, 0.0)) + fetch(uv + vec2f(0.0, e.y)) + fetch(uv - vec2f(0.0, e.y));
-    s = vec4f(clamp(s.rgb + (s.rgb - near.rgb / 4.0) * u.more.x * 2.5, vec3f(0.0), vec3f(s.a)), s.a);
+    s = vec4f(clamp(s.rgb + (s.rgb - near.rgb / 4.0) * u.more.x * 2.5, vec3f(0.0), vec3f(s.a * select(1.0, 2.06, DEEP))), s.a);
   }
   var a = s.a;
   var c = s.rgb / max(a, 0.0001);
+  let light = beyond(c);
+  c /= light;
 
   if (u.adj2.w >= 0.0) {
     let cc = c - dot(c, LUMA);
@@ -362,7 +386,7 @@ fn mask_alpha(uv: vec2f) -> f32 {
   c += (hash(floor(in.uv * u.canvas.xy) + fract(t * 7.13) * 911.0) - 0.5) * u.adj2.x * 0.4;
 
   a *= edge * mask_alpha(uv) * u.rot.w;
-  return vec4f(clamp(c, vec3f(0.0), vec3f(1.0)) * a, a);
+  return vec4f(clamp(c, vec3f(0.0), vec3f(1.0)) * light * a, a);
 }
 
 struct Blur { step: vec4f }  // texel step x, y
@@ -474,5 +498,21 @@ fn blend(b0: vec3f, s: vec3f) -> vec3f {
   if (m.a.x < -0.5) { top = textureSampleLevel(src, smp, in.uv, 0.0); } else { top = transition(in.uv); }
   if (i32(m.a.z) == 0) { return vec4f(top.rgb + under * (1.0 - top.a), 1.0); }
   let s = top.rgb / max(top.a, 0.0001);
-  return vec4f(mix(under, blend(under, s), top.a), 1.0);
+  let a = beyond(under);
+  let b = beyond(s);
+  return vec4f(mix(under, blend(under / a, s / b) * max(a, b), top.a), 1.0);
+}
+
+// BT.2020 colours in hybrid log-gamma, for a display of 1000 nits with white at 203.
+@fragment fn fs_hlg(in: Vs) -> @location(0) vec4f {
+  let e = textureSampleLevel(src, smp, in.uv, 0.0).rgb;
+  let c = pow(max(e, vec3f(0.0)), vec3f(2.2)) * 0.203;
+  let d = vec3f(
+    dot(c, vec3f(0.6274, 0.3293, 0.0433)),
+    dot(c, vec3f(0.0691, 0.9195, 0.0114)),
+    dot(c, vec3f(0.0164, 0.0880, 0.8956)));
+  let y = max(dot(d, vec3f(0.2627, 0.678, 0.0593)), 0.000001);
+  let l = clamp(d * pow(y, -1.0 / 6.0), vec3f(0.0), vec3f(1.0));
+  let high = 0.17883277 * log(max(12.0 * l - 0.28466892, vec3f(0.0001))) + 0.55991073;
+  return vec4f(clamp(select(high, sqrt(3.0 * l), l <= vec3f(1.0 / 12.0)), vec3f(0.0), vec3f(1.0)), 1.0);
 }

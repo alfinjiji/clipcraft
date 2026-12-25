@@ -362,7 +362,7 @@ fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time
 /// What `PasteLook` carries over.
 const LOOK: &[&str] = &[
     "opacity", "blend", "brightness", "contrast", "saturation", "temperature", "tint", "highlights", "shadows", "vignette", "grain",
-    "sharpen", "smooth", "mixer", "curves", "filter", "filter_amount", "lut", "lut_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
+    "sharpen", "smooth", "face", "mixer", "curves", "filter", "filter_amount", "lut", "lut_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
     "mask_feather", "mask_invert", "mask_x", "mask_y", "mask_rotation", "chroma", "chroma_color", "chroma_range", "anim_in",
     "anim_in_time", "anim_out", "anim_out_time", "anim_loop",
 ];

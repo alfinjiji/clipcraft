@@ -57,7 +57,7 @@ enum Command {
     /// Looks for people in a clip; answers with a `subject` event.
     FindSubject { clip: String },
     /// Makes a clip move with what is beneath it at `at`; answers with a `keys` event.
-    FollowObject { clip: String, at: Time, #[serde(default)] resize: bool },
+    FollowObject { clip: String, at: Time, #[serde(default)] resize: bool, #[serde(default)] turn: bool },
     /// Lowers a sound while others play; answers with a `keys` event.
     MakeWay { clip: String },
     /// Looks for stretches without speech; answers with a `found` event.
@@ -76,6 +76,9 @@ enum Command {
     /// Writes captions for one clip, or for everything; answers with a `speech` event.
     Transcribe { #[serde(default)] clip: Option<String>, #[serde(default)] language: Option<String> },
     StopTranscribing,
+    /// Keeps the file for one more spoken language; answers with a `language` event.
+    AddLanguage { path: String },
+    RemoveLanguage { language: String },
     /// Starts the microphone and, if there is something to play, playback.
     Record { silent: bool },
     StopRecording { #[serde(default)] discard: bool },
@@ -620,8 +623,8 @@ impl Engine {
                 in_background(move || {
                     let gone = || halt.load(SeqCst) || me.open_project().is_none_or(|n| n.id != p.id);
                     let r = match c {
-                        Command::FollowObject { at, resize, .. } => {
-                            let r = crate::follow::keys(&p, &target, at, resize, &me.studies, &gone, &|x| *me.studying.lock().unwrap() = Some(x));
+                        Command::FollowObject { at, resize, turn, .. } => {
+                            let r = crate::follow::keys(&p, &target, at, resize, turn, &me.studies, &gone, &|x| *me.studying.lock().unwrap() = Some(x));
                             *me.studying.lock().unwrap() = None;
                             r
                         }
@@ -848,7 +851,7 @@ impl Engine {
                         .try_for_each(|a| me.load_audio(a))
                         .and_then(|_| {
                             let sound = crate::speech::hear(&p, &me.sounds.snapshot(), from, &job.stop);
-                            crate::speech::listen(&sound, language.as_deref(), job.stop.clone(), move |x| *heard.progress.lock().unwrap() = x)
+                            crate::speech::listen(&sound, language.as_deref(), &me.data.join("speech"), job.stop.clone(), Arc::new(move |x| *heard.progress.lock().unwrap() = x))
                         });
                     let mut inner = me.inner.lock().unwrap();
                     // Closed or cancelled meanwhile: nobody is waiting.
@@ -865,8 +868,31 @@ impl Engine {
                 });
                 Value::Null
             }
+            Command::AddLanguage { path } => {
+                let me = self.clone();
+                in_background(move || {
+                    let r = crate::speech::add(&me.data.join("speech"), Path::new(&path));
+                    // On a phone the chosen file is a copy made for this.
+                    if Path::new(&path).starts_with(me.data.join("media")) {
+                        let _ = std::fs::remove_file(&path);
+                    }
+                    me.event(match r {
+                        Ok(l) => json!({ "type": "language", "added": l }),
+                        Err(e) => json!({ "type": "language", "error": e }),
+                    });
+                });
+                Value::Null
+            }
+            Command::RemoveLanguage { language } => {
+                if inner.transcript.is_some() {
+                    return Err("wait until the captions are written".into());
+                }
+                crate::speech::remove(&self.data.join("speech"), &language)?;
+                Value::Null
+            }
             Command::StopTranscribing => {
-                if let Some(t) = &inner.transcript {
+                // The model ends its current step first, unseen; see `listen`.
+                if let Some(t) = inner.transcript.take() {
                     t.stop.store(true, SeqCst);
                 }
                 Value::Null
@@ -920,12 +946,15 @@ impl Engine {
                 }
                 made?.unwrap_or_else(|| Self::state(ed, None))
             }
-            Command::Options => json!({
-                "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
-                "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "voices": VOICES, "music": crate::music::names(), "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
-                "speech": if crate::speech::available() { crate::speech::LANGUAGES } else { &[] }, "fonts": crate::raster::font_families(),
-                "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(),
-            }),
+            Command::Options => {
+                let (speech, more) = crate::speech::languages(&self.data.join("speech"));
+                json!({
+                    "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
+                    "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "voices": VOICES, "music": crate::music::names(), "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
+                    "speech": speech, "more_speech": more, "added_speech": crate::speech::added(&self.data.join("speech")), "fonts": crate::raster::font_families(),
+                    "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(), "hdr": export::hdr(),
+                })
+            }
         })
     }
 
@@ -1026,7 +1055,7 @@ impl Engine {
 fn in_background(work: impl FnOnce() + Send + 'static) {
     std::thread::spawn(move || {
         // SAFETY: plain numbers; on Linux and Android 0 means the calling thread. Failing is harmless.
-        #[cfg(unix)]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         unsafe {
             libc::setpriority(libc::PRIO_PROCESS, 0, 5)
         };

@@ -34,6 +34,8 @@ pub struct Image {
     pub width: u32,
     pub height: u32,
     pub quarter_turns: u32,
+    /// Sixteen-bit floats, where more than 1 is brighter than white, instead of bytes.
+    pub deep: bool,
     pub data: Vec<u8>,
 }
 
@@ -41,7 +43,7 @@ impl Image {
     pub fn new(width: u32, height: u32, quarter_turns: u32, data: Vec<u8>) -> Self {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         debug_assert_eq!(data.len(), (width * height * 4) as usize);
-        Image { id: NEXT.fetch_add(1, Ordering::Relaxed), width, height, quarter_turns, data }
+        Image { id: NEXT.fetch_add(1, Ordering::Relaxed), width, height, quarter_turns, deep: false, data }
     }
 
     pub fn upright(self) -> Self {
@@ -183,6 +185,8 @@ pub struct VideoDecoder {
     bound: (u32, u32),
     scaler: Option<(ff::software::scaling::Context, ff::format::Pixel, u32, u32)>,
     hdr: Option<Hdr>,
+    /// Keeps light brighter than white. Only for HDR exports.
+    pub keep: bool,
     /// Decoded but not yet displayed frame (the first one after the current time).
     next: Option<(Time, ff::frame::Video)>,
     current: Option<(Time, Arc<Image>)>,
@@ -217,7 +221,7 @@ impl VideoDecoder {
         Ok(VideoDecoder {
             input, stream, base, start, decoder, turns, source,
             bound: (max_w.max(2), max_h.max(2)),
-            scaler: None, hdr: None, next: None, current: None, draining: false, ended: false,
+            scaler: None, hdr: None, keep: false, next: None, current: None, draining: false, ended: false,
             back: VecDeque::new(),
         })
     }
@@ -347,7 +351,7 @@ impl VideoDecoder {
             let k = (bw as f64 / w as f64).max(bh as f64 / h as f64).min(1.0);
             let even = |v: u32| (((v as f64 * k) / 2.0).round() as u32 * 2).max(2);
             let (ow, oh) = if k >= 1.0 { (w, h) } else { (even(w), even(h)) };
-            let hdr = Hdr::of(f);
+            let hdr = Hdr::of(f, self.keep);
             let to = if hdr.is_some() { Pixel::RGB48LE } else { Pixel::RGBA };
             let mut ctx = Context::get(fmt, w, h, to, ow, oh, Flags::BILINEAR | Flags::ACCURATE_RND)
                 .map_err(err("cannot convert this picture format"))?;
@@ -371,7 +375,8 @@ impl VideoDecoder {
         let mut out = ff::frame::Video::empty();
         self.scaler.as_mut().unwrap().0.run(f, &mut out).map_err(err("cannot convert the picture"))?;
         let (ow, oh, stride) = (out.width() as usize, out.height() as usize, out.stride(0));
-        let mut data = Vec::with_capacity(ow * oh * 4);
+        let deep = self.hdr.as_ref().is_some_and(|h| h.deep.is_some());
+        let mut data = Vec::with_capacity(ow * oh * if deep { 8 } else { 4 });
         for row in out.data(0).chunks(stride).take(oh) {
             match &self.hdr {
                 Some(hdr) => hdr.map(&row[..ow * 6], &mut data),
@@ -380,6 +385,9 @@ impl VideoDecoder {
         }
         if has_alpha(fmt) {
             premultiply(&mut data);
+        }
+        if deep {
+            return Ok(Image { deep, data, ..Image::new(ow as u32, oh as u32, turns, vec![0; ow * oh * 4]) });
         }
         Ok(Image::new(ow as u32, oh as u32, turns, data))
     }
@@ -392,12 +400,24 @@ struct Hdr {
     light: Vec<f32>,
     hlg: bool,
     encode: Vec<u8>,
+    /// Encoded light up to `PEAK` as 16-bit floats, when nothing is to be compressed.
+    deep: Option<Vec<[u8; 2]>>,
+}
+
+/// Brightest light in an HDR video, 1 being ordinary white: 1000 nits.
+pub const PEAK: f32 = 1000.0 / 203.0;
+
+/// The bits of a 16-bit float for 0..65504.
+fn half(v: f32) -> u16 {
+    let b = v.to_bits();
+    let e = (b >> 23) as i32 - 112;
+    if e <= 0 { (v * 16_777_216.0) as u16 } else { ((e << 10) as u32 + (b >> 13 & 0x3ff)) as u16 }
 }
 
 impl Hdr {
     const WHITE: f32 = 203.0; // nits, ITU-R BT.2408
 
-    fn of(f: &ff::frame::Video) -> Option<Hdr> {
+    fn of(f: &ff::frame::Video, keep: bool) -> Option<Hdr> {
         use ffi::AVColorTransferCharacteristic::*;
         let hlg = match unsafe { (*f.as_ptr()).color_trc } {
             AVCOL_TRC_SMPTE2084 => false,
@@ -416,7 +436,8 @@ impl Hdr {
             })
             .collect();
         let encode = (0..4096).map(|i| ((i as f32 / 4095.0).powf(2.0 / 2.2) * 255.0).round() as u8).collect();
-        Some(Hdr { light, hlg, encode })
+        let deep = keep.then(|| (0..4096).map(|i| half(((i as f32 / 4095.0).powi(2) * PEAK).powf(1.0 / 2.2)).to_le_bytes()).collect());
+        Some(Hdr { light, hlg, encode, deep })
     }
 
     fn map(&self, row: &[u8], out: &mut Vec<u8>) {
@@ -435,6 +456,12 @@ impl Hdr {
                 -0.0182 * r - 0.1006 * g + 1.1187 * b,
             ];
             let top = c[0].max(c[1]).max(c[2]);
+            if let Some(deep) = &self.deep {
+                let k = (PEAK / top.max(PEAK)) / PEAK;
+                out.extend(c.iter().flat_map(|x| deep[((x * k).clamp(0.0, 1.0).sqrt() * 4095.0) as usize]));
+                out.extend(half(1.0).to_le_bytes());
+                continue;
+            }
             const KNEE: f32 = 0.7;
             let k = if top > KNEE { (KNEE + (1.0 - KNEE) * (1.0 - (-(top - KNEE) / (1.0 - KNEE) * 0.5).exp())) / top } else { 1.0 };
             out.extend(c.map(|x| self.encode[((x * k).clamp(0.0, 1.0).sqrt() * 4095.0) as usize]));
@@ -484,6 +511,8 @@ pub struct FramePool {
     pub studies: crate::study::Studies,
     /// Folder of light stand-ins for heavy files. Never set for exports.
     pub proxies: Option<PathBuf>,
+    /// Keeps light brighter than white. Only for HDR exports.
+    pub keep: bool,
     stills: HashMap<String, (u64, Arc<Image>)>,
     bound: (u32, u32),
     tick: u64,
@@ -492,13 +521,13 @@ pub struct FramePool {
 const MAX_WORKERS: usize = 10;
 const MAX_STILLS: usize = 24;
 
-fn worker(path: String, bound: (u32, u32), rx: Receiver<Request>) {
+fn worker(path: String, bound: (u32, u32), keep: bool, rx: Receiver<Request>) {
     let mut dec: Option<Res<VideoDecoder>> = None;
     let mut ready: Option<(Time, Res<Arc<Image>>)> = None;
     let mut queued: Option<Request> = None;
     loop {
         let Some(rq) = queued.take().or_else(|| rx.recv().ok()) else { return };
-        let d = dec.get_or_insert_with(|| VideoDecoder::open(&path, bound.0, bound.1));
+        let d = dec.get_or_insert_with(|| VideoDecoder::open(&path, bound.0, bound.1).map(|d| VideoDecoder { keep, ..d }));
         let mut get = |t| d.as_mut().map_err(|e| e.clone()).and_then(|d| d.frame_at(t));
         match rq.reply {
             Some(reply) => {
@@ -521,7 +550,7 @@ fn worker(path: String, bound: (u32, u32), rx: Receiver<Request>) {
 
 impl FramePool {
     pub fn new(bound: (u32, u32)) -> Self {
-        FramePool { workers: HashMap::new(), studies: Default::default(), proxies: None, stills: HashMap::new(), bound, tick: 0 }
+        FramePool { workers: HashMap::new(), studies: Default::default(), proxies: None, keep: false, stills: HashMap::new(), bound, tick: 0 }
     }
     pub fn set_bound(&mut self, bound: (u32, u32)) {
         if bound != self.bound {
@@ -541,10 +570,10 @@ impl FramePool {
         self.tick += 1;
         let path = self.path(a);
         let key = (clip.to_string(), path.clone());
-        let bound = self.bound;
+        let (bound, keep) = (self.bound, self.keep);
         let w = self.workers.entry(key).or_insert_with(|| {
             let (tx, rx) = channel();
-            std::thread::Builder::new().name("decode".into()).spawn(move || worker(path, bound, rx)).ok();
+            std::thread::Builder::new().name("decode".into()).spawn(move || worker(path, bound, keep, rx)).ok();
             Worker { tx, used: 0 }
         });
         w.used = self.tick;
@@ -563,7 +592,7 @@ impl FramePool {
                 *used = self.tick;
                 return Pending::Ready(Ok(img.clone()));
             }
-            let r = VideoDecoder::open(&a.path, self.bound.0, self.bound.1).and_then(|mut d| d.frame_at(0));
+            let r = VideoDecoder::open(&a.path, self.bound.0, self.bound.1).and_then(|d| VideoDecoder { keep: self.keep, ..d }.frame_at(0));
             if let Ok(img) = &r {
                 self.stills.insert(a.id.clone(), (self.tick, img.clone()));
                 if self.stills.len() > MAX_STILLS {

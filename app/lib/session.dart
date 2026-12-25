@@ -690,8 +690,13 @@ class Session extends ChangeNotifier {
   }
 
   /// Makes [c] move with what is beneath it at the playhead.
-  void followObject(Clip c, {required bool resize}) {
-    final args = {'clip': c.id, 'at': playhead.value, 'resize': resize};
+  void followObject(Clip c, {bool resize = false, bool turn = false}) {
+    final args = {
+      'clip': c.id,
+      'at': playhead.value,
+      'resize': resize,
+      'turn': turn,
+    };
     if (run('follow_object', args, true) != null) findingKeys.value = true;
   }
 
@@ -787,6 +792,21 @@ class Session extends ChangeNotifier {
     final length = rest > 5 * flicks ? rest : 30 * flicks;
     final args = {'music': music, 'length': length, 'at': playhead.value};
     if (run('add_music', args, true) != null) composing.value = true;
+  }
+
+  /// Whether the file of a spoken language is being checked and stored.
+  final adding = ValueNotifier<bool>(false);
+
+  /// Hears which language was just added.
+  void Function(String) spokenLanguage = (_) {};
+  void addLanguage(String path) {
+    if (run('add_language', {'path': path}, true) != null) adding.value = true;
+  }
+
+  void removeLanguage(String language) {
+    if (run('remove_language', {'language': language}, true) == null) return;
+    options = run('options');
+    notifyListeners();
   }
 
   /// Writes captions for the selected clip, or for the whole film.
@@ -959,6 +979,12 @@ class Session extends ChangeNotifier {
         if (e['error'] case final String m) return say(_sentence(m));
         if ((e['lines'] as List).isEmpty) return say('No speech was heard');
         edit('add_captions', {'items': e['lines'], 'style': captionStyle});
+      case 'language':
+        adding.value = false;
+        if (e['error'] case final String m) return say(_sentence(m));
+        options = run('options');
+        spokenLanguage(e['added']);
+        notifyListeners();
       case 'made':
         making.value = false;
         if (e['error'] case final String m) return say(_sentence(m));

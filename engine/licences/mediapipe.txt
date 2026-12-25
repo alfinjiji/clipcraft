@@ -1,4 +1,4 @@
-MediaPipe Selfie Segmenter
+MediaPipe Selfie Segmenter, MediaPipe BlazeFace, MediaPipe Face Landmarker
 Copyright Google. Converted to ONNX by engine/models/convert.py.
 
                                  Apache License

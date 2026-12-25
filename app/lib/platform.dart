@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
@@ -29,7 +30,19 @@ Future<(String, String)> folders() async {
     return (dirs![0], dirs[1]);
   }
   final env = Platform.environment;
+  if (Platform.isWindows) {
+    // One stays on this computer with the other: projects name files on it.
+    final local = p.join(env['LOCALAPPDATA']!, 'ClipCraft');
+    return (p.join(local, 'data'), p.join(local, 'cache'));
+  }
   final home = env['HOME'] ?? Directory.systemTemp.path;
+  if (Platform.isMacOS) {
+    final library = p.join(home, 'Library');
+    return (
+      p.join(library, 'Application Support', 'ClipCraft'),
+      p.join(library, 'Caches', 'ClipCraft'),
+    );
+  }
   return (
     p.join(
       env['XDG_DATA_HOME'] ?? p.join(home, '.local', 'share'),
@@ -128,17 +141,17 @@ Future<String> speak(String text, String? language) async {
     } else {
       final Process run;
       try {
-        run = await Process.start('espeak-ng', [
-          if (language != null) ...['-v', language],
-          '-w', to, '--stdin', //
-        ]);
+        run = await _reader(language, to);
       } on ProcessException {
-        throw const FileSystemException(
-          'Reading aloud needs a voice: sudo apt install espeak-ng',
+        throw FileSystemException(
+          Platform.isLinux
+              ? 'Reading aloud needs a voice: sudo apt install espeak-ng'
+              : 'This computer has no voices to read aloud with',
         );
       }
-      run.stdin.write(text);
+      run.stdin.add(utf8.encode(text));
       await run.stdin.close();
+      unawaited(run.stdout.drain<void>());
       await run.stderr.drain<void>();
       if (await run.exitCode != 0) {
         throw const FileSystemException('There is no voice for that language');
@@ -149,6 +162,74 @@ Future<String> speak(String text, String? language) async {
     await dir.delete(recursive: true);
     rethrow;
   }
+}
+
+/// Starts the system's own voice, which reads its input into the sound file [to].
+Future<Process> _reader(String? language, String to) async {
+  if (Platform.isWindows) {
+    // The language and file are given as variables, so nothing in them can be a command.
+    const script = r"""
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Speech
+$in = New-Object IO.StreamReader([Console]::OpenStandardInput(), [Text.Encoding]::UTF8)
+$voice = New-Object Speech.Synthesis.SpeechSynthesizer
+if ($env:CC_LANGUAGE) {
+  $fit = $voice.GetInstalledVoices() | Where-Object {
+    $_.Enabled -and $_.VoiceInfo.Culture.TwoLetterISOLanguageName -eq $env:CC_LANGUAGE
+  } | Select-Object -First 1
+  if (-not $fit) { exit 3 }
+  $voice.SelectVoice($fit.VoiceInfo.Name)
+}
+$voice.SetOutputToWaveFile($env:CC_FILE)
+$voice.Speak($in.ReadToEnd())
+$voice.Dispose()
+""";
+    return Process.start(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command', script],
+      environment: {'CC_LANGUAGE': language ?? '', 'CC_FILE': to},
+    );
+  }
+  if (Platform.isMacOS) {
+    String? voice;
+    if (language != null) {
+      // Lines such as "Lekha               hi_IN    # नमस्ते".
+      final all = await Process.run('say', ['-v', '?'], stdoutEncoding: utf8);
+      voice = RegExp(
+        '^(.+?) +${language}_[A-Z]{2} ',
+        multiLine: true,
+      ).firstMatch(all.stdout as String)?.group(1);
+      if (voice == null) {
+        throw const FileSystemException('There is no voice for that language');
+      }
+    }
+    return Process.start('say', [
+      if (voice != null) ...['-v', voice],
+      '-o', to, '--file-format=WAVE', '--data-format=LEI16@22050', '-f', '-', //
+    ]);
+  }
+  return Process.start('espeak-ng', [
+    if (language != null) ...['-v', language],
+    '-w', to, '--stdin', //
+  ]);
+}
+
+/// Shows a finished file in the desktop's file manager.
+void reveal(String path) {
+  final (program, arguments) = switch (Platform.operatingSystem) {
+    'windows' => ('explorer.exe', ['/select,', path]),
+    'macos' => ('open', ['-R', path]),
+    _ => ('xdg-open', [p.dirname(path)]),
+  };
+  unawaited(Process.run(program, arguments));
+}
+
+/// One file of any kind, or null.
+Future<String?> pickAny() async {
+  if (Platform.isAndroid) {
+    return (await _ask<List<Object?>>('pick', ['*/*']))?.cast<String>().first;
+  }
+  return (await openFile())?.path;
 }
 
 /// The text of a caption file, or null if none was chosen.
