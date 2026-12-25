@@ -14,9 +14,11 @@ Scope and status: `docs/flutter/PLAN.md`.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
   `Session.edit`. The interface never decides editing rules.
 - `app/lib/platform.dart`: everything that differs between phone and desktop.
-- `app/linux/runner/preview.cc`, `app/android/app/src/main/cpp/preview.cpp`: show engine
+- `app/linux/runner/preview.cc`, `app/android/app/src/main/cpp/preview.cpp`,
+  `app/windows/runner/preview.cpp`, `app/macos/Runner/MainFlutterWindow.swift`: show engine
   frames as a Flutter texture.
-- `engine/android.sh`: builds FFmpeg and the engine for Android.
+- `engine/android.sh`, `windows.sh` (on Linux), `macos.sh` (on a Mac): build FFmpeg, as
+  `ffmpeg.sh` says, and the engine. `.github/workflows/desktop.yml` tests and packs the last two.
 - `engine/models/`: the models; `fetch.sh` downloads the speech model, which is not in git.
   `language.py` makes the caption files users add; `languages.yml` publishes them once. The app takes
   only files whose hash is in `speech.rs`.

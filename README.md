@@ -1,11 +1,12 @@
 # ClipCraft
 
-A private, offline video editor for Android and Linux. No account, no uploads, no watermark:
+A private, offline video editor for Android, Linux, Windows and Mac. No account, no uploads, no watermark:
 everything, including the speech and people recognition, runs on your own device.
 Flutter interface, Rust engine.
 
 **[Download the latest version](https://github.com/alfinjiji/clipcraft/releases/latest)**, then
-[install it on Android](#install-on-android) or [on Ubuntu](#install-on-ubuntu).
+[install it on Android](#install-on-android), [Ubuntu](#install-on-ubuntu),
+[Windows](#install-on-windows) or [a Mac](#install-on-a-mac).
 
 ![The editor on a desktop](docs/editor.png)
 
@@ -94,15 +95,46 @@ Start **ClipCraft** from the app grid, or type `clipcraft`. You can also pass fi
 **Remove:** `sudo apt remove clipcraft`. Projects stay in `~/.local/share/clipcraft` until you
 delete that folder.
 
+## Install on Windows
+
+For 64-bit Windows 10 (1809 or newer) and 11.
+
+1. Download `clipcraft_<version>_windows_setup.exe` from the
+   [latest release](https://github.com/alfinjiji/clipcraft/releases/latest) and open it.
+2. Windows does not know the publisher and shows a warning: choose **More info**, then **Run anyway**.
+   No administrator is needed.
+
+**Update:** run the newer installer; projects stay. **Remove:** in Settings → Apps. Projects stay in
+`%LOCALAPPDATA%\ClipCraft` until you delete that folder.
+
+## Install on a Mac
+
+For Macs with an Apple chip and macOS 12 or newer.
+
+1. Download `clipcraft_<version>_macos_arm64.dmg` from the
+   [latest release](https://github.com/alfinjiji/clipcraft/releases/latest), open it and drag
+   **ClipCraft** to **Applications**.
+2. Open ClipCraft once. macOS refuses, because the app is not registered with Apple. Go to
+   **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. (Before macOS 15:
+   right-click the app and choose **Open**.)
+
+**Update:** replace the app with the newer one; projects stay. **Remove:** delete the app. Projects
+stay in `~/Library/Application Support/ClipCraft` until you delete that folder.
+
+The Windows and Mac versions are new and have so far run only on test machines.
+
 ## Shortcuts on the desktop
+
+On a Mac, use Cmd in place of Ctrl.
+
 
 Space plays. S splits. Delete removes. Arrows step a frame, with Shift ten. Ctrl+Z and
 Ctrl+Shift+Z undo and redo. Ctrl+D duplicates. Ctrl+C and Ctrl+V copy and paste a clip;
 Ctrl+Shift+V pastes only its look. Ctrl+A selects everything; Ctrl or Shift with a click adds
 one clip. M sets or removes a marker, and the up and down arrows jump between markers. Ctrl+E exports. Ctrl+wheel zooms the timeline.
 
-Projects are in `~/.local/share/clipcraft`; previews and waveforms, which can be deleted, are
-in `~/.cache/clipcraft`.
+On Linux projects are in `~/.local/share/clipcraft`; previews and waveforms, which can be deleted,
+are in `~/.cache/clipcraft`.
 
 ## Build
 
@@ -134,11 +166,34 @@ engine/android.sh arm64-v8a
 cd app && flutter build apk --release --target-platform android-arm64
 ```
 
+### For Windows
+
+The engine is built on Ubuntu 24.04, the app on Windows with Visual Studio's C++ tools:
+
+```sh
+sudo apt install g++-mingw-w64-x86-64-posix libz-mingw-w64-dev nasm clang cmake ninja-build
+rustup target add x86_64-pc-windows-gnu
+engine/windows.sh   # then copy app/windows/engine to the same place on Windows
+```
+
+```sh
+cd app && flutter build windows --release
+```
+
+### For a Mac
+
+```sh
+engine/macos.sh
+cd app && flutter build macos --release && cd ..
+engine/macos.sh app/build/macos/Build/Products/Release/ClipCraft.app   # puts the engine inside
+```
+
 ## Releases
 
 Every merge to `main` becomes a version by itself. When CI has passed on `main`,
-`.github/workflows/release.yml` builds the APK and the `.deb`, installs and starts the package
-once, then makes the tag `v<version>` and a release with both files and `SHA256SUMS`.
+`.github/workflows/release.yml` builds the APK, the `.deb`, the Windows installer and the Mac
+disk image, starts the desktop apps once, then makes the tag `v<version>` and a release with all
+files and `SHA256SUMS`.
 
 The version follows the commit messages since the last tag: `feat: …` raises the middle number,
 `feat!: …` the first, anything else the last. `packaging/next-version.sh` shows the next one.
@@ -161,7 +216,8 @@ first version signed with the new key needs one last uninstall of an older app.
 
 ## Parts made by others
 
-FFmpeg (LGPL 2.1; the APK contains version 6.1.7 unchanged, built by `engine/android.sh`), the
+FFmpeg (LGPL 2.1; the Android, Windows and Mac apps contain version 6.1.7 unchanged, built as
+`engine/ffmpeg.sh` says), the
 MediaPipe selfie segmenter, face detector and face landmarks (Apache 2.0), OpenAI's Whisper through whisper.cpp (MIT), the fonts
 Inter, Space Grotesk (SIL OFL) and Roboto, and Rust and Flutter packages. The app lists every
 licence under **Settings → Licences**. The Ubuntu package uses the system's own FFmpeg.

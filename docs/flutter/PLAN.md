@@ -26,7 +26,7 @@ platform documentation, and general editing conventions (timeline, trim handles,
 | Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over, beat markers, noise removal, a three-part equaliser, 6 voice changers, lowering under other sound, equal loudness, natural pitch, 13 sound effects, 8 composed tunes of any length, listening before adding | |
 | Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; HDR (HEVC, 10 bits, HLG) where the encoder allows; GIF, M4A sound, PNG picture | HDR preview: it shows ordinary light |
 | Projects | Atomic saves with a backup, reopen, relink, recently deleted for 30 days, settings and storage | |
-| Platforms | Linux; Android 10 and newer, run so far only in an emulator | Windows, macOS, iOS, web |
+| Platforms | Linux; Android 10 and newer, run so far only in an emulator; Windows 10 and newer and Macs with Apple chips, run so far only on test machines | iOS: needs a paid Apple developer account to install. Web: needs another engine, as browsers cannot run this one |
 
 The design shows some of the unbuilt items. The app must not show a control before it works.
 
@@ -55,7 +55,7 @@ engine/  Rust: model, edits and undo, media (FFmpeg), GPU compositor (wgpu),
 | Preview frames are copied through memory for now | Works on every driver. Sharing GPU memory is the next speed step |
 
 The Ubuntu package links to the system's FFmpeg, a GPL build that includes x264, and does not
-contain it. The APK contains an LGPL build without it.
+contain it. The Android, Windows and Mac apps contain an LGPL build without it.
 
 ## 4. Order of work
 
@@ -66,7 +66,7 @@ contain it. The APK contains an LGPL build without it.
    hardware decoding, shared textures.
 4. **Creator tools:** done, see section 2.
 5. **On-device AI:** done with small models: people and faces (MediaPipe) and speech (Whisper base).
-6. Windows, macOS, iOS, then web with a declared subset.
+6. **Windows and macOS:** built and tested by CI. iOS and web are open, see section 2.
 
 ## 5. Performance budgets
 
