@@ -3,8 +3,8 @@
 # argument, as `flutter build macos` makes it, puts them inside and signs it for running locally.
 # Needs Xcode's command line tools, cmake and Rust.
 set -euo pipefail
+app=${1:+$(cd "$1" && pwd)} # Before leaving the folder it is relative to.
 cd "$(dirname "$0")"
-app=${1:+$(cd "$1" && pwd)}
 . ./ffmpeg.sh
 export MACOSX_DEPLOYMENT_TARGET=12.0
 out="$WORK/macos"
