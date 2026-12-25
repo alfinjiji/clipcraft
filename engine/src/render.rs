@@ -6,7 +6,8 @@ use crate::model::*;
 use crate::raster::Raster;
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 
 type Res<T> = Result<T, String>;
@@ -228,21 +229,31 @@ impl Draw<'_> {
     }
 }
 
-impl Renderer {
-    pub fn new() -> Res<Self> {
-        Self::with(false)
-    }
+/// The connection to the graphics card.
+#[derive(Clone)]
+struct Gpu {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    info: wgpu::AdapterInfo,
+    max_side: u32,
+    lost: Arc<AtomicBool>,
+}
 
-    /// With `deep`, light brighter than white is kept and frames are HDR.
-    pub fn with(deep: bool) -> Res<Self> {
-        let format = if deep { DEEP } else { FORMAT };
+impl Gpu {
+    /// One for the preview and all exports: the software driver of Windows crashes when several
+    /// draw at once, and phones have little to spare. A new one replaces one that was lost.
+    fn shared() -> Res<Gpu> {
+        static ONE: Mutex<Option<Gpu>> = Mutex::new(None);
+        let mut one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(gpu) = one.as_ref().filter(|g| !g.lost.load(SeqCst)) {
+            return Ok(gpu.clone());
+        }
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
         }))
         .map_err(|e| format!("no usable graphics driver: {e}"))?;
-        let info = adapter.get_info();
         // Nothing here needs compute, so OpenGL ES 3.0 phones work too.
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
         let max_side = limits.max_texture_dimension_2d;
@@ -252,6 +263,24 @@ impl Renderer {
             ..Default::default()
         }))
         .map_err(|e| format!("graphics driver error: {e}"))?;
+        let lost = Arc::new(AtomicBool::new(false));
+        let mark = lost.clone();
+        device.set_device_lost_callback(move |_, _| mark.store(true, SeqCst));
+        let gpu = Gpu { device, queue, info: adapter.get_info(), max_side, lost };
+        *one = Some(gpu.clone());
+        Ok(gpu)
+    }
+}
+
+impl Renderer {
+    pub fn new() -> Res<Self> {
+        Self::with(false)
+    }
+
+    /// With `deep`, light brighter than white is kept and frames are HDR.
+    pub fn with(deep: bool) -> Res<Self> {
+        let format = if deep { DEEP } else { FORMAT };
+        let Gpu { device, queue, info, max_side, .. } = Gpu::shared()?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").replace("const DEEP: bool = false", &format!("const DEEP: bool = {deep}")).into()),
@@ -628,10 +657,10 @@ impl Renderer {
             },
             self.output[acc].size(),
         );
-        self.queue.submit([enc.finish()]);
+        let mine = self.queue.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         buf.map_async(wgpu::MapMode::Read, .., move |r| drop(tx.send(r)));
-        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("graphics driver error: {e}"))?;
+        self.device.poll(wgpu::PollType::Wait { submission_index: mine, timeout: None }).map_err(|e| format!("graphics driver error: {e}"))?;
         rx.recv().map_err(|e| e.to_string())?.map_err(|e| format!("graphics driver error: {e}"))?;
         let mut data = Vec::with_capacity((size.0 * size.1 * if self.hlg.is_some() { 8 } else { 4 }) as usize);
         {
