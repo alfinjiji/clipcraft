@@ -243,9 +243,10 @@ struct Gpu {
 }
 
 impl Gpu {
-    /// One for the preview and all exports: the software driver of Windows crashes when several
-    /// draw at once, and phones have little to spare. A new one replaces one that was lost.
-    fn shared() -> Res<Gpu> {
+    /// The preview and exports have one each, so that neither waits for the other. Only with the
+    /// software driver of Windows, which crashes when several draw at once, do they share one;
+    /// a new one replaces one that was lost.
+    fn open() -> Res<Gpu> {
         static ONE: Mutex<Option<Gpu>> = Mutex::new(None);
         let mut one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(gpu) = one.as_ref().filter(|g| !g.lost.load(SeqCst)) {
@@ -270,7 +271,9 @@ impl Gpu {
         let mark = lost.clone();
         device.set_device_lost_callback(move |_, _| mark.store(true, SeqCst));
         let gpu = Gpu { device, queue, info: adapter.get_info(), max_side, lost };
-        *one = Some(gpu.clone());
+        if cfg!(windows) && gpu.info.device_type == wgpu::DeviceType::Cpu {
+            *one = Some(gpu.clone());
+        }
         Ok(gpu)
     }
 }
@@ -283,7 +286,7 @@ impl Renderer {
     /// With `deep`, light brighter than white is kept and frames are HDR.
     pub fn with(deep: bool) -> Res<Self> {
         let format = if deep { DEEP } else { FORMAT };
-        let Gpu { device, queue, info, max_side, .. } = Gpu::shared()?;
+        let Gpu { device, queue, info, max_side, .. } = Gpu::open()?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").replace("const DEEP: bool = false", &format!("const DEEP: bool = {deep}")).into()),

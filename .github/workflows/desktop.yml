@@ -58,7 +58,8 @@ jobs:
           ./unit.exe
           export PATH="$PATH:/c/Program Files/eSpeak NG"
           code=0
-          ./journeys.exe || code=$?
+          # Two at a time: all draw with one software driver, and one of them plays in real time.
+          ./journeys.exe --test-threads 2 || code=$?
           # A failed test says why; a crash in FFmpeg or a driver says nothing by itself.
           if [ $code -lt 128 ]; then exit $code; fi
           /c/mingw64/bin/gdb.exe -batch -ex run -ex bt --args ./journeys.exe --test-threads 1 2>&1 | tail -150

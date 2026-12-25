@@ -351,7 +351,7 @@ fn whole_journey() {
     let shown = |more_than: u64| {
         let began = Instant::now();
         while app.0.player.shared.shown.load(std::sync::atomic::Ordering::SeqCst) <= more_than {
-            assert!(began.elapsed() < Duration::from_secs(20), "no frames are drawn");
+            assert!(began.elapsed() < Duration::from_secs(20), "not more than {more_than} frames are drawn: {}", app.raw(json!({ "cmd": "poll" })));
             std::thread::sleep(Duration::from_millis(5));
         }
     };
