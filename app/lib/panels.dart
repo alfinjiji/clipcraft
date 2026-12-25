@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -624,6 +625,9 @@ final spoken = ValueNotifier(''), voice = ValueNotifier('');
 /// The shortest pause to cut out, in seconds.
 final pause = ValueNotifier(0.6);
 
+/// How many beats a clip lasts when pictures are cut to them.
+final everyBeat = ValueNotifier(4);
+
 Widget _language(
   String label,
   ValueNotifier<String> choice, [
@@ -994,15 +998,17 @@ class LookPanel extends StatelessWidget {
     if (c == null) return const Empty('Add a clip to the timeline first.');
     final now = c.props[kind] as String;
     return column([
+      if (kind == 'effect') LayerButton(s),
       if (now != 'none')
-        Dial(
+        dial(
+          s,
+          c,
+          '${kind}_amount',
           'Strength',
-          value: c.prop('${kind}_amount'),
-          min: 0,
-          max: 1,
-          show: percent,
-          group: s.group,
-          onChanged: (v, g) => s.setProp(c, '${kind}_amount', v, g),
+          0,
+          1,
+          percent,
+          kind == 'effect' ? 0.5 : 1,
         ),
       if (kind == 'filter') _FileLooks(s, c),
       TileGrid([
@@ -1016,6 +1022,20 @@ class LookPanel extends StatelessWidget {
       ]),
     ]);
   }
+}
+
+/// Filters, effects and colours can also go over everything beneath them.
+class LayerButton extends StatelessWidget {
+  const LayerButton(this.s, {super.key});
+  final Session s;
+  @override
+  Widget build(BuildContext context) => s.clip?.isLayer ?? false
+      ? const Text('Changes everything beneath the layer', style: small)
+      : Btn(
+          'Add a layer over the film',
+          icon: 'layer',
+          onTap: s.isEmpty ? null : () => s.addLayer({}),
+        );
 }
 
 /// Looks the user brought along as `.cube` files.
@@ -1080,6 +1100,146 @@ class _FileLooks extends StatelessWidget {
   );
 }
 
+/// Shows what is said in a clip, to cut parts out by tapping their words.
+Future<void> showWords(
+  BuildContext context,
+  Session s,
+  Clip c,
+  List<Cue> words,
+) => showDialog(context: context, builder: (_) => WordCutter(s, c, words));
+
+class WordCutter extends StatefulWidget {
+  const WordCutter(this.s, this.c, this.words, {super.key});
+  final Session s;
+  final Clip c;
+  final List<Cue> words;
+
+  static final _filler = RegExp(
+    r'^(u+[hm]+|e+[rh]m*|h+m+|m+h*m+|a+h+)$',
+    caseSensitive: false,
+  );
+  static bool isFiller(String word) =>
+      _filler.hasMatch(word.replaceAll(RegExp(r'[^\p{L}]', unicode: true), ''));
+
+  /// The times to cut out for the words at [gone], one span for neighbours.
+  static List<List<int>> spans(List<Cue> words, Set<int> gone) {
+    final out = <List<int>>[];
+    var last = 0;
+    for (var i = 0; i < words.length; i++) {
+      if (!gone.contains(i)) {
+        last = words[i].end;
+        continue;
+      }
+      final from = math.max(words[i].start, last);
+      while (gone.contains(i + 1)) {
+        i++;
+      }
+      // Up to the next word, so that no hole is left, unless there is a real pause.
+      var to = words[i].end;
+      if (i + 1 < words.length) {
+        final next = words[i + 1].start;
+        if (next - to < flicks ~/ 3) to = next;
+      }
+      if (to > from) out.add([from, to]);
+      last = math.max(last, to);
+    }
+    return out;
+  }
+
+  @override
+  State<WordCutter> createState() => _WordCutterState();
+}
+
+class _WordCutterState extends State<WordCutter> {
+  final gone = <int>{};
+
+  void _tap(int i) {
+    setState(() => gone.contains(i) ? gone.remove(i) : gone.add(i));
+    widget.s.seek(widget.words[i].start);
+  }
+
+  void _cut() {
+    final spans = WordCutter.spans(widget.words, gone);
+    if (widget.s.edit('cut_out', {'clip': widget.c.id, 'spans': spans})) {
+      Navigator.pop(context);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fillers = [
+      for (final (i, w) in widget.words.indexed)
+        if (WordCutter.isFiller(w.text)) i,
+    ];
+    return AlertDialog(
+      title: const Text('Cut by its words', style: heading),
+      content: SizedBox(
+        width: 560,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const Text('Tap what should go.', style: small),
+            const SizedBox(height: 12),
+            Flexible(
+              child: SingleChildScrollView(
+                child: Wrap(
+                  spacing: 2,
+                  runSpacing: 2,
+                  children: [
+                    for (final (i, w) in widget.words.indexed) _word(i, w),
+                  ],
+                ),
+              ),
+            ),
+            if (fillers.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Btn(
+                'Mark “um” and “uh” (${fillers.length})',
+                icon: 'check',
+                onTap: () => setState(() => gone.addAll(fillers)),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        Btn('Cancel', onTap: () => Navigator.pop(context)),
+        Btn(
+          'Cut out',
+          primary: true,
+          icon: 'split',
+          onTap: gone.isEmpty ? null : _cut,
+        ),
+      ],
+    );
+  }
+
+  Widget _word(int i, Cue w) {
+    final off = gone.contains(i);
+    return Semantics(
+      button: true,
+      selected: off,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: () => _tap(i),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 8),
+          child: Text(
+            w.text,
+            style: TextStyle(
+              fontSize: 15,
+              color: off ? C.danger : C.text,
+              decoration: off ? TextDecoration.lineThrough : null,
+              decorationColor: C.danger,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// What can be done to several clips at once.
 class ManyPanel extends StatelessWidget {
   const ManyPanel(this.s, {super.key});
@@ -1097,7 +1257,15 @@ class ManyPanel extends StatelessWidget {
       ),
     ),
     Btn('Delete', icon: 'trash', onTap: s.deleteSelected),
-    Btn('Select only one', icon: 'x', onTap: () => s.selected = s.selected),
+    if (s.joined)
+      Btn('Part them', icon: 'x', onTap: s.part)
+    else
+      Btn('Join them, to select as one', icon: 'link', onTap: s.join),
+    Btn(
+      'Select only one',
+      icon: 'many',
+      onTap: () => s.selectOnly(s.selected!),
+    ),
   ]);
 }
 
@@ -1110,6 +1278,7 @@ class FilterPanel extends StatefulWidget {
 
 class _FilterPanelState extends State<FilterPanel> {
   String part = 'filters';
+  bool charts = false;
   @override
   Widget build(BuildContext context) => column([
     Seg(
@@ -1117,6 +1286,11 @@ class _FilterPanelState extends State<FilterPanel> {
       part,
       (v) => setState(() => part = v),
     ),
+    if (part != 'face') LayerButton(widget.s),
+    if (part == 'adjust') ...[
+      toggle('Show colour charts', charts, (v) => setState(() => charts = v)),
+      if (charts) ScopesView(widget.s),
+    ],
     switch (part) {
       'adjust' => AdjustPanel(widget.s),
       'face' => FacePanel(widget.s),
@@ -1192,6 +1366,7 @@ class AdjustPanel extends StatelessWidget {
     'vignette',
     'grain',
   ];
+  static const _keyed = {'brightness', 'contrast', 'saturation', 'temperature'};
   static const _oneWay = {'sharpen', 'smooth', 'vignette', 'grain'};
   @override
   Widget build(BuildContext context) {
@@ -1199,32 +1374,39 @@ class AdjustPanel extends StatelessWidget {
     if (c == null) return const Empty('Add a clip to the timeline first.');
     return column([
       for (final n in _names)
-        Dial(
-          n == 'smooth' ? 'Smooth skin' : title(n),
-          value: c.prop(n),
-          min: _oneWay.contains(n) ? 0 : -1,
-          max: 1,
-          reset: 0,
-          show: (v) => '${(v * 100).round()}',
-          group: s.group,
-          onChanged: (v, g) => s.setProp(c, n, v, g),
-        ),
+        if (_keyed.contains(n))
+          dial(s, c, n, title(n), -1, 1, (v) => '${(v * 100).round()}', 0)
+        else
+          Dial(
+            n == 'smooth' ? 'Smooth skin' : title(n),
+            value: c.prop(n),
+            min: _oneWay.contains(n) ? 0 : -1,
+            max: 1,
+            reset: 0,
+            show: (v) => '${(v * 100).round()}',
+            group: s.group,
+            onChanged: (v, g) => s.setProp(c, n, v, g),
+          ),
       dial(s, c, 'blur', 'Blur', 0, 1, percent, 0),
       Tones(s, c),
       Mixer(s, c),
       Btn(
         'Reset all',
         icon: 'undo',
-        onTap: () => s.edit('props', {
-          'clip': c.id,
-          'patch': {
-            for (final n in [..._names, 'blur']) n: 0.0,
-            'mixer': [
-              for (var i = 0; i < 6; i++) const [0.0, 0.0, 0.0],
-            ],
-            'curves': List.filled(4, Tones.straight),
-          },
-        }),
+        onTap: () {
+          final g = s.group();
+          s.clearKeys(c, [..._keyed, 'blur'], g);
+          s.edit('props', {
+            'clip': c.id,
+            'patch': {
+              for (final n in [..._names, 'blur']) n: 0.0,
+              'mixer': [
+                for (var i = 0; i < 6; i++) const [0.0, 0.0, 0.0],
+              ],
+              'curves': List.filled(4, Tones.straight),
+            },
+          }, g);
+        },
       ),
     ]);
   }
@@ -1669,6 +1851,319 @@ class _CurveEditorState extends State<CurveEditor> {
   }
 }
 
+const ownCurves = <String, List<double>>{
+  'Overshoot': [0.3, 1.5, 0.6, 1],
+  'Wind up': [0.4, -0.5, 0.7, 1],
+  'Sudden': [0.8, 0, 0.2, 1],
+  'Soft landing': [0, 0.7, 0.3, 1],
+};
+
+/// Draws how a value moves between two keyframes, with two handles to drag.
+class HandleEditor extends StatefulWidget {
+  const HandleEditor(
+    this.handles,
+    this.onChanged, {
+    super.key,
+    required this.group,
+  });
+  final List<double> handles;
+  final void Function(List<double>, String) onChanged;
+  final String Function() group;
+  @override
+  State<HandleEditor> createState() => _HandleEditorState();
+}
+
+class _HandleEditorState extends State<HandleEditor> {
+  static const _pad = 14.0, _height = 200.0;
+  int? _held;
+  String _group = '';
+
+  // The curve may go half the way past either end.
+  static Offset place(double x, double y, Size s) => Offset(
+    _pad + x * (s.width - 2 * _pad),
+    s.height - _pad - (y + 0.5) / 2 * (s.height - 2 * _pad),
+  );
+  static (double, double) _read(Offset o, Size s) => (
+    ((o.dx - _pad) / (s.width - 2 * _pad)).clamp(0.0, 1.0),
+    ((s.height - _pad - o.dy) / (s.height - 2 * _pad) * 2 - 0.5).clamp(
+      -0.5,
+      1.5,
+    ),
+  );
+  int? _near(Offset at, Size s) {
+    final h = widget.handles;
+    final d = [
+      for (var i = 0; i < 2; i++)
+        (place(h[i * 2], h[i * 2 + 1], s) - at).distance,
+    ];
+    final i = d[0] < d[1] ? 0 : 1;
+    return d[i] < 28 ? i : null;
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final size = Size(box.maxWidth, _height);
+      return Semantics(
+        label: 'Movement curve',
+        child: RawGestureDetector(
+          behavior: HitTestBehavior.opaque,
+          gestures: {
+            _GrabPoint: GestureRecognizerFactoryWithHandlers<_GrabPoint>(
+              _GrabPoint.new,
+              (g) => g
+                ..grabs = ((at) => _near(at, size) != null)
+                ..onDown = ((d) => setState(() {
+                  _held = _near(d.localPosition, size);
+                  _group = widget.group();
+                }))
+                ..onUpdate = ((d) {
+                  final i = _held;
+                  if (i == null) return;
+                  final (x, y) = _read(d.localPosition, size);
+                  widget.onChanged(
+                    [...widget.handles]
+                      ..[i * 2] = x
+                      ..[i * 2 + 1] = y,
+                    _group,
+                  );
+                }),
+            ),
+          },
+          child: CustomPaint(
+            size: size,
+            painter: _HandlesPainter(widget.handles, _held),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class _HandlesPainter extends CustomPainter {
+  _HandlesPainter(this.handles, this.held);
+  final List<double> handles;
+  final int? held;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(10)),
+      Paint()..color = C.raised,
+    );
+    Offset at(double x, double y) => _HandleEditorState.place(x, y, size);
+    final line = Paint()..color = C.line;
+    for (final y in [0.0, 1.0]) {
+      canvas.drawLine(at(0, y), at(1, y), line);
+    }
+    final h = handles;
+    final (a, b) = (at(h[0], h[1]), at(h[2], h[3]));
+    final arm = Paint()
+      ..color = C.quiet
+      ..strokeWidth = 1.5;
+    canvas
+      ..drawLine(at(0, 0), a, arm)
+      ..drawLine(at(1, 1), b, arm);
+    final (from, to) = (at(0, 0), at(1, 1));
+    canvas.drawPath(
+      Path()
+        ..moveTo(from.dx, from.dy)
+        ..cubicTo(a.dx, a.dy, b.dx, b.dy, to.dx, to.dy),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..color = C.accent,
+    );
+    for (final (i, p) in [a, b].indexed) {
+      canvas.drawCircle(p, i == held ? 9 : 7, Paint()..color = C.accent);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_HandlesPainter old) =>
+      old.held != held || !listEquals(old.handles, handles);
+}
+
+/// Charts of the colours on screen: how bright from left to right, how much of each
+/// level of red, green and blue, and which hues.
+class ScopesView extends StatefulWidget {
+  const ScopesView(this.s, {super.key});
+  final Session s;
+  @override
+  State<ScopesView> createState() => _ScopesViewState();
+}
+
+class _ScopesViewState extends State<ScopesView> {
+  @override
+  void initState() {
+    super.initState();
+    widget.s.measure(true);
+  }
+
+  @override
+  void dispose() {
+    widget.s.measure(false);
+    super.dispose();
+  }
+
+  Widget _chart(String label, double shape, CustomPainter painter) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Label(label),
+      AspectRatio(
+        aspectRatio: shape,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(8),
+          child: CustomPaint(painter: painter),
+        ),
+      ),
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: widget.s.scopes,
+    builder: (_, m, _) => m == null
+        ? const Empty('The charts appear with the picture.')
+        : column([
+            _chart(
+              'Brightness, left to right',
+              2.4,
+              _CloudPainter((m['wave'] as List).cast(), 128, null),
+            ),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: _chart(
+                    'Levels',
+                    1,
+                    _LevelsPainter((m['levels'] as List).cast()),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _chart(
+                    'Hues',
+                    1,
+                    _CloudPainter((m['hues'] as List).cast(), 64, 64),
+                  ),
+                ),
+              ],
+            ),
+          ]),
+  );
+}
+
+/// Dots that are brighter where something is more frequent. With [hues], in the
+/// colours they stand for.
+class _CloudPainter extends CustomPainter {
+  _CloudPainter(this.values, this.across, this.hues);
+  final List<int> values;
+  final int across;
+  final int? hues;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = C.ink);
+    final rows = values.length ~/ across;
+    final (w, h) = (size.width / across, size.height / rows);
+    final line = Paint()..color = C.line;
+    if (hues == null) {
+      for (final y in [0.25, 0.5, 0.75]) {
+        canvas.drawLine(
+          Offset(0, size.height * y),
+          Offset(size.width, size.height * y),
+          line,
+        );
+      }
+    } else {
+      canvas
+        ..drawLine(
+          size.topCenter(Offset.zero),
+          size.bottomCenter(Offset.zero),
+          line,
+        )
+        ..drawLine(
+          size.centerLeft(Offset.zero),
+          size.centerRight(Offset.zero),
+          line,
+        )
+        ..drawCircle(
+          size.center(Offset.zero),
+          size.width * 0.47,
+          Paint()
+            ..color = C.line
+            ..style = PaintingStyle.stroke,
+        );
+    }
+    // Dots of one strength are drawn together.
+    final groups = <int, List<Offset>>{};
+    for (final (i, v) in values.indexed) {
+      if (v == 0) continue;
+      final at = Offset((i % across + 0.5) * w, (i ~/ across + 0.5) * h);
+      if (hues == null) {
+        (groups[v ~/ 32] ??= []).add(at);
+      } else {
+        final blue = (i % across) / (across - 1) - 0.5;
+        final red = 0.5 - (i ~/ across) / (rows - 1);
+        int c(double x) => ((0.6 + x) * 255).clamp(0, 255).round();
+        canvas.drawRect(
+          Rect.fromCenter(center: at, width: w + 0.5, height: h + 0.5),
+          Paint()
+            ..color = Color.fromARGB(
+              v.clamp(70, 255),
+              c(1.5748 * red),
+              c(-0.1873 * blue - 0.4681 * red),
+              c(1.8556 * blue),
+            ),
+        );
+      }
+    }
+    for (final MapEntry(:key, :value) in groups.entries) {
+      canvas.drawPoints(
+        ui.PointMode.points,
+        value,
+        Paint()
+          ..strokeWidth = math.max(w, h) + 0.5
+          ..color = C.text.withValues(alpha: (key + 1) / 8),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CloudPainter old) => old.values != values;
+}
+
+class _LevelsPainter extends CustomPainter {
+  _LevelsPainter(this.levels);
+  final List<List> levels;
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawRect(Offset.zero & size, Paint()..color = C.ink);
+    const colours = [Color(0xffff5555), Color(0xff55dd66), Color(0xff5588ff)];
+    for (final (k, list) in levels.indexed) {
+      final path = Path()..moveTo(0, size.height);
+      for (final (i, v) in list.indexed) {
+        path.lineTo(
+          i / (list.length - 1) * size.width,
+          size.height * (1 - (v as int) / 255 * 0.95),
+        );
+      }
+      path
+        ..lineTo(size.width, size.height)
+        ..close();
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = colours[k].withValues(alpha: 0.55)
+          ..blendMode = BlendMode.plus,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LevelsPainter old) => old.levels != levels;
+}
+
 /// Takes a touch on a point at once, before a scrolling sheet can claim it.
 class _GrabPoint extends PanGestureRecognizer {
   bool Function(Offset) grabs = (_) => false;
@@ -1781,7 +2276,31 @@ class Section extends StatelessWidget {
     _ => _motion(),
   });
 
-  List<Widget> _picture() => [
+  List<Widget> _picture() => c.isLayer ? _layer() : _place();
+
+  List<Widget> _layer() => [
+    const Empty(
+      'Filters, effects and colours chosen while this is selected change everything beneath it. With a mask, only that part.',
+    ),
+    if (c.props['mask'] != 'none') ...[
+      dial(s, c, 'scale', 'Scale', 0.05, 4, percent, 1),
+      dial(s, c, 'x', 'Across', -1, 1, percent, 0),
+      dial(s, c, 'y', 'Down', -1, 1, percent, 0),
+      dial(s, c, 'rotation', 'Rotation', -180, 180, (v) => '${v.round()}°', 0),
+    ],
+    dial(s, c, 'opacity', 'Opacity', 0, 1, percent, 1),
+    if (c.props['mask'] != 'none') ..._follow(),
+    _blend(),
+  ];
+
+  Widget _blend() => Pick(
+    'Blend',
+    (s.options['blends'] as List).cast(),
+    c.props['blend'],
+    (v) => _patch({'blend': v}),
+  );
+
+  List<Widget> _place() => [
     dial(s, c, 'scale', 'Scale', 0.05, 4, percent, 1),
     dial(s, c, 'x', 'Across', -1, 1, percent, 0),
     dial(s, c, 'y', 'Down', -1, 1, percent, 0),
@@ -1827,12 +2346,7 @@ class Section extends StatelessWidget {
         ),
       ],
     ),
-    Pick(
-      'Blend',
-      (s.options['blends'] as List).cast(),
-      c.props['blend'],
-      (v) => _patch({'blend': v}),
-    ),
+    _blend(),
   ];
 
   Widget _replace() => Btn(
@@ -1952,27 +2466,78 @@ class Section extends StatelessWidget {
   }
 
   List<Widget> _mask() => [
+    ValueListenableBuilder(
+      valueListenable: s.drawing,
+      builder: (_, now, _) => column(
+        now == c.id
+            ? [
+                const Empty(
+                  'Draw around a thing in the picture, or tap its corners one after another. Drag a corner to move it, tap it to remove it.',
+                ),
+                ValueListenableBuilder(
+                  valueListenable: s.outline,
+                  builder: (_, points, _) => Btn(
+                    'Done',
+                    icon: 'check',
+                    primary: true,
+                    onTap: points.length < 3 ? null : s.finishDrawing,
+                  ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Btn(
+                        'Start again',
+                        onTap: () => s.outline.value = const [],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Btn(
+                        'Cancel',
+                        onTap: () => s.finishDrawing(keep: false),
+                      ),
+                    ),
+                  ],
+                ),
+              ]
+            : _maskShape(),
+      ),
+    ),
+  ];
+
+  List<Widget> _maskShape() => [
     Pick(
       'Shape',
       (s.options['masks'] as List).cast(),
       c.props['mask'],
-      (v) => _patch({'mask': v}),
+      (v) => v == 'drawn' && (c.props['mask_points'] as List).isEmpty
+          ? s.startDrawing(c)
+          : _patch({'mask': v}),
+    ),
+    Btn(
+      c.props['mask'] == 'drawn' ? 'Change the drawing' : 'Draw a shape',
+      icon: 'pen',
+      onTap: () => s.startDrawing(c),
     ),
     if (c.props['mask'] != 'none') ...[
-      _plain('mask_size', 'Size', 0.05, 2, 0.5),
+      dial(s, c, 'mask_size', 'Size', 0.05, 2, percent, 0.5),
       _plain('mask_feather', 'Feather', 0, 1, 0.05),
-      _plain('mask_x', 'Across', -1, 1, 0),
-      _plain('mask_y', 'Down', -1, 1, 0),
-      Dial(
-        'Rotation',
-        value: c.prop('mask_rotation'),
-        min: -180,
-        max: 180,
-        reset: 0,
-        show: (v) => '${v.round()}°',
-        group: s.group,
-        onChanged: (v, g) => _patch({'mask_rotation': v}, g),
-      ),
+      // A layer is its mask: it is placed as a whole.
+      if (!c.isLayer) ...[
+        dial(s, c, 'mask_x', 'Across', -1, 1, percent, 0),
+        dial(s, c, 'mask_y', 'Down', -1, 1, percent, 0),
+        dial(
+          s,
+          c,
+          'mask_rotation',
+          'Rotation',
+          -180,
+          180,
+          (v) => '${v.round()}°',
+          0,
+        ),
+      ],
       _toggle('Show the outside instead', 'mask_invert'),
     ],
   ];
@@ -2088,6 +2653,7 @@ class Section extends StatelessWidget {
             ),
           ]),
         ),
+        if ((s.options['speech'] as List).isNotEmpty) _words(),
       ],
       _search('Lower while others sound', 'vol', () => s.makeWay(c)),
       _searching('Listening'),
@@ -2097,6 +2663,7 @@ class Section extends StatelessWidget {
           icon: 'x',
           onTap: () => s.clearKeys(c, ['volume']),
         ),
+      if (c.beats.isNotEmpty && isSound(s, c)) ..._toBeat(),
       if (c.beats.isEmpty)
         ValueListenableBuilder(
           valueListenable: s.findingBeats,
@@ -2121,6 +2688,44 @@ class Section extends StatelessWidget {
         ),
     ];
   }
+
+  /// Cuts by reading instead of listening.
+  Widget _words() => ValueListenableBuilder(
+    valueListenable: s.transcribing,
+    builder: (_, done, _) => done == null
+        ? Btn(
+            'Cut by its words',
+            icon: 'text',
+            onTap: (s.options['more_speech'] as List).contains(spoken.value)
+                ? null
+                : () => s.transcribe(c, _code(spoken), words: true),
+          )
+        : column([
+            Text('Listening… ${percent(done)}', style: small),
+            Btn('Stop', icon: 'x', onTap: () => s.run('stop_transcribing')),
+          ]),
+  );
+
+  List<Widget> _toBeat() => [
+    const Label('Cut the pictures to the beat'),
+    ValueListenableBuilder(
+      valueListenable: everyBeat,
+      builder: (_, every, _) => column([
+        Seg(
+          const {1: 'Each', 2: '2nd', 4: '4th', 8: '8th'},
+          every,
+          (v) => everyBeat.value = v,
+        ),
+        Btn(
+          'End clips on ${every == 1 ? 'a beat' : 'every ${every}th beat'.replaceFirst('2th', '2nd')}',
+          icon: 'split',
+          onTap: s.tracks.first.clips.isEmpty
+              ? null
+              : () => s.cutToBeat(c, every),
+        ),
+      ]),
+    ),
+  ];
 
   void _curve(List<(double, double)> points, [String g = '']) =>
       s.edit('speed_curve', {
@@ -2179,6 +2784,12 @@ class Section extends StatelessWidget {
       icon: 'reverse',
       onTap: () => s.edit('reverse', {'clip': c.id}),
     ),
+    if (!isSound(s, c) && (c.speed < 1 || c.curve.any((p) => p.$2 < 1))) ...[
+      _toggle('Smooth slow motion', 'flowing'),
+      const Empty(
+        'Works out the moments between two pictures. The preview may be slower.',
+      ),
+    ],
     if (!isSound(s, c)) ...[
       _search('Split at every new shot', 'split', () => s.splitScenes(c)),
       _searching('Looking'),
@@ -2228,15 +2839,43 @@ class Section extends StatelessWidget {
         valueListenable: s.playhead,
         builder: (_, at, _) => Pick(
           'From this keyframe to the next',
-          const ['smooth', 'steady', 'speeding', 'slowing', 'hold'],
+          const ['smooth', 'steady', 'speeding', 'slowing', 'hold', 'own'],
           c.easeAt(at),
-          (v) => s.edit('ease', {'clip': c.id, 'at': at, 'ease': v}),
+          (v) => _ease(at, v == 'own' ? handlesOf(null) : v),
+          name: (v) => v == 'own' ? 'Your own curve' : title(v),
         ),
       ),
+    if (c.animated)
+      ValueListenableBuilder(
+        valueListenable: s.playhead,
+        builder: (_, at, _) => c.easeAt(at) != 'own'
+            ? const SizedBox.shrink()
+            : column([
+                HandleEditor(
+                  handlesOf(c.keyBefore(at)),
+                  (v, g) => _ease(at, v, g),
+                  group: s.group,
+                ),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final e in ownCurves.entries)
+                      Btn(e.key, onTap: () => _ease(at, e.value)),
+                  ],
+                ),
+              ]),
+      ),
     const Empty(
-      'For your own movement, press the diamond beside Scale, Across, Down, Rotation or Opacity, move the playhead, then change the value.',
+      'For your own movement, press the diamond beside a value, move the playhead, then change the value.',
     ),
   ];
+
+  void _ease(int at, Object how, [String g = '']) => s.edit('ease', {
+    'clip': c.id,
+    'at': at,
+    'ease': how is String ? how : {'own': how},
+  }, g);
 
   void _style(Map<String, dynamic> p, [String g = '']) =>
       s.edit('style', {'clip': c.id, 'patch': p}, g);
@@ -2464,7 +3103,8 @@ class Section extends StatelessWidget {
 Map<String, String> sectionsFor(Session s, Clip c) => {
   if (c.text != null) 'style': 'Text',
   if (c.shape != null) 'style': 'Colour',
-  if (!isSound(s, c)) 'picture': 'Picture',
+  if (!isSound(s, c)) 'picture': c.isLayer ? 'Layer' : 'Picture',
+  if (c.isLayer) 'mask': 'Mask',
   if (hasSound(s, c)) 'sound': 'Sound',
   if (hasSpeed(s, c)) 'speed': 'Speed',
   if (!isSound(s, c)) 'motion': 'Motion',
@@ -2528,6 +3168,38 @@ class ProjectPanel extends StatelessWidget {
       'Fills the empty edges when a clip does not fit the frame. With “Keep only people” it softens what is behind them.',
     ),
     ...previewSettings(s),
+    Btn(
+      'Use this moment as the cover',
+      icon: 'media',
+      onTap: s.isEmpty ? null : () => s.edit('cover', {'at': s.playhead.value}),
+    ),
+    if (s.project!['cover'] case final int at)
+      Row(
+        children: [
+          Expanded(child: Text('Cover: ${clock(at, s.frame)}', style: small)),
+          Btn('Go there', onTap: () => s.seek(at)),
+          const SizedBox(width: 8),
+          Btn('Remove', onTap: () => s.edit('cover', {})),
+        ],
+      ),
+    const Empty(
+      'Stands for the project here, and is kept in the video for apps that show covers.',
+    ),
+    ValueListenableBuilder(
+      valueListenable: s.packing,
+      builder: (_, done, _) => Btn(
+        done == null ? 'Save as one file' : 'Saving… ${percent(done)}. Stop',
+        icon: done == null ? 'folder' : 'x',
+        onTap: s.isEmpty
+            ? null
+            : done == null
+            ? s.pack
+            : () => s.run('stop_packing'),
+      ),
+    ),
+    const Empty(
+      'Holds the project with its videos, photos and sound, to keep safe or open on another device.',
+    ),
     Btn(
       'Save as a template',
       icon: 'copy',

@@ -412,6 +412,33 @@ impl Grey {
         let d = img.data.chunks_exact(4).map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).collect();
         Grey { w: img.width as usize, h: img.height as usize, d }
     }
+    /// Small, and lying as the picture is stored.
+    pub fn small(img: &Image, side: usize) -> Grey {
+        let (iw, ih) = (img.width as usize, img.height as usize);
+        let k = (side as f32 / iw.max(ih) as f32).min(1.0);
+        let (w, h) = (((iw as f32 * k) as usize).max(2), ((ih as f32 * k) as usize).max(2));
+        let light = |x: usize, y: usize| {
+            let i = y * iw + x;
+            let p = |c: usize| {
+                if img.deep {
+                    crate::media::whole(u16::from_le_bytes([img.data[i * 8 + c * 2], img.data[i * 8 + c * 2 + 1]])).min(1.0) * 255.0
+                } else {
+                    img.data[i * 4 + c] as f32
+                }
+            };
+            0.299 * p(0) + 0.587 * p(1) + 0.114 * p(2)
+        };
+        let span = |i: usize, n: usize, all: usize| (i * all / n, ((i + 1) * all / n).max(i * all / n + 1));
+        let d = (0..w * h)
+            .map(|i| {
+                let ((x0, x1), (y0, y1)) = (span(i % w, w, iw), span(i / w, h, ih));
+                // Four places say enough about each part.
+                let (mx, my) = ((x0 + x1) / 2, (y0 + y1) / 2);
+                (light(x0, y0) + light(mx, y0) + light(x0, my) + light(mx, my)) / 4.0
+            })
+            .collect();
+        Grey { w, h, d }
+    }
     fn half(&self) -> Grey {
         let (w, h) = (self.w / 2, self.h / 2);
         let p = |x, y| self.d[y * self.w + x];

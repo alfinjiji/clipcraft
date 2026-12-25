@@ -192,6 +192,8 @@ pub struct VideoDecoder {
     current: Option<(Time, Arc<Image>)>,
     draining: bool,
     ended: bool,
+    /// `next`, made into a picture.
+    coming: Option<(Time, Arc<Image>)>,
     /// Recent frames kept while stepping backwards.
     back: VecDeque<(Time, Arc<Image>)>,
 }
@@ -222,6 +224,7 @@ impl VideoDecoder {
             input, stream, base, start, decoder, turns, source,
             bound: (max_w.max(2), max_h.max(2)),
             scaler: None, hdr: None, keep: false, next: None, current: None, draining: false, ended: false,
+            coming: None,
             back: VecDeque::new(),
         })
     }
@@ -265,7 +268,7 @@ impl VideoDecoder {
             self.input.seek(0, ..).map_err(err("this file cannot be searched"))?;
         }
         self.decoder.flush();
-        (self.next, self.current) = (None, None);
+        (self.next, self.current, self.coming) = (None, None, None);
         (self.draining, self.ended) = (false, false);
         Ok(())
     }
@@ -322,13 +325,31 @@ impl VideoDecoder {
             }
         }
         if let Some((ht, hf)) = held {
-            let img = Arc::new(self.convert(&hf)?);
+            let img = match self.coming.take().filter(|c| c.0 == ht) {
+                Some(c) => c.1,
+                None => Arc::new(self.convert(&hf)?),
+            };
             if backwards {
                 self.back.push_back((ht, img.clone()));
             }
             self.current = Some((ht, img));
         }
         self.current.as_ref().map(|c| c.1.clone()).ok_or_else(|| "no picture could be decoded".into())
+    }
+
+    /// After `frame_at(t)`: when that frame began, and the one that follows it.
+    fn around(&mut self, t: Time) -> Option<(Time, Time, Arc<Image>)> {
+        let t = t.max(0) + SLOP;
+        if let Some(i) = self.back.iter().rposition(|(bt, _)| *bt <= t).filter(|&i| i + 1 < self.back.len()) {
+            return Some((self.back[i].0, self.back[i + 1].0, self.back[i + 1].1.clone()));
+        }
+        let from = self.current.as_ref()?.0;
+        let (to, f) = self.next.take()?;
+        if self.coming.as_ref().is_none_or(|c| c.0 != to) {
+            self.coming = self.convert(&f).ok().map(|i| (to, Arc::new(i)));
+        }
+        self.next = Some((to, f));
+        Some((from, to, self.coming.as_ref()?.1.clone()))
     }
 
     /// The next frame in the file, whatever was asked for before.
@@ -408,10 +429,16 @@ struct Hdr {
 pub const PEAK: f32 = 1000.0 / 203.0;
 
 /// The bits of a 16-bit float for 0..65504.
-fn half(v: f32) -> u16 {
+pub fn half(v: f32) -> u16 {
     let b = v.to_bits();
     let e = (b >> 23) as i32 - 112;
     if e <= 0 { (v * 16_777_216.0) as u16 } else { ((e << 10) as u32 + (b >> 13 & 0x3ff)) as u16 }
+}
+
+/// The number a 16-bit float stands for, if it is not negative.
+pub fn whole(v: u16) -> f32 {
+    let (e, m) = ((v >> 10 & 31) as i32, (v & 0x3ff) as f32);
+    if e == 0 { m / 16_777_216.0 } else { (1.0 + m / 1024.0) * 2f32.powi(e - 15) }
 }
 
 impl Hdr {
@@ -496,7 +523,20 @@ pub fn still(a: &Asset, bound: (u32, u32)) -> Res<Image> {
 struct Request {
     t: Time,
     step: Time,
-    reply: Option<Sender<Res<Arc<Image>>>>,
+    /// Also fill the time until the following frame.
+    flowing: bool,
+    reply: Option<Sender<Res<Shot>>>,
+}
+
+/// A frame and, if asked for, how it turns into the next.
+type Shot = (Arc<Image>, Option<Between>);
+
+/// A moment between two frames of a video.
+pub struct Between {
+    pub next: Arc<Image>,
+    pub flow: Arc<Image>,
+    /// How far on the way to the next frame, 0..1.
+    pub at: f32,
 }
 
 /// One thread per clip: layers decode in parallel and the following frame is prepared
@@ -523,26 +563,47 @@ const MAX_STILLS: usize = 24;
 
 fn worker(path: String, bound: (u32, u32), keep: bool, rx: Receiver<Request>) {
     let mut dec: Option<Res<VideoDecoder>> = None;
-    let mut ready: Option<(Time, Res<Arc<Image>>)> = None;
+    let mut ready: Option<((Time, bool), Res<Shot>)> = None;
+    let mut flow: Option<((u64, u64), Option<Arc<Image>>)> = None;
     let mut queued: Option<Request> = None;
     loop {
         let Some(rq) = queued.take().or_else(|| rx.recv().ok()) else { return };
         let d = dec.get_or_insert_with(|| VideoDecoder::open(&path, bound.0, bound.1).map(|d| VideoDecoder { keep, ..d }));
-        let mut get = |t| d.as_mut().map_err(|e| e.clone()).and_then(|d| d.frame_at(t));
+        let flowing = rq.flowing;
+        let mut get = |t: Time| -> Res<Shot> {
+            let d = d.as_mut().map_err(|e| e.clone())?;
+            let img = d.frame_at(t)?;
+            if !flowing {
+                return Ok((img, None));
+            }
+            let between = d.around(t).and_then(|(from, to, next)| {
+                let at = (t - from) as f32 / (to - from).max(1) as f32;
+                // Far apart, two frames say little about what lies between them.
+                if to - from > FLICKS / 5 || !(0.02..1.0).contains(&at) {
+                    return None;
+                }
+                let pair = (img.id, next.id);
+                if flow.as_ref().is_none_or(|f| f.0 != pair) {
+                    flow = Some((pair, crate::flow::between(&img, &next).map(Arc::new)));
+                }
+                Some(Between { next, flow: flow.as_ref()?.1.clone()?, at })
+            });
+            Ok((img, between))
+        };
         match rq.reply {
             Some(reply) => {
                 let r = match ready.take() {
-                    Some((t, r)) if t == rq.t => r,
+                    Some((t, r)) if t == (rq.t, flowing) => r,
                     _ => get(rq.t),
                 };
                 let _ = reply.send(r);
                 queued = rx.try_recv().ok();
                 if queued.is_none() && rq.step != 0 {
                     let t = rq.t + rq.step;
-                    ready = Some((t, get(t)));
+                    ready = Some(((t, flowing), get(t)));
                 }
             }
-            None if ready.as_ref().is_none_or(|r| r.0 != rq.t) => ready = Some((rq.t, get(rq.t))),
+            None if ready.as_ref().is_none_or(|r| r.0 != (rq.t, flowing)) => ready = Some(((rq.t, flowing), get(rq.t))),
             None => {}
         }
     }
@@ -585,12 +646,13 @@ impl FramePool {
     }
 
     /// Starts decoding; call `wait` on the result once every layer has been requested.
-    pub fn request(&mut self, clip: &str, a: &Asset, t: Time, step: Time) -> Pending {
+    /// `flowing` asks for the moment between two frames.
+    pub fn request(&mut self, clip: &str, a: &Asset, t: Time, step: Time, flowing: bool) -> Pending {
         if a.kind == AssetKind::Image {
             self.tick += 1;
             if let Some((used, img)) = self.stills.get_mut(&a.id) {
                 *used = self.tick;
-                return Pending::Ready(Ok(img.clone()));
+                return Pending::Ready(Ok((img.clone(), None)));
             }
             let r = VideoDecoder::open(&a.path, self.bound.0, self.bound.1).and_then(|d| VideoDecoder { keep: self.keep, ..d }.frame_at(0));
             if let Ok(img) = &r {
@@ -600,27 +662,27 @@ impl FramePool {
                     self.stills.remove(&old);
                 }
             }
-            return Pending::Ready(r);
+            return Pending::Ready(r.map(|i| (i, None)));
         }
         let (tx, rx) = channel();
-        self.send(clip, a, Request { t, step, reply: Some(tx) });
+        self.send(clip, a, Request { t, step, flowing, reply: Some(tx) });
         Pending::Waiting(rx)
     }
 
     /// Prepares a clip that is about to appear.
     pub fn warm(&mut self, clip: &str, a: &Asset, t: Time) {
         if a.kind == AssetKind::Video && !self.workers.contains_key(&(clip.to_string(), self.path(a))) {
-            self.send(clip, a, Request { t, step: 0, reply: None });
+            self.send(clip, a, Request { t, step: 0, flowing: false, reply: None });
         }
     }
 }
 
 pub enum Pending {
-    Ready(Res<Arc<Image>>),
-    Waiting(Receiver<Res<Arc<Image>>>),
+    Ready(Res<Shot>),
+    Waiting(Receiver<Res<Shot>>),
 }
 impl Pending {
-    pub fn wait(self) -> Res<Arc<Image>> {
+    pub fn wait(self) -> Res<Shot> {
         match self {
             Pending::Ready(r) => r,
             Pending::Waiting(rx) => rx.recv().unwrap_or_else(|_| Err("the decoder stopped".into())),

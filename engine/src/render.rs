@@ -1,7 +1,7 @@
 //! GPU compositor. Preview and export both call `Renderer::render`; only the output
 //! size differs.
 
-use crate::media::{FramePool, Image, Pending};
+use crate::media::{Between, FramePool, Image, Pending};
 use crate::model::*;
 use crate::raster::Raster;
 use bytemuck::{Pod, Zeroable};
@@ -52,6 +52,7 @@ struct LayerUniform {
     mixer: [[f32; 4]; 6],
     curves: [[f32; 4]; 5],
     warps: [crate::face::Warp; crate::face::WARPS],
+    corners: [[f32; 4]; CORNERS / 2],
 }
 
 /// What one track shows at an instant.
@@ -194,6 +195,8 @@ struct Draw<'a> {
 enum Source {
     Failed(String),
     Pending(Pending, f32, f32),
+    /// The film so far.
+    Under,
     Ready(Arc<Image>, f32, f32),
 }
 
@@ -203,7 +206,7 @@ impl Draw<'_> {
         if let Source::Pending(..) = &self.source
             && let Source::Pending(p, bw, bh) = std::mem::replace(&mut self.source, Source::Failed(String::new()))
         {
-            self.source = p.wait().map_or_else(Source::Failed, |i| Source::Ready(i, bw, bh));
+            self.source = p.wait().map_or_else(Source::Failed, |i| Source::Ready(i.0, bw, bh));
         }
         let Source::Ready(img, bw, bh) = &self.source else { return None };
         let (k, own) = ((w as f32 / bw).max(h as f32 / bh), &self.props);
@@ -321,7 +324,7 @@ impl Renderer {
         };
         let layout2 = bgl(&[tex(2)]);
         let layout4 = bgl(&[tex(2), tex(3), tex(4)]);
-        let layout_layer = bgl(&[tex(2), tex(5), tex(6)]);
+        let layout_layer = bgl(&[tex(2), tex(5), tex(6), tex(7), tex(8)]);
         let pipe = |entry: &str, l: &wgpu::BindGroupLayout| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
@@ -437,7 +440,7 @@ impl Renderer {
     }
 
     fn prepare<'a>(&mut self, p: &Project, clip: &'a Clip, t: Time, pool: &mut FramePool, step: Time) -> Draw<'a> {
-        let props = animated(clip, t);
+        let mut props = animated(clip, t);
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         // Rasterize text a little larger than shown so scaled titles stay crisp.
         let k = 1.5f32.powi(props.scale.max(0.01).log(1.5).ceil() as i32).clamp(1.0, 5.0);
@@ -465,13 +468,24 @@ impl Renderer {
                 if crate::study::wants_steady(p, clip) {
                     look.1 = pool.studies.steady(clip, st).unwrap_or(look.1);
                 }
-                Source::Pending(pool.request(&clip.id, a, st, ss), aw * fit, ah * fit)
+                Source::Pending(pool.request(&clip.id, a, st, ss, props.flowing && !frozen), aw * fit, ah * fit)
             }
             Content::Text(s) => {
                 let part = (t - clip.start) as f32 / clip.duration as f32;
                 let img = self.raster.text(s, w.min(h) * k, w * 0.9 * k, part);
                 let (iw, ih) = (img.width as f32 / k, img.height as f32 / k);
                 Source::Ready(img, iw, ih)
+            }
+            Content::Layer => {
+                // Its place, size and turn are those of the mask; only animations move the picture.
+                let own = clip.props_at(t.clamp(clip.start, clip.end()));
+                let (x, y) = (own.x + own.shift_x, own.y + own.shift_y);
+                (props.x, props.y) = (props.x - x, props.y - y);
+                (props.scale, props.rotation) = (props.scale / own.scale, props.rotation - own.rotation);
+                (props.mask_x, props.mask_y) = (props.mask_x + x * 2.0, props.mask_y + y * 2.0);
+                (props.mask_size, props.mask_rotation) = (props.mask_size * own.scale, props.mask_rotation + own.rotation);
+                look.0 = w / h;
+                Source::Under
             }
             Content::Shape { shape, color } => {
                 let side = w.min(h);
@@ -482,21 +496,59 @@ impl Renderer {
         Draw { clip, props, source, people, warps, look, behind: false }
     }
 
-    /// Draws one clip into `target` (2 or 3).
-    fn draw(&mut self, enc: &mut wgpu::CommandEncoder, d: Draw, t: Time, target: usize) -> Res<()> {
+    /// Draws one clip into `target` (2 or 3). The film so far is in target `film`.
+    fn draw(&mut self, enc: &mut wgpu::CommandEncoder, d: Draw, t: Time, target: usize, film: usize) -> Res<()> {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let mut between: Option<Between> = None;
         let (img, bw, bh) = match d.source {
             Source::Failed(e) => return Err(e),
-            Source::Ready(i, w, h) => (i, w, h),
-            Source::Pending(p, w, h) => (p.wait()?, w, h),
+            Source::Under => (None, w, h),
+            Source::Ready(i, w, h) => (Some(i), w, h),
+            Source::Pending(p, w, h) => {
+                let (i, b) = p.wait()?;
+                between = b;
+                (Some(i), w, h)
+            }
         };
         let p = &d.props;
-        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let blur = p.blur * w.min(h) * 0.12;
+        let soften = |s: &Self, enc: &mut wgpu::CommandEncoder, from: usize, by: usize, to: usize| {
+            let k = blur / 16.0;
+            s.pass(enc, &s.blur, by, bytemuck::bytes_of(&[k / w, 0.0, 0.0, 0.0]), &[(2, &s.targets[from])]);
+            s.pass(enc, &s.blur, to, bytemuck::bytes_of(&[0.0, k / h, 0.0, 0.0]), &[(2, &s.targets[by])]);
+        };
         let (cx, cy) = (w * (0.5 + p.x), h * (0.5 + p.y));
         let (rw, rh) = (bw * p.scale, bh * p.scale);
-        if !d.behind {
+        if img.is_none() {
+            // What can be taken hold of is the mask.
+            let (mx, my) = match p.mask.as_str() {
+                "none" => (0.0, 0.0),
+                "rectangle" => (p.mask_size, p.mask_size),
+                "drawn" => {
+                    let far = |i: usize| p.mask_points.iter().map(|q| q[i].abs()).fold(0.0, f32::max) * p.mask_size * 2.0;
+                    (far(0), far(1))
+                }
+                _ => (p.mask_size * w.min(h) / w, p.mask_size * w.min(h) / h),
+            };
+            if mx > 0.0 {
+                self.bounds.push(Bounds { id: d.clip.id.clone(), x: 0.5 + p.mask_x / 2.0, y: 0.5 + p.mask_y / 2.0, w: mx, h: my, rotation: p.mask_rotation });
+            }
+        } else if !d.behind {
             self.bounds.push(Bounds { id: d.clip.id.clone(), x: cx / w, y: cy / h, w: rw / w, h: rh / h, rotation: p.rotation });
         }
-        let view = self.upload(&d.clip.id, &img)?;
+        let view = match &img {
+            Some(i) => self.upload(&d.clip.id, i)?,
+            // Soften it before the mask cuts it out, so that nothing sharp shows at the edge.
+            None if blur > 0.3 => {
+                soften(self, enc, film, target, 4);
+                self.targets[4].clone()
+            }
+            None => self.targets[film].clone(),
+        };
+        let (later, flow) = match &between {
+            Some(b) => (self.upload(&format!("{} next", d.clip.id), &b.next)?, self.upload(&format!("{} flow", d.clip.id), &b.flow)?),
+            None => (view.clone(), view.clone()),
+        };
         let people = match &d.people {
             Some(m) => self.upload(&format!("{} people", d.clip.id), m)?,
             None => view.clone(),
@@ -511,7 +563,7 @@ impl Renderer {
         let u = LayerUniform {
             canvas: [w, h, seconds(t - d.clip.start) as f32, d.look.0],
             rect: [cx, cy, (rw / 2.0).max(0.5), (rh / 2.0).max(0.5)],
-            rot: [cos, sin, img.quarter_turns as f32, p.opacity],
+            rot: [cos, sin, img.as_ref().map_or(0, |i| i.quarter_turns) as f32, p.opacity],
             flip: [p.flip_h as u8 as f32, p.flip_v as u8 as f32, index(EFFECTS, &p.effect), p.effect_amount],
             crop: p.crop,
             adj0: [p.brightness, p.contrast, p.saturation, p.temperature],
@@ -527,17 +579,19 @@ impl Renderer {
             },
             mixer: std::array::from_fn(|i| {
                 let ([a, b, c], strength) = (p.mixer[i], if look.is_some() { p.lut_amount } else { 0.0 });
-                [a, b, c, [strength, d.warps.len() as f32, 0.0, 0.0, 0.0, 0.0][i]]
+                [a, b, c, [strength, d.warps.len() as f32, between.as_ref().map_or(0.0, |b| b.at), p.mask_points.len() as f32, 0.0, 0.0][i]]
             }),
             curves: std::array::from_fn(|i| [p.curves[1][i], p.curves[2][i], p.curves[3][i], p.curves[0][i]]),
             warps: std::array::from_fn(|i| d.warps.get(i).copied().unwrap_or_default()),
+            corners: std::array::from_fn(|i| {
+                let c = |i: usize| p.mask_points.get(i).copied().unwrap_or_default();
+                let (a, b) = (c(i * 2), c(i * 2 + 1));
+                [a[0], a[1], b[0], b[1]]
+            }),
         };
-        let blur = p.blur * w.min(h) * 0.12;
-        self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people), (6, &table)]);
-        if blur > 0.3 {
-            let s = blur / 16.0;
-            self.pass(enc, &self.blur, 4, bytemuck::bytes_of(&[s / w, 0.0, 0.0, 0.0]), &[(2, &self.targets[target])]);
-            self.pass(enc, &self.blur, target, bytemuck::bytes_of(&[0.0, s / h, 0.0, 0.0]), &[(2, &self.targets[4])]);
+        self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people), (6, &table), (7, &later), (8, &flow)]);
+        if blur > 0.3 && img.is_some() {
+            soften(self, enc, target, 4, target);
         }
         Ok(())
     }
@@ -631,12 +685,12 @@ impl Renderer {
             let mut clear = |s: &Self, target| drop(s.begin(&mut enc, target, wgpu::Color::TRANSPARENT));
             clear(self, 2);
             clear(self, 3);
-            if let Err(e) = self.draw(&mut enc, incoming, t, 2) {
+            if let Err(e) = self.draw(&mut enc, incoming, t, 2, acc) {
                 errors.push(e);
             }
             let (kind, progress) = transition.map_or((-1.0, 0.0), |(k, p)| (index(TRANSITIONS, k), p));
             if let Some(o) = outgoing
-                && let Err(e) = self.draw(&mut enc, o, t, 3)
+                && let Err(e) = self.draw(&mut enc, o, t, 3, acc)
             {
                 errors.push(e);
             }

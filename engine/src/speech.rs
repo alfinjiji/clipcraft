@@ -216,7 +216,8 @@ fn lines(text: &str, from: Time, to: Time) -> Vec<Line> {
 
 /// `language` is a two-letter code, or nothing to find out. `progress` hears 0..1.
 /// `dir` is where added languages are.
-pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<AtomicBool>, progress: Arc<dyn Fn(f32) + Send + Sync>) -> Result<Vec<Line>, String> {
+/// With `words`, every word is a line of its own, where the language allows.
+pub fn listen(sound: &[f32], language: Option<&str>, words: bool, dir: &Path, stop: Arc<AtomicBool>, progress: Arc<dyn Fn(f32) + Send + Sync>) -> Result<Vec<Line>, String> {
     let e = |e: whisper_rs::WhisperError| format!("the speech could not be read: {e}");
     if !available() {
         return Err("automatic captions are not part of this build".into());
@@ -246,7 +247,7 @@ pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<Atomi
     // More threads gain little and would starve the interface.
     p.set_n_threads(std::thread::available_parallelism().map_or(2, |n| n.get() as i32 - 1).clamp(1, 4));
     p.set_token_timestamps(true);
-    p.set_max_len(LINE);
+    p.set_max_len(if words { 1 } else { LINE });
     p.set_split_on_word(true);
     if own.is_some() {
         p.set_token_timestamps(false);
@@ -323,7 +324,7 @@ pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<Atomi
     let spoken = whisper_rs::get_lang_str(state.full_lang_id_from_state()).unwrap_or_default();
     if language.is_none() && extra(dir, spoken).is_some() {
         drop((state, context, one));
-        return listen(sound, Some(spoken), dir, stop, progress);
+        return listen(sound, Some(spoken), words, dir, stop, progress);
     }
     if language.is_none() && EXTRA.iter().any(|e| e.language == spoken) {
         return Err("the speech seems to be in a language that needs its own file; choose the language to add it".into());
@@ -342,11 +343,22 @@ pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<Atomi
             continue;
         }
         // Over silence the model can get stuck on one line.
-        if out.last().is_some_and(|l| l.text == text) {
+        if !words && out.last().is_some_and(|l| l.text == text) {
             out.last_mut().unwrap().end = to;
             continue;
         }
         out.push(Line { start: from, end: to, text });
+    }
+    if words {
+        // Each word lasts until the next one starts, unless there is a pause.
+        for i in 1..out.len() {
+            let next = out[i].start;
+            let l = &mut out[i - 1];
+            if next - l.end < FLICKS / 4 {
+                l.end = next.max(l.start + 1);
+            }
+        }
+        return Ok(out);
     }
     tighten(&mut out, sound);
     Ok(out)

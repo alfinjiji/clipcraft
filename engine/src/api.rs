@@ -46,7 +46,10 @@ enum Command {
     Pause,
     Seek { t: Time },
     Poll,
-    Export { settings: Settings },
+    /// Makes a file of the open project, or of another one while none is open.
+    Export { settings: Settings, #[serde(default)] project: Option<String> },
+    /// The colours of the picture on screen; see `scopes`.
+    Scopes,
     CancelExport,
     Options,
     /// Looks from files, for the whole app.
@@ -74,7 +77,13 @@ enum Command {
     /// Composes music of this length; answers with a `ready` event.
     AddMusic { music: String, length: Time, at: Time },
     /// Writes captions for one clip, or for everything; answers with a `speech` event.
-    Transcribe { #[serde(default)] clip: Option<String>, #[serde(default)] language: Option<String> },
+    /// With `words`, answers with a `words` event instead: each word by itself.
+    Transcribe { #[serde(default)] clip: Option<String>, #[serde(default)] language: Option<String>, #[serde(default)] words: bool },
+    /// Writes the open project and its files into one; answers with a `packed` event.
+    Pack { path: PathBuf },
+    /// Makes a project from such a file; answers with a `made` event.
+    Unpack { path: PathBuf },
+    StopPacking,
     StopTranscribing,
     /// Keeps the file for one more spoken language; answers with a `language` event.
     AddLanguage { path: String },
@@ -122,6 +131,8 @@ struct Inner {
     /// Music that is being composed to be tried out.
     wanted: Option<String>,
     transcript: Option<Arc<Transcript>>,
+    /// The project file being written or read: how to end it, and how far it is.
+    packing: Option<(Arc<AtomicBool>, f32)>,
     /// Ends the search for keyframes that is running.
     finding: Option<Arc<AtomicBool>>,
 }
@@ -354,7 +365,7 @@ impl Engine {
                     f.store(true, SeqCst);
                 }
                 drop(self.recorder.lock().unwrap().take());
-                if let Some(ed) = inner.editor.take() {
+                if let Some(ed) = inner.editor.take().filter(|e| e.project.cover.is_none()) {
                     self.save_cover(&ed.project, self.shelves.projects.cover(&ed.project.id));
                 }
                 self.player.set_project(None);
@@ -450,8 +461,18 @@ impl Engine {
             Command::State => Self::state(inner.editor.as_ref().ok_or(none)?, None),
             Command::Edit { edit, group } => {
                 let ed = inner.editor.as_mut().ok_or(none)?;
+                let covers = matches!(edit, Edit::Cover { at: Some(_) });
                 let select = ed.apply(edit, &group)?;
                 self.changed(ed);
+                if covers {
+                    let (me, p) = (self.clone(), ed.project.clone());
+                    in_background(move || {
+                        let made = export::still(&p, &me.studies, p.cover.unwrap_or(0), 270);
+                        if let (Ok((png, _)), Ok(to)) = (made, me.shelves.projects.cover(&p.id)) {
+                            let _ = std::fs::write(to, png);
+                        }
+                    });
+                }
                 Self::state(ed, select)
             }
             Command::Undo | Command::Redo => {
@@ -513,16 +534,25 @@ impl Engine {
                     "bounds": *s.bounds.lock().unwrap(), "errors": *s.errors.lock().unwrap(),
                     "short": s.short.load(SeqCst), "shown": s.shown.load(SeqCst),
                     "dropped": s.dropped.load(SeqCst), "render_us": s.render_us.load(SeqCst),
+                    "packing": inner.packing.as_ref().map(|p| p.1),
                     "preparing": self.preparing.load(SeqCst),
                     "recording": self.recorder.lock().unwrap().as_ref().map(Recording::status),
                     "export": inner.export.as_ref().map(|p| json!([p.done.load(SeqCst), p.total.load(SeqCst)])),
                 })
             }
-            Command::Export { settings } => {
+            Command::Scopes => {
+                let f = self.player.shared.frame.lock().unwrap().clone();
+                f.map_or(Value::Null, |f| json!(crate::scopes::measure(&f.data, f.width, f.height)))
+            }
+            Command::Export { settings, project } => {
                 if inner.export.is_some() {
                     return Err("an export is already running".into());
                 }
-                let p = inner.editor.as_ref().ok_or(none)?.project.clone();
+                let p = match project {
+                    Some(_) if inner.editor.is_some() => return Err("close the project first".into()),
+                    Some(id) => Arc::new(self.shelves.projects.load(&id)?),
+                    None => inner.editor.as_ref().ok_or(none)?.project.clone(),
+                };
                 self.player.pause();
                 let progress = Arc::new(Progress::default());
                 inner.export = Some(progress.clone());
@@ -823,7 +853,7 @@ impl Engine {
                 });
                 Value::Null
             }
-            Command::Transcribe { clip, language } => {
+            Command::Transcribe { clip, language, words } => {
                 if inner.transcript.is_some() {
                     return Err("captions are already being written".into());
                 }
@@ -851,7 +881,7 @@ impl Engine {
                         .try_for_each(|a| me.load_audio(a))
                         .and_then(|_| {
                             let sound = crate::speech::hear(&p, &me.sounds.snapshot(), from, &job.stop);
-                            crate::speech::listen(&sound, language.as_deref(), &me.data.join("speech"), job.stop.clone(), Arc::new(move |x| *heard.progress.lock().unwrap() = x))
+                            crate::speech::listen(&sound, language.as_deref(), words, &me.data.join("speech"), job.stop.clone(), Arc::new(move |x| *heard.progress.lock().unwrap() = x))
                         });
                     let mut inner = me.inner.lock().unwrap();
                     // Closed or cancelled meanwhile: nobody is waiting.
@@ -861,7 +891,7 @@ impl Engine {
                     me.event(match r {
                         Ok(mut lines) => {
                             lines.iter_mut().for_each(|l| (l.start, l.end) = (l.start + from, l.end + from));
-                            json!({ "type": "speech", "lines": lines })
+                            json!({ "type": if words { "words" } else { "speech" }, "clip": clip, "lines": lines })
                         }
                         Err(e) => json!({ "type": "speech", "error": e }),
                     });
@@ -888,6 +918,55 @@ impl Engine {
                     return Err("wait until the captions are written".into());
                 }
                 crate::speech::remove(&self.data.join("speech"), &language)?;
+                Value::Null
+            }
+            Command::Pack { .. } | Command::Unpack { .. } => {
+                if inner.packing.is_some() {
+                    return Err("wait until the other project file is finished".into());
+                }
+                let open = inner.editor.as_ref().map(|e| e.project.clone());
+                if matches!(c, Command::Pack { .. }) && open.is_none() {
+                    return Err(none.into());
+                }
+                let halt = Arc::new(AtomicBool::new(false));
+                inner.packing = Some((halt.clone(), 0.0));
+                let me = self.clone();
+                in_background(move || {
+                    let stop = || halt.load(SeqCst);
+                    let progress = |x: f32| {
+                        if let Some(p) = &mut me.inner.lock().unwrap().packing {
+                            p.1 = x;
+                        }
+                    };
+                    let looks = me.data.join("looks");
+                    let event = match c {
+                        Command::Pack { path } => match crate::store::pack(&open.unwrap(), &looks, &path, &stop, &progress) {
+                            Ok(()) => json!({ "type": "packed", "path": path }),
+                            Err(e) => json!({ "type": "packed", "cancelled": e == export::CANCELLED, "error": e }),
+                        },
+                        Command::Unpack { path } => {
+                            let r = crate::store::unpack(&path, &me.data.join("media"), &looks, &stop, &progress)
+                                .and_then(|p| me.shelves.projects.save(&p).map(|_| p.id));
+                            // On a phone the chosen file is a copy made for this.
+                            if path.starts_with(me.data.join("media")) {
+                                let _ = std::fs::remove_file(&path);
+                            }
+                            match r {
+                                Ok(id) => json!({ "type": "made", "project": id }),
+                                Err(e) => json!({ "type": "made", "cancelled": e == export::CANCELLED, "error": e }),
+                            }
+                        }
+                        _ => unreachable!(),
+                    };
+                    me.inner.lock().unwrap().packing = None;
+                    me.event(event);
+                });
+                Value::Null
+            }
+            Command::StopPacking => {
+                if let Some(p) = &inner.packing {
+                    p.0.store(true, SeqCst);
+                }
                 Value::Null
             }
             Command::StopTranscribing => {

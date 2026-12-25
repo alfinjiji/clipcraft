@@ -32,6 +32,23 @@ pub struct Settings {
     /// The moment a picture shows.
     #[serde(default)]
     pub at: Time,
+    /// Only this part of the film.
+    #[serde(default)]
+    pub part: Option<(Time, Time)>,
+    /// Megabits a second for the picture, instead of what `quality` gives.
+    #[serde(default)]
+    pub megabits: Option<f64>,
+}
+
+impl Settings {
+    /// Where to begin and end, on whole frames of the project.
+    fn span(&self, p: &Project) -> (Time, Time) {
+        let whole = p.duration();
+        self.part.map_or((0, whole), |(a, b)| {
+            let from = p.snap(a.clamp(0, whole - p.frame()));
+            (from, p.snap(b.clamp(0, whole)).max(from + p.frame()))
+        })
+    }
 }
 
 #[derive(Default)]
@@ -50,7 +67,11 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings,
     if !(120..=2160).contains(&s.short) || !(1..=120).contains(&s.fps) || !["h264", "hevc", "hdr", "gif", "sound", "picture"].contains(&s.codec.as_str()) {
         return Err("unsupported export size, frame rate or format".into());
     }
-    if s.codec == "gif" && (s.short > 720 || p.duration() > 60 * FLICKS) {
+    if s.megabits.is_some_and(|m| !(0.1..=400.0).contains(&m)) {
+        return Err("choose between 0.1 and 400 megabits a second".into());
+    }
+    let (from, to) = s.span(&p);
+    if s.codec == "gif" && (s.short > 720 || to - from > 60 * FLICKS) {
         return Err("a GIF can be at most 720 pixels high or wide and a minute long; choose a video format instead".into());
     }
     for c in p.tracks.iter().filter(|t| !(t.hidden && t.muted)).flat_map(|t| &t.clips) {
@@ -71,18 +92,23 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings,
 }
 
 fn picture(p: &Project, studies: &Studies, s: &Settings, tmp: &Path) -> Res<String> {
-    let size = fit_size(p, s.short);
+    std::fs::write(tmp, still(p, studies, s.at, s.short)?.0).map_err(err("cannot save the picture"))?;
+    Ok("png".into())
+}
+
+/// A moment of the film as a PNG, and its size.
+pub fn still(p: &Project, studies: &Studies, at: Time, short: u32) -> Res<(Vec<u8>, (u32, u32))> {
+    let size = fit_size(p, short);
     let mut pool = FramePool::new(size);
     pool.studies = studies.clone();
-    let at = p.snap(s.at).clamp(0, p.duration() - p.frame());
+    let at = p.snap(at).clamp(0, (p.duration() - p.frame()).max(0));
     let (f, errors) = Renderer::new()?.render(p, at, size, &mut pool, 0)?;
     if let Some(e) = errors.into_iter().next() {
         return Err(e);
     }
     let size = tiny_skia::IntSize::from_wh(f.width, f.height).ok_or("unsupported export size")?;
     let png = tiny_skia::Pixmap::from_vec(f.data, size).and_then(|p| p.encode_png().ok()).ok_or("the picture could not be made")?;
-    std::fs::write(tmp, png).map_err(err("cannot save the picture"))?;
-    Ok("png".into())
+    Ok((png, (f.width, f.height)))
 }
 
 fn moving_picture(s: &Settings, tmp: &Path, size: (u32, u32), frames: i64, rx: Receiver<Frame>, progress: &Progress) -> Res<String> {
@@ -116,6 +142,8 @@ fn moving_picture(s: &Settings, tmp: &Path, size: (u32, u32), frames: i64, rx: R
 struct SoundOut {
     enc: ff::encoder::audio::Encoder,
     stream: usize,
+    /// Where in the film the file begins, and where it is now.
+    first: i64,
     sample: i64,
     mixed: Vec<f32>,
 }
@@ -139,7 +167,10 @@ impl SoundOut {
         st.set_time_base(SOUND_BASE);
         let stream = st.index();
         let chunk = enc.frame_size().max(1024) as usize;
-        Ok(SoundOut { enc, stream, sample: 0, mixed: vec![0.0; chunk * 2] })
+        Ok(SoundOut { enc, stream, first: 0, sample: 0, mixed: vec![0.0; chunk * 2] })
+    }
+    fn begin(&mut self, at: i64) {
+        (self.first, self.sample) = (at, at);
     }
     fn until(&mut self, p: &Project, pcm: &crate::sound::Bank, end: i64, last: i64, out: &mut ff::format::context::Output, to: ff::Rational) -> Res<()> {
         while self.sample < end.min(last) {
@@ -147,7 +178,7 @@ impl SoundOut {
             let len = (self.mixed.len() / 2).min((last - self.sample) as usize);
             let mut af = ff::frame::Audio::new(PLANAR, len, ff::ChannelLayout::STEREO);
             af.set_rate(RATE);
-            af.set_pts(Some(self.sample));
+            af.set_pts(Some(self.sample - self.first));
             for ch in 0..2 {
                 for (d, v) in af.plane_mut::<f32>(ch).iter_mut().zip(self.mixed.chunks(2)) {
                     *d = v[ch];
@@ -178,21 +209,23 @@ fn drain(enc: &mut ff::encoder::Encoder, out: &mut ff::format::context::Output, 
     Ok(())
 }
 
-fn sound_only(p: &Project, sounds: &Sounds, progress: &Progress, tmp: &Path) -> Res<String> {
+fn sound_only(p: &Project, sounds: &Sounds, s: &Settings, progress: &Progress, tmp: &Path) -> Res<String> {
     let mut out = ff::format::output_as(tmp, "mp4").map_err(err("cannot write to that folder"))?;
     let global = out.format().flags().contains(ff::format::flag::Flags::GLOBAL_HEADER);
     let mut sound = SoundOut::open(&mut out, global)?;
     out.write_header().map_err(err("cannot write the sound"))?;
     let to = out.stream(0).unwrap().time_base();
-    let (pcm, last) = (sounds.snapshot(), p.duration() / SAMPLE);
-    progress.total.store(last as u64, SeqCst);
+    let (from, to_t) = s.span(p);
+    let (pcm, last) = (sounds.snapshot(), to_t / SAMPLE);
+    sound.begin(from / SAMPLE);
+    progress.total.store((last - sound.first) as u64, SeqCst);
     while sound.sample < last {
         if progress.cancel.load(SeqCst) {
             return Err(CANCELLED.into());
         }
         let end = sound.sample + RATE as i64;
         sound.until(p, &pcm, end, last, &mut out, to)?;
-        progress.done.store(sound.sample as u64, SeqCst);
+        progress.done.store((sound.sample - sound.first) as u64, SeqCst);
     }
     sound.finish(&mut out, to)?;
     out.write_trailer().map_err(err("cannot finish the file (is the disk full?)"))?;
@@ -202,13 +235,19 @@ fn sound_only(p: &Project, sounds: &Sounds, progress: &Progress, tmp: &Path) -> 
 fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progress: &Arc<Progress>, tmp: &Path) -> Res<String> {
     match s.codec.as_str() {
         "picture" => return picture(p, studies, s, tmp),
-        "sound" => return sound_only(p, sounds, progress, tmp),
+        "sound" => return sound_only(p, sounds, s, progress, tmp),
         _ => {}
     }
     let size = fit_size(p, s.short);
     let step = FLICKS / s.fps as i64;
-    let frames = (p.duration() + step - 1) / step;
+    let (from, to) = s.span(p);
+    let frames = (to - from + step - 1) / step;
     progress.total.store(frames as u64, SeqCst);
+    // The chosen cover goes into the file, where galleries and file managers look for it.
+    let cover = match p.cover {
+        Some(at) if s.codec != "gif" => Some(still(p, studies, at, s.short.min(720))?),
+        _ => None,
+    };
     let mut renderer = Renderer::with(s.codec == "hdr")?;
     let mut pool = FramePool::new(size);
     pool.keep = s.codec == "hdr";
@@ -218,7 +257,7 @@ fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progr
     let encoder = std::thread::Builder::new()
         .name("encode".into())
         .spawn(move || {
-            if s2.codec == "gif" { moving_picture(&s2, &tmp2, size, frames, rx, &prog2) } else { encode(&p2, &sounds2, &s2, &tmp2, size, frames, rx, &prog2) }
+            if s2.codec == "gif" { moving_picture(&s2, &tmp2, size, frames, rx, &prog2) } else { encode(&p2, &sounds2, &s2, &tmp2, size, frames, rx, &prog2, cover) }
         })
         .map_err(err("cannot start the encoder"))?;
     let mut failure = None;
@@ -227,7 +266,7 @@ fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progr
             failure = Some(CANCELLED.to_string());
             break;
         }
-        match renderer.render(p, i * step, size, &mut pool, step) {
+        match renderer.render(p, from + i * step, size, &mut pool, step) {
             // A skipped layer would silently change the film, so any error is fatal here.
             Ok((_, e)) if !e.is_empty() => failure = Some(e[0].clone()),
             Ok((f, _)) => {
@@ -307,20 +346,31 @@ fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
         if hdr {
             o.set("profile", "main10");
         }
+        let own = s.megabits.map(|m| (m * 1e6) as usize);
+        if let Some(rate) = own {
+            v.set_bit_rate(rate);
+            v.set_max_bit_rate(rate * 3 / 2);
+            // SAFETY: a plain number, set before the encoder is opened.
+            unsafe { (*v.as_mut_ptr()).rc_buffer_size = (rate * 2).min(i32::MAX as usize) as i32 };
+        }
         if name.starts_with("libx26") {
             o.set("preset", "veryfast");
-            o.set("crf", crf);
+            if own.is_none() {
+                o.set("crf", crf);
+            }
             if hevc {
                 o.set("x265-params", "log-level=error");
             }
         } else if name.ends_with("nvenc") {
             o.set("preset", "p4");
             o.set("rc", "vbr");
-            o.set("cq", crf);
+            if own.is_none() {
+                o.set("cq", crf);
+            }
         } else {
             // Without graphics hardware a Mac encodes with its processor.
             o.set("allow_sw", "1");
-            v.set_bit_rate((size.0 as f64 * size.1 as f64 * s.fps as f64 * bpp) as usize);
+            v.set_bit_rate(own.unwrap_or((size.0 as f64 * size.1 as f64 * s.fps as f64 * bpp) as usize));
         }
         unsafe {
             if hevc {
@@ -344,7 +394,7 @@ fn space(hdr: bool) -> ff::color::Space {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u32), frames: i64, rx: Receiver<Frame>, progress: &Progress) -> Res<String> {
+fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u32), frames: i64, rx: Receiver<Frame>, progress: &Progress, cover: Option<(Vec<u8>, (u32, u32))>) -> Res<String> {
     let mut out = ff::format::output_as(tmp, "mp4").map_err(err("cannot write to that folder"))?;
     let global = out.format().flags().contains(ff::format::flag::Flags::GLOBAL_HEADER);
     let VideoOut { enc: mut video, pixels, name } = open_video(s, size, global)?;
@@ -352,10 +402,31 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
     out.add_stream_with(&video).map_err(err("encoder"))?.set_time_base(vtb);
 
     let mut sound = SoundOut::open(&mut out, global)?;
+    if let Some((_, (w, h))) = &cover {
+        // SAFETY: the stream is new and belongs to `out`, whose header is not written yet.
+        unsafe {
+            let st = ffi::avformat_new_stream(out.as_mut_ptr(), std::ptr::null());
+            let st = st.as_mut().ok_or("not enough memory")?;
+            st.disposition = ffi::AV_DISPOSITION_ATTACHED_PIC as i32;
+            let c = &mut *st.codecpar;
+            c.codec_type = ffi::AVMediaType::AVMEDIA_TYPE_VIDEO;
+            c.codec_id = ffi::AVCodecID::AV_CODEC_ID_PNG;
+            (c.width, c.height) = (*w as i32, *h as i32);
+        }
+    }
     let mut o = ff::Dictionary::new();
     o.set("movflags", "+faststart");
     drop(out.write_header_with(o).map_err(err("cannot write the video"))?);
     let bases = [out.stream(0).unwrap().time_base(), out.stream(1).unwrap().time_base()];
+
+    if let Some((png, _)) = &cover {
+        let mut pkt = ff::Packet::copy(png);
+        pkt.set_stream(2);
+        pkt.set_pts(Some(0));
+        pkt.set_dts(Some(0));
+        pkt.set_flags(ff::packet::Flags::KEY);
+        pkt.write_interleaved(&mut out).map_err(err("cannot write the cover"))?;
+    }
 
     let hdr = s.codec == "hdr";
     let from = if hdr { ff::format::Pixel::RGBA64LE } else { ff::format::Pixel::RGBA };
@@ -370,7 +441,9 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
     }
 
     let pcm = sounds.snapshot();
-    let total_samples = frames * (FLICKS / s.fps as i64) / SAMPLE;
+    let first = s.span(p).0 / SAMPLE;
+    sound.begin(first);
+    let total_samples = first + frames * (FLICKS / s.fps as i64) / SAMPLE;
     let mut rgba = ff::frame::Video::new(from, size.0, size.1);
 
     let mut n = 0i64;
@@ -387,7 +460,7 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
         video.send_frame(&yuv).map_err(err("the video encoder failed"))?;
         drain(&mut video, &mut out, 0, vtb, bases[0])?;
         n += 1;
-        let until = n * (FLICKS / s.fps as i64) / SAMPLE;
+        let until = first + n * (FLICKS / s.fps as i64) / SAMPLE;
         sound.until(p, &pcm, until, total_samples, &mut out, bases[1])?;
         progress.done.store(n as u64, SeqCst);
     }
