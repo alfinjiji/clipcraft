@@ -127,14 +127,18 @@ fn person(to: &Path) {
     assert!(ff.wait().unwrap().success());
 }
 
-struct App(Arc<Engine>, PathBuf);
+/// The last part holds what arrived together with an import, such as a quick waveform.
+struct App(Arc<Engine>, PathBuf, std::sync::Mutex<Vec<Value>>);
 
 impl App {
     fn new() -> Self {
         let dir = std::env::temp_dir().join(format!("clipcraft-{}", new_id()));
-        App(Engine::new(dir.join("data"), dir.join("cache")).unwrap(), dir)
+        App(Engine::new(dir.join("data"), dir.join("cache")).unwrap(), dir, Default::default())
     }
     fn raw(&self, v: Value) -> Value {
+        if v["cmd"] == "close" {
+            self.2.lock().unwrap().clear();
+        }
         serde_json::from_str(&self.0.call(&v.to_string())).unwrap()
     }
     fn call(&self, v: Value) -> Value {
@@ -147,7 +151,9 @@ impl App {
         self.call(json!({ "cmd": "edit", "edit": e }))
     }
     fn wait(&self, kind: &str, n: usize) -> Vec<Value> {
-        let (mut began, mut got, mut done) = (Instant::now(), vec![], Value::Null);
+        let (mut began, mut done) = (Instant::now(), Value::Null);
+        let mut early = self.2.lock().unwrap();
+        let mut got: Vec<Value> = early.extract_if(.., |e| e["type"] == kind).collect();
         while got.len() < n {
             assert!(began.elapsed() < Duration::from_secs(120), "no {kind} event; export at {done}");
             let mut p = self.call(json!({ "cmd": "poll" }));
@@ -159,6 +165,8 @@ impl App {
                 assert!(e["type"] == kind || !e["type"].as_str().unwrap().contains("failed"), "{e}");
                 if e["type"] == kind {
                     got.push(e.take());
+                } else if kind == "imported" {
+                    early.push(e.take());
                 }
             }
             std::thread::sleep(Duration::from_millis(10));
