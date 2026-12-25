@@ -646,7 +646,10 @@ void main() {
     }
 
     await tapOn(t, find.text('Export'));
-    await tapOn(t, find.text('HDR'));
+    // Windows cannot make it, so it must not be offered there.
+    expect(s.options['hdr'], !Platform.isWindows);
+    expect(find.text('HDR'), Platform.isWindows ? findsNothing : findsOne);
+    if (!Platform.isWindows) await tapOn(t, find.text('HDR'));
     expect(find.text('Export video'), findsOne);
     await tapOn(t, tip('Close'));
     expect(t.takeException(), isNull);
