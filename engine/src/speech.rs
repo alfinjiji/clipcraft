@@ -105,7 +105,8 @@ pub fn listen(sound: &[f32], language: Option<&str>, stop: Arc<AtomicBool>, prog
     let mut state = context.create_state().map_err(e)?;
     let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
     p.set_language(Some(language.unwrap_or("auto")));
-    p.set_n_threads(std::thread::available_parallelism().map_or(4, |n| n.get() as i32).clamp(1, 6));
+    // More threads gain little and would starve the interface.
+    p.set_n_threads(std::thread::available_parallelism().map_or(2, |n| n.get() as i32 - 1).clamp(1, 4));
     p.set_token_timestamps(true);
     p.set_max_len(LINE);
     p.set_split_on_word(true);
