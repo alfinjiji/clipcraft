@@ -933,9 +933,12 @@ class AdjustPanel extends StatelessWidget {
     'tint',
     'highlights',
     'shadows',
+    'sharpen',
+    'smooth',
     'vignette',
     'grain',
   ];
+  static const _oneWay = {'sharpen', 'smooth', 'vignette', 'grain'};
   @override
   Widget build(BuildContext context) {
     final c = s.target;
@@ -943,9 +946,9 @@ class AdjustPanel extends StatelessWidget {
     return column([
       for (final n in _names)
         Dial(
-          title(n),
+          n == 'smooth' ? 'Smooth skin' : title(n),
           value: c.prop(n),
-          min: n == 'vignette' || n == 'grain' ? 0 : -1,
+          min: _oneWay.contains(n) ? 0 : -1,
           max: 1,
           reset: 0,
           show: (v) => '${(v * 100).round()}',
@@ -953,6 +956,7 @@ class AdjustPanel extends StatelessWidget {
           onChanged: (v, g) => s.setProp(c, n, v, g),
         ),
       dial(s, c, 'blur', 'Blur', 0, 1, percent, 0),
+      Mixer(s, c),
       Btn(
         'Reset all',
         icon: 'undo',
@@ -960,9 +964,95 @@ class AdjustPanel extends StatelessWidget {
           'clip': c.id,
           'patch': {
             for (final n in [..._names, 'blur']) n: 0.0,
+            'mixer': [
+              for (var i = 0; i < 6; i++) const [0.0, 0.0, 0.0],
+            ],
           },
         }),
       ),
+    ]);
+  }
+}
+
+/// Changes one colour of the picture and leaves the others.
+class Mixer extends StatefulWidget {
+  const Mixer(this.s, this.c, {super.key});
+  final Session s;
+  final Clip c;
+  @override
+  State<Mixer> createState() => _MixerState();
+}
+
+class _MixerState extends State<Mixer> {
+  static const _colors = {
+    'Reds': Color(0xFFE5484D),
+    'Yellows': Color(0xFFE8C93A),
+    'Greens': Color(0xFF46A758),
+    'Cyans': Color(0xFF2FC4C4),
+    'Blues': Color(0xFF3E7BFA),
+    'Magentas': Color(0xFFD847C2),
+  };
+  int at = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final mixer = [
+      for (final m in widget.c.props['mixer'] as List)
+        [for (final v in m as List) (v as num).toDouble()],
+    ];
+    final name = _colors.keys.elementAt(at);
+    return column([
+      const Label('One colour at a time'),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          for (final (i, e) in _colors.entries.indexed)
+            Semantics(
+              button: true,
+              selected: i == at,
+              label: e.key,
+              excludeSemantics: true,
+              child: Tooltip(
+                message: e.key,
+                child: InkResponse(
+                  onTap: () => setState(() => at = i),
+                  radius: 24,
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    padding: const EdgeInsets.all(5),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: i == at ? C.text : Colors.transparent,
+                        width: 2,
+                      ),
+                    ),
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: e.value,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+      for (final (i, what) in ['shade', 'strength', 'brightness'].indexed)
+        Dial(
+          '$name: $what',
+          value: mixer[at][i],
+          min: -1,
+          max: 1,
+          reset: 0,
+          show: (v) => '${(v * 100).round()}',
+          group: widget.s.group,
+          onChanged: (v, g) => widget.s.setPropRaw(widget.c, 'mixer', [
+            for (final (k, m) in mixer.indexed) k == at ? ([...m]..[i] = v) : m,
+          ], g),
+        ),
     ]);
   }
 }
@@ -1273,6 +1363,7 @@ class Section extends StatelessWidget {
     dial(s, c, 'y', 'Down', -1, 1, percent, 0),
     dial(s, c, 'rotation', 'Rotation', -180, 180, (v) => '${v.round()}°', 0),
     dial(s, c, 'opacity', 'Opacity', 0, 1, percent, 1),
+    if (s.trackOf(c).id != s.tracks.first.id) ..._follow(),
     if (c.media != null) ...[
       Seg(
         const {false: 'Fit frame', true: 'Fill frame'},
@@ -1319,6 +1410,47 @@ class Section extends StatelessWidget {
     ),
   ];
 
+  /// For things that lie over a video.
+  List<Widget> _follow() => [
+    ValueListenableBuilder(
+      valueListenable: s.findingKeys,
+      builder: (_, busy, _) => busy
+          ? column([
+              ValueListenableBuilder(
+                valueListenable: s.studying,
+                builder: (_, done, _) =>
+                    Text('Following… ${percent(done ?? 0)}', style: small),
+              ),
+              Btn('Stop', icon: 'x', onTap: () => s.run('stop_finding')),
+            ])
+          : column([
+              Btn(
+                'Follow what is under it',
+                icon: 'target',
+                onTap: () => s.followObject(c, resize: false),
+              ),
+              Btn(
+                'Follow and resize with it',
+                icon: 'target',
+                onTap: () => s.followObject(c, resize: true),
+              ),
+            ]),
+    ),
+    if (c.keys('x').isEmpty)
+      const Empty(
+        'Put this over a thing in the video that moves, then press Follow.',
+      )
+    else ...[
+      _plain('shift_x', 'Beside it, across', -1, 1, 0),
+      _plain('shift_y', 'Beside it, down', -1, 1, 0),
+      Btn(
+        'Stop moving',
+        icon: 'x',
+        onTap: () => s.clearKeys(c, ['x', 'y', 'scale']),
+      ),
+    ],
+  ];
+
   List<Widget> _crop() {
     final crop = [
       for (final v in c.props['crop'] as List) (v as num).toDouble(),
@@ -1361,6 +1493,18 @@ class Section extends StatelessWidget {
     if (c.props['mask'] != 'none') ...[
       _plain('mask_size', 'Size', 0.05, 2, 0.5),
       _plain('mask_feather', 'Feather', 0, 1, 0.05),
+      _plain('mask_x', 'Across', -1, 1, 0),
+      _plain('mask_y', 'Down', -1, 1, 0),
+      Dial(
+        'Rotation',
+        value: c.prop('mask_rotation'),
+        min: -180,
+        max: 180,
+        reset: 0,
+        show: (v) => '${v.round()}°',
+        group: s.group,
+        onChanged: (v, g) => _patch({'mask_rotation': v}, g),
+      ),
       _toggle('Show the outside instead', 'mask_invert'),
     ],
   ];
@@ -1429,7 +1573,28 @@ class Section extends StatelessWidget {
       _time(s, c, 'fade_in', 'Fade in', half),
       _time(s, c, 'fade_out', 'Fade out', half),
       _toggle('Remove background noise', 'denoise'),
-      if (c.props['denoise'] == true) _soundNote(),
+      Pick(
+        'Voice',
+        (s.options['voices'] as List).cast(),
+        c.props['voice'],
+        (v) => _patch({'voice': v}),
+      ),
+      if (c.props['denoise'] == true || c.props['voice'] != 'none')
+        _soundNote(),
+      ValueListenableBuilder(
+        valueListenable: s.findingKeys,
+        builder: (_, busy, _) => Btn(
+          busy ? 'Listening…' : 'Lower while others sound',
+          icon: 'vol',
+          onTap: busy ? null : () => s.makeWay(c),
+        ),
+      ),
+      if (c.keys('volume').isNotEmpty)
+        Btn(
+          'Same volume all the time',
+          icon: 'x',
+          onTap: () => s.clearKeys(c, ['volume']),
+        ),
       if (c.beats.isEmpty)
         ValueListenableBuilder(
           valueListenable: s.findingBeats,
@@ -1551,6 +1716,16 @@ class Section extends StatelessWidget {
         if (v != 'none' && !s.playing.value) s.togglePlay();
       },
     ),
+    if (c.animated)
+      ValueListenableBuilder(
+        valueListenable: s.playhead,
+        builder: (_, at, _) => Pick(
+          'From this keyframe to the next',
+          const ['smooth', 'steady', 'speeding', 'slowing', 'hold'],
+          c.easeAt(at),
+          (v) => s.edit('ease', {'clip': c.id, 'at': at, 'ease': v}),
+        ),
+      ),
     const Empty(
       'For your own movement, press the diamond beside Scale, Across, Down, Rotation or Opacity, move the playhead, then change the value.',
     ),
@@ -1623,6 +1798,50 @@ class Section extends StatelessWidget {
           ),
         ],
       ),
+      Dial(
+        'Letter spacing',
+        value: n('spacing'),
+        min: -0.1,
+        max: 1,
+        reset: 0,
+        show: (v) => '${(v * 100).round()}',
+        group: s.group,
+        onChanged: (v, g) => _style({'spacing': v}, g),
+      ),
+      Dial(
+        'Line spacing',
+        value: n('leading'),
+        min: 0.6,
+        max: 3,
+        reset: 1.2,
+        show: (v) => '${v.toStringAsFixed(1)}×',
+        group: s.group,
+        onChanged: (v, g) => _style({'leading': v}, g),
+      ),
+      Pick('Appears', (s.options['reveals'] as List).cast(), t['reveal'], (v) {
+        _style({'reveal': v});
+        if (v != 'none') {
+          s.seek(c.start);
+          if (!s.playing.value) s.togglePlay();
+        }
+      }),
+      if (t['reveal'] != 'none')
+        Dial(
+          'Finished after',
+          value: n('reveal_by'),
+          min: 0.05,
+          max: 1,
+          reset: 1,
+          show: (v) => '${percent(v)} of the clip',
+          group: s.group,
+          onChanged: (v, g) => _style({'reveal_by': v}, g),
+        ),
+      if (t['reveal'] == 'highlight')
+        ColorRow(
+          'Word being said',
+          fromRgba(t['reveal_color']),
+          (v) => _style({'reveal_color': rgba(v)}),
+        ),
       ColorRow('Fill', fromRgba(t['color']), (v) => _style({'color': rgba(v)})),
       Dial(
         'Outline',
@@ -1746,6 +1965,19 @@ class ProjectPanel extends StatelessWidget {
       'Background',
       fromRgba(s.project!['background']),
       (v) => s.edit('background', {'color': rgba(v).take(3).toList()}),
+    ),
+    Dial(
+      'Blurred picture behind',
+      value: (s.project!['backdrop'] as num).toDouble(),
+      min: 0,
+      max: 1,
+      reset: 0,
+      show: percent,
+      group: s.group,
+      onChanged: (v, g) => s.edit('backdrop', {'amount': v}, g),
+    ),
+    const Empty(
+      'Fills the empty edges when a clip does not fit the frame. With “Keep only people” it softens what is behind them.',
     ),
     ...previewSettings(s),
     Btn(

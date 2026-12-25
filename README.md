@@ -12,17 +12,22 @@ Flutter interface, Rust engine.
 ## What it does
 
 - **Edit:** several tracks of video, photos, sound, text and stickers. Trim, split, snap,
-  duplicate, freeze, reverse, speed curves, keyframes, undo, autosave.
+  duplicate, freeze, reverse, speed curves, keyframes with a choice of easing, undo, autosave.
 - **Start fast:** 8 templates to fill with your own files, and templates of your own.
-- **Picture:** crop, masks, blend modes, filters, adjustments, effects, transitions, entrance,
-  exit and continuous movement. HDR video is converted to look right.
+- **Picture:** crop, masks to move and turn, blend modes, 16 filters, 19 effects, 18 transitions,
+  entrance, exit and continuous movement. Adjust light and colour, or one colour by itself;
+  sharpen, smooth skin, and fill empty edges with the blurred picture. HDR video is converted to
+  look right.
+- **Follow:** text, stickers and overlays can stay on a thing that moves in the video.
 - **People:** cut them out of the background, or keep them in view when a wide video becomes a
   tall one. Shaky footage can be steadied.
-- **Text:** styles and fonts, colour emoji, captions written from speech, SRT and VTT files,
+- **Text:** styles and fonts, letter and line spacing, text that types itself, comes word by word
+  or lights up each word, colour emoji, captions written from speech, SRT and VTT files,
   reading aloud with the device's own voices.
-- **Sound:** voice-over, 13 sound effects, noise removal, beat marks, fades, natural pitch at any
+- **Sound:** voice-over, 6 voice changers, music that lowers itself under speech, 13 sound effects, noise removal, beat marks, fades, natural pitch at any
   speed, listening before adding.
-- **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second.
+- **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second. Also a GIF, only the
+  sound (M4A), or one picture (PNG).
 
 Captions can be written from speech in Chinese, Dutch, English, French, German, Indonesian, Italian,
 Japanese, Korean, Polish, Portuguese, Russian, Spanish and Turkish. Names and numbers need a check.
@@ -44,7 +49,7 @@ From a computer with USB debugging on: `adb install -r clipcraft_<version>.apk`.
 with the same key. If the release says its APK has a temporary key, Android refuses the update, and
 the old app has to be uninstalled first, **which deletes its projects**. [Signing](#signing) ends that.
 
-**Remove:** uninstall it like any app. Its projects go with it; exported videos stay in the gallery.
+**Remove:** uninstall it like any app. Its projects go with it; exported files stay on the phone.
 
 ## Install on Ubuntu
 

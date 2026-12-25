@@ -52,6 +52,11 @@ enum Command {
     FindBeats { clip: String },
     /// Looks for people in a clip; answers with a `subject` event.
     FindSubject { clip: String },
+    /// Makes a clip move with what is beneath it at `at`; answers with a `keys` event.
+    FollowObject { clip: String, at: Time, #[serde(default)] resize: bool },
+    /// Lowers a sound while others play; answers with a `keys` event.
+    MakeWay { clip: String },
+    StopFinding,
     /// Plays a sound file of the project, or a sound effect, on its own.
     TryOut { #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String> },
     StopTrial,
@@ -100,6 +105,8 @@ struct Inner {
     /// What is being tried out.
     trial: Option<String>,
     transcript: Option<Arc<Transcript>>,
+    /// Ends the search for keyframes that is running.
+    finding: Option<Arc<AtomicBool>>,
 }
 
 /// What the user chose in the settings; kept in `settings.json`.
@@ -323,6 +330,9 @@ impl Engine {
                 self.player.hush(false);
                 if let Some(t) = inner.transcript.take() {
                     t.stop.store(true, SeqCst);
+                }
+                if let Some(f) = inner.finding.take() {
+                    f.store(true, SeqCst);
                 }
                 drop(self.recorder.lock().unwrap().take());
                 if let Some(ed) = inner.editor.take() {
@@ -561,6 +571,58 @@ impl Engine {
                 });
                 Value::Null
             }
+            Command::FollowObject { .. } | Command::MakeWay { .. } => {
+                if inner.finding.is_some() {
+                    return Err("wait for the current search to finish".into());
+                }
+                let p = inner.editor.as_ref().ok_or(none)?.project.clone();
+                let id = match &c {
+                    Command::FollowObject { clip, .. } | Command::MakeWay { clip } => clip.clone(),
+                    _ => unreachable!(),
+                };
+                let target = p.clip(&id).ok_or("that clip no longer exists")?.clone();
+                if let Command::FollowObject { at, .. } = &c
+                    && (*at < target.start || *at >= target.end() || crate::follow::beneath(&p, &target, *at, &self.studies).is_none())
+                {
+                    return Err("put it over the thing to follow in a video first, and the playhead where both can be seen".into());
+                }
+                let halt = Arc::new(AtomicBool::new(false));
+                inner.finding = Some(halt.clone());
+                let me = self.clone();
+                in_background(move || {
+                    let gone = || halt.load(SeqCst) || me.open_project().is_none_or(|n| n.id != p.id);
+                    let r = match c {
+                        Command::FollowObject { at, resize, .. } => {
+                            let r = crate::follow::keys(&p, &target, at, resize, &me.studies, &gone, &|x| *me.studying.lock().unwrap() = Some(x));
+                            *me.studying.lock().unwrap() = None;
+                            r
+                        }
+                        _ => p
+                            .assets
+                            .values()
+                            .filter(|a| a.has_audio && Path::new(&a.path).is_file())
+                            .try_for_each(|a| me.load_audio(a))
+                            .and_then(|_| crate::voice::make_way(&p, &me.sounds.snapshot(), &target, &gone).ok_or("nothing else is heard while this plays".into()))
+                            .map(|k| vec![("volume", k)]),
+                    };
+                    let stopped = gone();
+                    let mut inner = me.inner.lock().unwrap();
+                    inner.finding.take_if(|f| Arc::ptr_eq(f, &halt));
+                    drop(inner);
+                    me.event(match r {
+                        _ if stopped => json!({ "type": "keys", "clip": id }),
+                        Ok(k) => json!({ "type": "keys", "clip": id, "keys": k.into_iter().collect::<std::collections::BTreeMap<_, _>>() }),
+                        Err(e) => json!({ "type": "keys", "clip": id, "error": e }),
+                    });
+                });
+                Value::Null
+            }
+            Command::StopFinding => {
+                if let Some(f) = &inner.finding {
+                    f.store(true, SeqCst);
+                }
+                Value::Null
+            }
             Command::TryOut { asset, sound } => {
                 if self.recorder.lock().unwrap().is_some() || inner.export.is_some() {
                     return Err("finish what is running first".into());
@@ -709,7 +771,7 @@ impl Engine {
             }
             Command::Options => json!({
                 "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
-                "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "sounds": crate::fx::SOUNDS,
+                "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "voices": VOICES, "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
                 "speech": if crate::speech::available() { crate::speech::LANGUAGES } else { &[] }, "fonts": crate::raster::font_families(),
                 "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(),
             }),

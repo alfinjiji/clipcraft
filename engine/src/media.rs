@@ -193,7 +193,7 @@ pub struct VideoDecoder {
 }
 
 /// Timestamps in millisecond containers are rounded; accept frames this much early.
-const SLOP: Time = FLICKS / 1000;
+pub const SLOP: Time = FLICKS / 1000;
 const BACK_BYTES: usize = 128 << 20;
 
 impl VideoDecoder {
@@ -773,8 +773,7 @@ impl Sounds {
     }
     pub fn forget(&self, asset: &str) {
         let mut b = self.0.lock().unwrap();
-        b.pcm.remove(asset);
-        b.pcm.remove(&clean_name(asset));
+        b.pcm.retain(|name, _| name.split('.').next() != Some(asset));
         b.warp.clear();
     }
     /// Prepares what the clips of `p` need beyond plain sound. Returns whether anything
@@ -792,12 +791,24 @@ impl Sounds {
                 break;
             }
             let bank = self.snapshot();
-            if let Content::Media { asset, frozen: false, .. } = &c.content
-                && c.props.denoise
-                && let Some((pcm, false)) = bank.source(c)
+            let Content::Media { asset, frozen: false, .. } = &c.content else { continue };
+            let plain = bank.pcm.get(asset);
+            if c.props.denoise
+                && !bank.pcm.contains_key(&clean_name(asset))
+                && let Some(pcm) = plain
             {
                 crate::sound::cache_clean(asset, pcm, cache)?;
                 self.insert(&clean_name(asset), Arc::new(Pcm::load(&pcm_path(cache, &clean_name(asset)))?));
+                changed = true;
+            }
+            let bank = self.snapshot();
+            if c.props.voice != "none"
+                && let Some((pcm, false)) = bank.source(c)
+                && let Some(name) = crate::sound::sound_name(c)
+            {
+                let to = pcm_path(cache, &name);
+                crate::voice::cache(&c.props.voice, pcm, &to)?;
+                self.insert(&name, Arc::new(Pcm::load(&to)?));
                 changed = true;
             }
             let bank = self.snapshot();

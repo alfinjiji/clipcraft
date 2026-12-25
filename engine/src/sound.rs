@@ -27,16 +27,25 @@ pub fn clean_name(asset: &str) -> String {
     format!("{asset}.clean")
 }
 
+/// What the clip's sound is called once cleaned and changed as asked.
+pub fn sound_name(c: &Clip) -> Option<String> {
+    let Content::Media { asset, frozen: false, .. } = &c.content else { return None };
+    let mut name = if c.props.denoise { clean_name(asset) } else { asset.clone() };
+    if c.props.voice != "none" {
+        name = format!("{name}.{}", c.props.voice);
+    }
+    Some(name)
+}
+
 impl Bank {
     /// The clip's samples, and whether they are the ones asked for or a stand-in.
     pub fn source(&self, c: &Clip) -> Option<(&Arc<Pcm>, bool)> {
         let Content::Media { asset, frozen: false, .. } = &c.content else { return None };
-        if c.props.denoise
-            && let Some(p) = self.pcm.get(&clean_name(asset))
-        {
+        if let Some(p) = self.pcm.get(&sound_name(c)?) {
             return Some((p, true));
         }
-        self.pcm.get(asset).map(|p| (p, !c.props.denoise))
+        let clean = self.pcm.get(&clean_name(asset)).filter(|_| c.props.denoise);
+        clean.or_else(|| self.pcm.get(asset)).map(|p| (p, false))
     }
 }
 
@@ -50,7 +59,7 @@ pub fn stretched(c: &Clip) -> bool {
 pub fn warp_key(c: &Clip) -> u64 {
     let mut h = DefaultHasher::new();
     if let Content::Media { asset, source_in, speed, curve, reversed, .. } = &c.content {
-        (asset, source_in, speed.to_bits(), reversed, c.duration, c.props.denoise).hash(&mut h);
+        (asset, source_in, speed.to_bits(), reversed, c.duration, c.props.denoise, &c.props.voice).hash(&mut h);
         curve.iter().flatten().for_each(|v| v.to_bits().hash(&mut h));
     }
     h.finish()

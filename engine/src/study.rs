@@ -337,14 +337,15 @@ fn masks(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dy
 
 // ---------------------------------------------------------------- camera motion
 
-struct Grey {
-    w: usize,
-    h: usize,
+#[derive(Clone)]
+pub struct Grey {
+    pub w: usize,
+    pub h: usize,
     d: Vec<f32>,
 }
 
 impl Grey {
-    fn new(img: Image) -> Grey {
+    pub fn new(img: Image) -> Grey {
         let img = img.upright();
         let d = img.data.chunks_exact(4).map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).collect();
         Grey { w: img.width as usize, h: img.height as usize, d }
@@ -360,7 +361,7 @@ impl Grey {
             .collect();
         Grey { w, h, d }
     }
-    fn at(&self, x: f32, y: f32) -> f32 {
+    pub fn at(&self, x: f32, y: f32) -> f32 {
         let (x, y) = (x.clamp(0.0, (self.w - 1) as f32), y.clamp(0.0, (self.h - 1) as f32));
         let (i, j) = ((x as usize).min(self.w - 2), (y as usize).min(self.h - 2));
         let (kx, ky) = (x - i as f32, y - j as f32);
@@ -372,7 +373,7 @@ impl Grey {
 }
 
 /// The picture at full, half and quarter size.
-fn levels(g: Grey) -> [Grey; 3] {
+pub fn levels(g: Grey) -> [Grey; 3] {
     let half = g.half();
     let quarter = half.half();
     [g, half, quarter]
@@ -381,7 +382,7 @@ fn levels(g: Grey) -> [Grey; 3] {
 const REACH: i32 = 6;
 
 /// Follows the detail around `p` from one picture to the next.
-fn follow(a: &[Grey; 3], b: &[Grey; 3], p: (f32, f32)) -> Option<(f32, f32)> {
+pub fn follow(a: &[Grey; 3], b: &[Grey; 3], p: (f32, f32)) -> Option<(f32, f32)> {
     const N: usize = (2 * REACH as usize + 1).pow(2);
     let (mut dx, mut dy) = (0f32, 0f32);
     let mut error = f32::MAX;

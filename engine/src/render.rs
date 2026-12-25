@@ -43,6 +43,9 @@ struct LayerUniform {
     mask: [f32; 4],
     key: [f32; 4],
     look: [f32; 4],
+    more: [f32; 4],
+    place: [f32; 4],
+    mixer: [[f32; 4]; 6],
 }
 
 /// What one track shows at an instant.
@@ -119,6 +122,8 @@ pub fn animated(c: &Clip, t: Time) -> Props {
         "spin" => p.rotation += (s * 120.0) % 360.0,
         _ => {}
     }
+    p.x += p.shift_x;
+    p.y += p.shift_y;
     let k = p.effect_amount;
     match p.effect.as_str() {
         "shake" => {
@@ -174,10 +179,42 @@ struct Draw<'a> {
     people: Option<Image>,
     /// Shape of the picture, and the steadied view of it.
     look: (f32, [f32; 4]),
+    /// Only decoration: nothing to take hold of.
+    behind: bool,
 }
 enum Source {
+    Failed(String),
     Pending(Pending, f32, f32),
     Ready(Arc<Image>, f32, f32),
+}
+
+impl Draw<'_> {
+    /// The same picture filling the canvas, soft, to go behind the clip itself.
+    fn backdrop(&mut self, amount: f32, (w, h): (u32, u32)) -> Option<Self> {
+        if let Source::Pending(..) = &self.source
+            && let Source::Pending(p, bw, bh) = std::mem::replace(&mut self.source, Source::Failed(String::new()))
+        {
+            self.source = p.wait().map_or_else(Source::Failed, |i| Source::Ready(i, bw, bh));
+        }
+        let Source::Ready(img, bw, bh) = &self.source else { return None };
+        let (k, own) = ((w as f32 / bw).max(h as f32 / bh), &self.props);
+        let props = Props {
+            scale: k * 1.12, // Keeps the soft edge of the blur out of view.
+            blur: 0.15 + amount * 0.85,
+            flip_h: own.flip_h,
+            flip_v: own.flip_v,
+            brightness: own.brightness - 0.12,
+            contrast: own.contrast,
+            saturation: own.saturation,
+            temperature: own.temperature,
+            tint: own.tint,
+            filter: own.filter.clone(),
+            filter_amount: own.filter_amount,
+            ..Default::default()
+        };
+        let props = Props { brightness: props.brightness.max(-1.0), ..props };
+        Some(Draw { clip: self.clip, props, source: Source::Ready(img.clone(), *bw, *bh), people: None, look: self.look, behind: true })
+    }
 }
 
 impl Renderer {
@@ -360,19 +397,15 @@ impl Renderer {
         let mut people = None;
         let mut look = (1.0, [1.0, 0.0, 0.0, 0.0]);
         let source = match &clip.content {
-            Content::Media { asset, reversed, frozen, .. } => {
+            Content::Media { asset, frozen, .. } => {
                 let a = &p.assets[asset];
                 let (aw, ah) = (a.width.max(1) as f32, a.height.max(1) as f32);
                 let fit = if props.fill { (w / aw).max(h / ah) } else { (w / aw).min(h / ah) };
-                // The end of the range is exclusive when playing backwards.
-                let back = if *reversed && !*frozen { p.frame() / 2 } else { 0 };
-                let last = (a.duration - 1).max(0);
-                let st = (clip.source_time(t) - back).clamp(0, last);
+                let st = clip.shown_time(t, p.frame(), a.duration);
                 let ss = if *frozen {
                     0
                 } else {
-                    let next = (clip.source_time(t + step) - back).clamp(0, last);
-                    next - st
+                    clip.shown_time(t + step, p.frame(), a.duration) - st
                 };
                 look.0 = aw / ah;
                 if props.cutout {
@@ -384,7 +417,8 @@ impl Renderer {
                 Source::Pending(pool.request(&clip.id, a, st, ss), aw * fit, ah * fit)
             }
             Content::Text(s) => {
-                let img = self.raster.text(s, w.min(h) * k, w * 0.9 * k);
+                let part = (t - clip.start) as f32 / clip.duration as f32;
+                let img = self.raster.text(s, w.min(h) * k, w * 0.9 * k, part);
                 let (iw, ih) = (img.width as f32 / k, img.height as f32 / k);
                 Source::Ready(img, iw, ih)
             }
@@ -394,12 +428,13 @@ impl Renderer {
                 Source::Ready(self.raster.shape(shape, *color, px as u32), side, side)
             }
         };
-        Draw { clip, props, source, people, look }
+        Draw { clip, props, source, people, look, behind: false }
     }
 
     /// Draws one clip into `target` (2 or 3).
     fn draw(&mut self, enc: &mut wgpu::CommandEncoder, d: Draw, t: Time, target: usize) -> Res<()> {
         let (img, bw, bh) = match d.source {
+            Source::Failed(e) => return Err(e),
             Source::Ready(i, w, h) => (i, w, h),
             Source::Pending(p, w, h) => (p.wait()?, w, h),
         };
@@ -407,7 +442,9 @@ impl Renderer {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         let (cx, cy) = (w * (0.5 + p.x), h * (0.5 + p.y));
         let (rw, rh) = (bw * p.scale, bh * p.scale);
-        self.bounds.push(Bounds { id: d.clip.id.clone(), x: cx / w, y: cy / h, w: rw / w, h: rh / h, rotation: p.rotation });
+        if !d.behind {
+            self.bounds.push(Bounds { id: d.clip.id.clone(), x: cx / w, y: cy / h, w: rw / w, h: rh / h, rotation: p.rotation });
+        }
         let view = self.upload(&d.clip.id, &img)?;
         let people = match &d.people {
             Some(m) => self.upload(&format!("{} people", d.clip.id), m)?,
@@ -426,6 +463,12 @@ impl Renderer {
             mask: [index(MASKS, &p.mask), p.mask_size, p.mask_feather, p.mask_invert as u8 as f32],
             key: [p.chroma_color[0], p.chroma_color[1], p.chroma_color[2], d.people.is_some() as u8 as f32],
             look: d.look.1,
+            more: [p.sharpen, p.smooth, p.mixer.iter().flatten().any(|v| *v != 0.0) as u8 as f32, 0.0],
+            place: {
+                let (sin, cos) = p.mask_rotation.to_radians().sin_cos();
+                [p.mask_x, p.mask_y, cos, sin]
+            },
+            mixer: p.mixer.map(|m| [m[0], m[1], m[2], 0.0]),
         };
         let blur = p.blur * w.min(h) * 0.12;
         self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people)]);
@@ -489,7 +532,7 @@ impl Renderer {
             let Some(s) = shown_at(track, t) else { continue };
             let incoming = self.prepare(p, s.clip, t, pool, step);
             let outgoing = s.outgoing.map(|c| self.prepare(p, c, t, pool, step));
-            plan.push((incoming, outgoing, s.transition));
+            plan.push((incoming, outgoing, s.transition, p.backdrop > 0.0 && track.kind == TrackKind::Main));
         }
         if step != 0 {
             let soon = t + FLICKS;
@@ -508,7 +551,16 @@ impl Renderer {
         let bg = p.background;
         drop(self.begin(&mut enc, 0, wgpu::Color { r: bg[0] as f64, g: bg[1] as f64, b: bg[2] as f64, a: 1.0 }));
         let mut acc = 0;
-        for (incoming, outgoing, transition) in plan {
+        let mut layers = vec![];
+        for (mut incoming, mut outgoing, transition, backdrop) in plan {
+            if backdrop && let Some(b) = incoming.backdrop(p.backdrop, size) {
+                let old = outgoing.as_mut().and_then(|o| o.backdrop(p.backdrop, size));
+                let mix = old.is_some().then(|| ("dissolve", transition.map_or(1.0, |t| t.1)));
+                layers.push((b, old, mix));
+            }
+            layers.push((incoming, outgoing, transition));
+        }
+        for (incoming, outgoing, transition) in layers {
             let blend = index(BLENDS, &incoming.props.blend);
             let mut clear = |s: &Self, target| drop(s.begin(&mut enc, target, wgpu::Color::TRANSPARENT));
             clear(self, 2);

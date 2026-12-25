@@ -313,6 +313,138 @@ void main() {
     expect(s.clip!.keys('x'), isEmpty);
   });
 
+  Finder dialOf(String label) => find.descendant(
+    of: find.ancestor(of: find.text(label), matching: find.byType(Dial)),
+    matching: find.byType(Slider),
+  );
+  Future<void> choose(WidgetTester t, String label, String item) async {
+    await tapOn(t, tip(label));
+    await tapOn(t, find.text(item).last);
+  }
+
+  testWidgets('phone: things follow, text appears, colours mix, music lowers', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+
+    // A plain colour offers nothing to follow; the button comes back.
+    s.edit('add_text', {
+      'at': 0,
+      'style': {'text': 'one two'},
+    });
+    final text = s.clip!.id;
+    await pump(t);
+    await tapOn(t, find.text('Picture'));
+    await tapOn(t, find.text('Follow what is under it'));
+    await until(t, () => !s.findingKeys.value);
+    expect(t.takeException(), isNull);
+    s.edit('set_keys', {
+      'clip': text,
+      'keys': {
+        'x': [
+          {'t': 0, 'v': 0.0, 'ease': 'steady'},
+          {'t': flicks, 'v': 1.0},
+        ],
+      },
+    });
+    await pump(t);
+    // The interface moves things as the engine does.
+    expect(s.clip!.propAt('x', flicks ~/ 4), closeTo(0.25, 0.001));
+    await t.ensureVisible(dialOf('Beside it, across'));
+    await t.drag(dialOf('Beside it, across'), const Offset(40, 0));
+    await pump(t);
+    expect(s.clip!.prop('shift_x'), greaterThan(0));
+    expect(s.clip!.keys('x').length, 2);
+    await tapOn(t, find.text('Stop moving'));
+    expect(s.clip!.keys('x'), isEmpty);
+    s.undo();
+    await tapOn(t, tip('Done'));
+
+    await tapOn(t, find.text('Motion'));
+    s.seek(0);
+    await pump(t);
+    await choose(t, 'From this keyframe to the next', 'Stay, then jump');
+    expect(s.clip!.easeAt(0), 'hold');
+    expect(s.clip!.propAt('x', flicks ~/ 2), 0);
+    await tapOn(t, tip('Done'));
+
+    await tapOn(t, find.text('Text').last);
+    await choose(t, 'Appears', 'Highlight each word');
+    expect(s.clip!.text!['reveal'], 'highlight');
+    if (s.playing.value) s.togglePlay();
+    await pump(t);
+    await t.ensureVisible(find.text('Word being said'));
+    await tapOn(t, tip('Done'));
+
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Sound'));
+    await choose(t, 'Voice', 'Robot');
+    expect(s.clip!.props['voice'], 'robot');
+    await until(t, () => !s.preparing.value);
+    await tapOn(t, find.text('Lower while others sound'));
+    await until(t, () => !s.findingKeys.value);
+    // Its neighbour comes after it, so nothing else is heard.
+    expect(s.clip!.keys('volume'), isEmpty);
+    await tapOn(t, tip('Done'));
+
+    await tapOn(t, find.text('Mask'));
+    await choose(t, 'Shape', 'Circle');
+    await t.ensureVisible(dialOf('Rotation'));
+    await tapOn(t, tip('Done'));
+  });
+
+  testWidgets('desktop: one colour at a time and the picture behind', (
+    t,
+  ) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    await tapOn(t, find.text('Filters'));
+    await tapOn(t, find.text('Adjust'));
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, tip('Blues').last);
+    await t.ensureVisible(dialOf('Blues: strength').last);
+    await t.drag(dialOf('Blues: strength').last, const Offset(-40, 0));
+    await pump(t);
+    final mixer = s.clip!.props['mixer'] as List;
+    expect(mixer[4][1], lessThan(0));
+    expect(mixer[0], [0, 0, 0]);
+    await tapOn(t, find.text('Reset all').last);
+    expect((s.clip!.props['mixer'] as List)[4], [0, 0, 0]);
+
+    s.selected = null;
+    await pump(t);
+    await t.ensureVisible(dialOf('Blurred picture behind').last);
+    await t.drag(dialOf('Blurred picture behind').last, const Offset(40, 0));
+    await pump(t);
+    expect(s.project!['backdrop'], greaterThan(0));
+  });
+
+  testWidgets('every export format offers what it needs', (t) async {
+    for (final size in [const Size(360, 740), const Size(1440, 900)]) {
+      await start(t, size);
+      await tapOn(t, find.text('Start empty'));
+      await importClips(t);
+      await tapOn(t, find.text('Export'));
+      for (final (format, button, rate, resolution) in [
+        ('GIF', 'Export GIF', 'Pictures a second', true),
+        ('Sound', 'Export sound', '', false),
+        ('Picture', 'Export picture', '', true),
+        ('Video', 'Export video', 'Frame rate', true),
+      ]) {
+        await tapOn(t, find.text(format).last);
+        expect(find.text(button), findsOneWidget);
+        expect(find.text('Resolution').evaluate().isNotEmpty, resolution);
+        if (rate.isNotEmpty) expect(find.text(rate), findsOneWidget);
+      }
+      await tapOn(t, tip('Close'));
+    }
+  });
+
   testWidgets('templates, settings and recently deleted', (t) async {
     await start(t, const Size(360, 740));
     await tapOn(t, find.text('Quick cuts'));
