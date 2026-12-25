@@ -24,7 +24,7 @@ jobs:
       version: ${{ steps.v.outputs.version }}
       number: ${{ steps.v.outputs.number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.SHA }}
           fetch-depth: 0
@@ -42,7 +42,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       NUMBER: ${{ needs.version.outputs.number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.SHA }}
       - uses: ./.github/actions/tools
@@ -61,7 +61,7 @@ jobs:
           cat run.log
           [ "$code" = 124 ] # Still running when stopped.
           ! grep -iE 'could not start|error while loading' run.log
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: deb
           path: dist/*.deb
@@ -77,7 +77,7 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       NUMBER: ${{ needs.version.outputs.number }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.SHA }}
       - uses: ./.github/actions/tools
@@ -108,7 +108,7 @@ jobs:
           mkdir -p ../dist
           cp build/app/outputs/flutter-apk/app-release.apk "../dist/clipcraft_$VERSION.apk"
           "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify --print-certs "../dist/clipcraft_$VERSION.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: apk
           path: dist/*.apk
@@ -123,11 +123,11 @@ jobs:
       VERSION: ${{ needs.version.outputs.version }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ env.SHA }}
           fetch-depth: 0
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           path: dist
           merge-multiple: true
