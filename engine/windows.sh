@@ -49,9 +49,12 @@ function(cc_names)
 endfunction()
 cmake_language(DEFER DIRECTORY ${CMAKE_SOURCE_DIR} CALL cc_names)
 CMAKE
+# On Windows this compiler does not align the stack enough for its own wide moves.
+unaligned="-Wa,-muse-unaligned-vector-move"
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$triple-g++-posix" \
   CC_x86_64_pc_windows_gnu="$triple-gcc-posix" CXX_x86_64_pc_windows_gnu="$triple-g++-posix" \
-  AR_x86_64_pc_windows_gnu="$triple-ar" CFLAGS_x86_64_pc_windows_gnu="-include $out/cmake/missing.h" \
+  AR_x86_64_pc_windows_gnu="$triple-ar" CFLAGS_x86_64_pc_windows_gnu="-include $out/cmake/missing.h $unaligned" \
+  CXXFLAGS_x86_64_pc_windows_gnu="$unaligned" \
   CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_gnu="$out/cmake/windows.cmake" CMAKE_GENERATOR=Ninja \
   FFMPEG_DIR="$out" BINDGEN_EXTRA_CLANG_ARGS="--target=$triple --sysroot=/usr/$triple -D__AMXINTRIN_H -D__AMX_COMPLEXINTRIN_H -D__AMX_FP16INTRIN_H" # not needed, and bindgen writes it wrongly
 cargo build --release --locked --lib --target x86_64-pc-windows-gnu
@@ -68,5 +71,5 @@ if [ "${1:-}" = tests ]; then
     case $exe in */engine-*) cp "$exe" "$to/journeys.exe" ;; *) cp "$exe" "$to/unit.exe" ;; esac
   done
 fi
-"$triple-strip" --strip-unneeded "$to"/*
+"$triple-strip" --strip-unneeded "$to"/*.dll
 ls -la "$to"

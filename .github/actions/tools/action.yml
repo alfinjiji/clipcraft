@@ -43,10 +43,10 @@ runs:
       run: |
         sudo apt-get update
         sudo apt-get install -y g++-mingw-w64-x86-64-posix libz-mingw-w64-dev nasm clang cmake ninja-build
-    - name: FFmpeg's tools, for the tests
+    - name: FFmpeg's tools and a voice, for the Windows tests
       if: inputs.system == 'windows'
       shell: bash
-      run: choco install -y --no-progress ffmpeg
+      run: choco install -y --no-progress ffmpeg espeak-ng
     - name: FFmpeg's tools and a voice, for the tests
       if: inputs.system == 'macos'
       shell: bash

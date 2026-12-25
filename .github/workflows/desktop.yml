@@ -56,7 +56,11 @@ jobs:
           mv app/windows/engine/{unit,journeys}.exe .
           export PATH="$PWD/app/windows/engine:$PATH"
           ./unit.exe
-          ./journeys.exe --skip speech_becomes_captions # needs espeak-ng
+          export PATH="$PATH:/c/Program Files/eSpeak NG"
+          ./journeys.exe && exit 0
+          # A crash in FFmpeg or a driver says nothing by itself.
+          /c/mingw64/bin/gdb.exe -batch -ex run -ex bt --args ./journeys.exe --test-threads 1 2>&1 | tail -150
+          exit 1
       - name: Build and test the app
         working-directory: app
         run: |
