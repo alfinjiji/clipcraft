@@ -1,7 +1,8 @@
 # ClipCraft
 
 A private, offline video editor for Android, Linux, Windows and Mac. No account, no uploads, no watermark:
-everything, including the speech and people recognition, runs on your own device.
+everything, including the speech and people recognition, runs on your own device. The app goes online
+only when you press **Check for updates**, and sends nothing about you.
 Flutter interface, Rust engine.
 
 **[Download the latest version](https://github.com/alfinjiji/clipcraft/releases/latest)**, then
@@ -17,7 +18,7 @@ Flutter interface, Rust engine.
   Select several clips to move, copy or delete them together, join them so that they stay
   together, and set markers. Copy only a
   clip's look, and replace a file while keeping its edits. Combine clips into one, to
-  place, trim and animate them together, and take them apart again.
+  place, trim and animate them together, go inside to change them, and take them apart again.
 - **Cut faster:** take the pauses out of speech, cut a clip by tapping its words, mark every “um”
   at once, split a film at every new shot, and end clips on the beat of the music.
 - **Several cameras:** select videos of the same moment, and they are lined up by their sound. Then
@@ -34,17 +35,19 @@ Flutter interface, Rust engine.
   with it, and find it again after it was hidden.
 - **People:** cut them out of the background, or keep them in view when a wide video becomes a
   tall one. Make faces slimmer, eyes bigger, noses smaller, or add a smile. Add lipstick, blush
-  and eye shadow in any colour, and whiten teeth. Shaky footage can be steadied.
+  and eye shadow in any colour, and whiten teeth. Make bodies slimmer, taller or
+  stronger. Shaky footage can be steadied.
 - **Text:** styles and fonts, letter and line spacing, two-colour fills, glow, text on an arc, text that types itself, comes word by word
   or lights up each word, colour emoji, captions written from speech, SRT and VTT files,
-  reading aloud with the device's own voices.
+  captions translated into 44 languages, reading aloud with the device's own voices.
 - **Music:** 8 tunes composed on the device to the length of your film, free to use anywhere.
-- **Sound:** voice-over with your text moving past to read out, 6 voice changers, music that lowers itself under speech, clips made
+- **Sound:** only the voices or only the music of a song or film, voice-over with your text moving past to read out, 6 voice changers, music that lowers itself under speech, clips made
   equally loud, 13 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed,
   listening before adding.
-- **Film:** on Android, film with the phone's own camera straight into a project.
+- **Record:** on Android, film with the phone's own camera straight into a project. Record the screen,
+  with a microphone if you like, on Android, Linux and Windows.
 - **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second, or in HDR (HLG, ten bits)
-  on devices that can make it, which Windows cannot. Also a GIF, only the
+  on devices that can make it, which Windows cannot; the preview can show what is brighter than white. Also a GIF, only the
   sound (M4A), or one picture (PNG). Everything or a part, with your own bit rate if you like,
   a cover you choose, or several projects one after the other.
 - **Keep:** save a project with all its files as one `.clipcraft` file, as a backup or to go on
@@ -53,17 +56,22 @@ Flutter interface, Rust engine.
 Captions can be written from speech in Chinese, Dutch, English, French, German, Indonesian, Italian,
 Japanese, Korean, Polish, Portuguese, Russian, Spanish and Turkish. Names and numbers need a check.
 
-### Captions in Hindi and Malayalam
+### More languages, and translating captions
 
-These need one extra file each (190 MB), added once:
+These need an extra file, added once:
 
-1. Download `clipcraft-captions-hi.bin` (Hindi) or `clipcraft-captions-ml.bin` (Malayalam) from
-   [Caption languages](https://github.com/alfinjiji/clipcraft/releases/tag/languages-1).
-2. In ClipCraft open **Captions**, choose the language under **Spoken language**, press
-   **Add the … file** and pick the download. It can be deleted afterwards.
+| For | File | Size |
+| --- | --- | --- |
+| Arabic, Bulgarian, Catalan, Croatian, Czech, Danish, Finnish, Greek, Hungarian, Norwegian, Romanian, Slovak, Swedish, Ukrainian, Vietnamese | `clipcraft-captions-more.bin` | 190 MB |
+| Hindi, Malayalam, Tamil, Telugu, Kannada, Gujarati | `clipcraft-captions-hi.bin`, `-ml`, `-ta`, `-te`, `-kn` or `-gu` | 190 MB each |
+| Translating captions between 44 languages | `clipcraft-translation.bin` | 336 MB |
 
-Expect to correct them: in a small trial about one letter in eight was wrong. The app accepts only
-these exact files.
+1. Download the file from [Language files](https://github.com/alfinjiji/clipcraft/releases/tag/languages-2).
+2. In ClipCraft open **Captions** and choose the language under **Spoken language**, or go to
+   **Translate**. Press **Add …** and pick the download. It can be deleted afterwards.
+
+Expect to correct what is written: in small trials between 2 and 17 of 100 letters were wrong, depending
+on the language. Translations are first drafts. The app accepts only these exact files.
 
 ## Install on Android
 
@@ -102,7 +110,8 @@ sudo apt install "./$deb"
 Start **ClipCraft** from the app grid, or type `clipcraft`. You can also pass files:
 `clipcraft one.mp4 two.mp4 song.mp3`.
 
-**Update:** run the same commands again; projects stay.
+**Update:** in the app, open **Settings** (the gear on the start screen) and choose **Check for updates**, or run the same commands again;
+projects stay.
 
 **Remove:** `sudo apt remove clipcraft`. Projects stay in `~/.local/share/clipcraft` until you
 delete that folder.
@@ -116,7 +125,8 @@ For 64-bit Windows 10 (1809 or newer) and 11.
 2. Windows does not know the publisher and shows a warning: choose **More info**, then **Run anyway**.
    No administrator is needed.
 
-**Update:** run the newer installer; projects stay. **Remove:** in Settings → Apps. Projects stay in
+**Update:** in the app, open **Settings** (the gear on the start screen) and choose **Check for updates**, or run the newer installer;
+projects stay. **Remove:** in Settings → Apps. Projects stay in
 `%LOCALAPPDATA%\ClipCraft` until you delete that folder.
 
 ## Install on a Mac
@@ -130,7 +140,8 @@ For Macs with an Apple chip and macOS 12 or newer.
    **System Settings → Privacy & Security**, scroll down and choose **Open Anyway**. (Before macOS 15:
    right-click the app and choose **Open**.)
 
-**Update:** replace the app with the newer one; projects stay. **Remove:** delete the app. Projects
+**Update:** in the app, open **Settings** (the gear on the start screen) and choose **Check for updates**, or replace the app with the
+newer one; projects stay. **Remove:** delete the app. Projects
 stay in `~/Library/Application Support/ClipCraft` until you delete that folder.
 
 The Windows and Mac versions are new and have so far run only on test machines.
@@ -152,13 +163,13 @@ are in `~/.cache/clipcraft`.
 
 ### On Ubuntu or Debian
 
-Install Flutter 3.50 and Rust 1.97 or newer. `engine/models/fetch.sh` downloads the speech model
-(57 MB); without it everything builds except automatic captions. Then:
+Install Flutter 3.50 and Rust 1.97 or newer. `engine/models/fetch.sh` downloads two models
+(77 MB); without them everything builds except automatic captions and parting voices from music. Then:
 
 ```sh
 sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev \
   libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev \
-  libswscale-dev libswresample-dev ffmpeg mesa-vulkan-drivers \
+  libswscale-dev libswresample-dev libpipewire-0.3-dev ffmpeg mesa-vulkan-drivers \
   fonts-noto-color-emoji espeak-ng
 engine/models/fetch.sh
 cd app
@@ -230,6 +241,6 @@ first version signed with the new key needs one last uninstall of an older app.
 
 FFmpeg (LGPL 2.1; the Android, Windows and Mac apps contain version 6.1.7 unchanged, built as
 `engine/ffmpeg.sh` says), the
-MediaPipe selfie segmenter, face detector and face landmarks (Apache 2.0), OpenAI's Whisper through whisper.cpp (MIT), the fonts
+MediaPipe selfie segmenter, face detector, face landmarks and pose landmarks (Apache 2.0), Deezer's Spleeter (MIT), OpenAI's Whisper through whisper.cpp (MIT), the fonts
 Inter, Space Grotesk (SIL OFL) and Roboto, and Rust and Flutter packages. The app lists every
 licence under **Settings → Licences**. The Ubuntu package uses the system's own FFmpeg.

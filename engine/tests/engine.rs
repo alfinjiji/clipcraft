@@ -192,6 +192,7 @@ impl App {
 }
 impl Drop for App {
     fn drop(&mut self) {
+        self.0.quit();
         let _ = std::fs::remove_dir_all(&self.1);
     }
 }
@@ -1063,6 +1064,97 @@ fn faces_are_found_and_reshaped() {
     assert!(app.raw(json!({ "cmd": "edit", "edit": { "op": "props", "clip": clip, "patch": { "face": [2, 0, 0, 0, 0] } } })).get("error").is_some());
 }
 
+/// A person who stands, drawn from round pieces.
+fn standing(to: &Path) {
+    use tiny_skia::*;
+    let mut p = Pixmap::new(640, 640).unwrap();
+    p.fill(Color::from_rgba8(110, 140, 120, 255));
+    let mut oval = |x: f32, y: f32, rx: f32, ry: f32, c: [u8; 3]| {
+        let mut paint = Paint { anti_alias: true, ..Default::default() };
+        paint.set_color_rgba8(c[0], c[1], c[2], 255);
+        let r = Rect::from_ltrb(320.0 + x - rx, 40.0 + y - ry, 320.0 + x + rx, 40.0 + y + ry).unwrap();
+        p.fill_path(&PathBuilder::from_oval(r).unwrap(), &paint, FillRule::Winding, Transform::identity(), None);
+    };
+    let (skin, shirt, jeans) = ([222, 170, 140], [40, 60, 120], [60, 60, 70]);
+    let mut limb = |a: [f32; 3], b: [f32; 3], c: [u8; 3]| {
+        for i in 0..=60 {
+            let [x, y, r] = std::array::from_fn(|k| a[k] + (b[k] - a[k]) * i as f32 / 60.0);
+            oval(x, y, r, r, c);
+        }
+    };
+    for s in [-1.0, 1.0] {
+        limb([s * 30.0, 275.0, 24.0], [s * 34.0, 400.0, 17.0], jeans);
+        limb([s * 34.0, 400.0, 17.0], [s * 36.0, 510.0, 11.0], jeans);
+        limb([s * 36.0, 520.0, 9.0], [s * 50.0, 528.0, 8.0], [30, 20, 20]);
+        limb([s * 58.0, 125.0, 15.0], [s * 85.0, 210.0, 11.0], shirt);
+        limb([s * 85.0, 210.0, 11.0], [s * 103.0, 305.0, 8.0], skin);
+        limb([s * 40.0, 133.0, 22.0], [s * 24.0, 210.0, 18.0], shirt);
+        limb([s * 24.0, 210.0, 18.0], [s * 30.0, 265.0, 23.0], shirt);
+    }
+    limb([0.0, 135.0, 24.0], [0.0, 265.0, 24.0], shirt);
+    limb([0.0, 85.0, 14.0], [0.0, 115.0, 16.0], [205, 150, 120]);
+    oval(0.0, 42.0, 36.0, 44.0, [50, 35, 28]);
+    oval(0.0, 50.0, 28.0, 36.0, skin);
+    for s in [-11.0, 11.0] {
+        oval(s, 46.0, 5.0, 3.0, [255; 3]);
+        oval(s, 46.0, 2.4, 2.8, [30, 28, 28]);
+    }
+    oval(0.0, 58.0, 3.0, 4.0, [200, 145, 115]);
+    oval(0.0, 70.0, 9.0, 3.0, [170, 70, 70]);
+    p.save_png(to).unwrap();
+}
+
+#[test]
+fn bodies_are_found_and_reshaped() {
+    let app = App::new();
+    let photo = app.1.join("standing.png");
+    standing(&photo);
+    app.call(json!({ "cmd": "create", "name": "b", "width": 640, "height": 640, "fps": 30 }));
+    let a = app.import(&[photo.to_str().unwrap()]);
+    let clip = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].clone();
+    let mut pool = FramePool::new((640, 640));
+    let mut r = Renderer::new().unwrap();
+    let cache = app.1.join("cache");
+    let mut draw = |shape: [f32; 6]| {
+        let p = project(&app.edit(json!({ "clip": clip, "patch": { "body": shape } }), "props"));
+        pool.studies.prepare(&p, &cache, &|| false, &|_| {}).unwrap();
+        let (f, e) = r.render(&p, FLICKS, (640, 640), &mut pool, 0).unwrap();
+        assert!(e.is_empty(), "{e:?}");
+        if let Some(to) = std::env::var_os("CC_PICTURE") {
+            let size = tiny_skia::IntSize::from_wh(f.width, f.height).unwrap();
+            tiny_skia::Pixmap::from_vec(f.data.clone(), size).unwrap().save_png(format!("{}{shape:?}.png", to.to_string_lossy())).unwrap();
+        }
+        f.data
+    };
+    let person = |f: &[u8], x: usize, y: usize| (0..3).any(|c| f[(y * 640 + x) * 4 + c].abs_diff([110, 140, 120][c]) > 20);
+    // How many pixels of a row belong to the person, between two columns.
+    let wide = |f: &[u8], y: usize, x: std::ops::Range<usize>| x.filter(|x| person(f, *x, y)).count() as f32;
+    let rows = |f: &[u8]| {
+        let of: Vec<usize> = (0..640).filter(|y| wide(f, *y, 0..640) > 0.0).collect();
+        (of[0], *of.last().unwrap())
+    };
+    let plain = draw([0.0; 6]);
+    let one = |i: usize, v: f32| std::array::from_fn(|k| if k == i { v } else { 0.0 });
+    let waist = draw(one(0, 1.0));
+    assert!(wide(&waist, 250, 260..380) < wide(&plain, 250, 260..380) * 0.88, "{} {}", wide(&waist, 250, 260..380), wide(&plain, 250, 260..380));
+    assert!(wide(&draw(one(0, -1.0)), 250, 260..380) > wide(&plain, 250, 260..380) * 1.1);
+    let legs = draw(one(1, 1.0));
+    assert!(wide(&legs, 380, 0..640) < wide(&plain, 380, 0..640) * 0.9, "{} {}", wide(&legs, 380, 0..640), wide(&plain, 380, 0..640));
+    let arms = draw(one(2, 1.0));
+    assert!(wide(&arms, 290, 400..450) < wide(&plain, 290, 400..450) * 0.9, "{} {}", wide(&arms, 290, 400..450), wide(&plain, 290, 400..450));
+    let shoulders = draw(one(3, 1.0));
+    assert!(wide(&shoulders, 165, 0..640) > wide(&plain, 165, 0..640) * 1.06, "{} {}", wide(&shoulders, 165, 0..640), wide(&plain, 165, 0..640));
+    let head = draw(one(4, 1.0));
+    assert!(wide(&head, 85, 0..640) < wide(&plain, 85, 0..640) * 0.93, "{} {}", wide(&head, 85, 0..640), wide(&plain, 85, 0..640));
+    let (long, before) = (rows(&draw(one(5, 1.0))), rows(&plain));
+    assert!(long.1 - long.0 > before.1 - before.0 + 20 && long.0 > 0 && long.1 < 639, "{long:?} {before:?}");
+    // Corners of the picture stay as they are.
+    for f in [&waist, &legs, &arms, &shoulders, &head] {
+        assert!((0..100).all(|y| f[y * 2560..y * 2560 + 400] == plain[y * 2560..y * 2560 + 400]));
+    }
+    assert!(app.raw(json!({ "cmd": "edit", "edit": { "op": "props", "clip": clip, "patch": { "body": [0, 0, 0, 0, 0, 2] } } })).get("error").is_some());
+}
+
 #[test]
 fn make_up_colours_only_the_face() {
     let app = App::new();
@@ -1204,6 +1296,68 @@ fn joined_clips_look_like_before_and_move_as_one() {
     let to = app.1.join("out.mp4");
     app.call(json!({ "cmd": "export", "settings": { "path": to, "short": 360, "fps": 30, "quality": "small", "codec": "h264" } }));
     app.wait("exported", 1);
+}
+
+#[test]
+fn only_voices_or_none_reach_the_export() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "k", "width": 320, "height": 180, "fps": 30 }));
+    if app.call(json!({ "cmd": "options" }))["keeps"].as_array().unwrap().is_empty() {
+        return eprintln!("built without the model");
+    }
+    app.call(json!({ "cmd": "add_music", "music": "neon", "length": 6 * FLICKS, "at": 0 }));
+    let made = app.wait("ready", 1)[0]["asset"].clone();
+    let clip = app.edit(json!({ "asset": made, "at": 0 }), "add_media")["select"].clone();
+    let loud = |keep: &str| {
+        app.edit(json!({ "clip": clip, "patch": { "keep": keep } }), "props");
+        let to = app.1.join(format!("{keep}.m4a"));
+        app.call(json!({ "cmd": "export", "settings": { "path": to, "short": 180, "fps": 30, "quality": "best", "codec": "sound" } }));
+        app.wait("exported", 1);
+        let pcm = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&to).args(["-f", "s16le", "-ac", "1", "-"]).output().unwrap().stdout;
+        assert!(pcm.len() > 5 * 48000 * 2, "{}", pcm.len());
+        pcm.chunks_exact(2).map(|b| (i16::from_le_bytes([b[0], b[1]]) as f64).powi(2)).sum::<f64>()
+    };
+    let (all, voice, music) = (loud("all"), loud("voice"), loud("music"));
+    // A tune without any voice stays whole in one part and is gone from the other.
+    assert!(voice < all * 0.1 && music > all * 0.8 && music < all * 1.2, "{all} {voice} {music}");
+    assert!(app.raw(json!({ "cmd": "edit", "edit": { "op": "props", "clip": clip, "patch": { "keep": "drums" } } })).get("error").is_some());
+}
+
+#[test]
+fn bright_light_can_be_seen_on_an_ordinary_screen() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "d", "width": 640, "height": 360, "fps": 30 }));
+    let a = app.import(&["hdr.mkv"]);
+    let p = project(&app.edit(json!({ "asset": a[0], "at": 0 }), "add_media"));
+    let look = |dim: bool| {
+        let mut pool = FramePool::new((640, 360));
+        pool.keep = dim;
+        let mut r = if dim { Renderer::dim() } else { Renderer::new() }.unwrap();
+        let (f, e) = r.render(&p, FLICKS / 2, (640, 360), &mut pool, 0).unwrap();
+        assert!(e.is_empty() && f.data.len() == 640 * 360 * 4, "{e:?}");
+        [400, 560].map(|x| f.data[(100 * 640 + x) * 4 + 1] as i32)
+    };
+    let (plain, dim) = (look(false), look(true));
+    // White and light five times as bright: nearly alike before, far apart now.
+    assert!(plain[1] - plain[0] < 45, "{plain:?}");
+    assert!((dim[0] - 124).abs() < 6 && dim[1] > 245, "{dim:?}");
+    // The preview changes over and back.
+    let shown = |on: bool| {
+        app.call(json!({ "cmd": "dim", "on": on }));
+        let began = Instant::now();
+        loop {
+            let v = app.0.player.shared.frame.lock().unwrap().as_ref().map(|f| f.data[((f.height * 100 / 360) as usize * f.width as usize + f.width as usize * 400 / 640) * 4 + 1] as i32);
+            if v.is_some_and(|v| (v < 150) == on && v > 100) {
+                break;
+            }
+            assert!(began.elapsed() < Duration::from_secs(60), "{on}: {v:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    app.call(json!({ "cmd": "seek", "t": FLICKS / 2 }));
+    shown(false);
+    shown(true);
+    shown(false);
 }
 
 #[test]

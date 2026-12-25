@@ -34,6 +34,77 @@ Future<void> showRecorder(BuildContext context, Session s) => showDialog(
   builder: (_) => _Recorder(s),
 );
 
+/// Covers the editor while the screen is recorded.
+Future<void> showScreenRecorder(BuildContext context, Session s) => showDialog(
+  context: context,
+  barrierDismissible: false,
+  builder: (_) => _ScreenRecorder(s),
+);
+
+class _ScreenRecorder extends StatefulWidget {
+  const _ScreenRecorder(this.s);
+  final Session s;
+  @override
+  State<_ScreenRecorder> createState() => _ScreenRecorderState();
+}
+
+class _ScreenRecorderState extends State<_ScreenRecorder> {
+  @override
+  void initState() {
+    super.initState();
+    widget.s.screen.addListener(_closed);
+  }
+
+  @override
+  void dispose() {
+    widget.s.screen.removeListener(_closed);
+    super.dispose();
+  }
+
+  void _closed() {
+    if (mounted && widget.s.screen.value == null) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    child: AlertDialog(
+      title: Row(
+        children: [
+          const Ico('screen', color: C.danger),
+          const SizedBox(width: 10),
+          const Expanded(child: Text('Recording the screen', style: heading)),
+          ValueListenableBuilder(
+            valueListenable: widget.s.screen,
+            builder: (_, now, _) =>
+                Text(short(timeOf(now ?? 0)), style: digits),
+          ),
+        ],
+      ),
+      content: const SizedBox(
+        width: 420,
+        child: Text(
+          'Go to what you want to show. When you are done, come back here and keep the video.',
+          style: TextStyle(height: 1.5),
+        ),
+      ),
+      actions: [
+        Btn(
+          'Discard',
+          icon: 'trash',
+          onTap: () => widget.s.stopScreenRecording(discard: true),
+        ),
+        Btn(
+          'Keep',
+          icon: 'check',
+          primary: true,
+          onTap: widget.s.stopScreenRecording,
+        ),
+      ],
+    ),
+  );
+}
+
 class _Recorder extends StatefulWidget {
   const _Recorder(this.s);
   final Session s;
@@ -246,7 +317,7 @@ class MediaPanel extends StatefulWidget {
 
 class _MediaPanelState extends State<MediaPanel> {
   String kind = 'all', query = '';
-  bool hear = false;
+  bool hear = false, spoken = true;
   String from = 'own';
 
   Future<void> _record() async {
@@ -255,6 +326,12 @@ class _MediaPanelState extends State<MediaPanel> {
     await Future<void>.delayed(Duration.zero);
     if (await widget.s.record(silent: !hear) && mounted) {
       await showRecorder(context, widget.s);
+    }
+  }
+
+  Future<void> _screen() async {
+    if (await widget.s.recordScreen(sound: spoken) && mounted) {
+      await showScreenRecorder(context, widget.s);
     }
   }
 
@@ -302,6 +379,14 @@ class _MediaPanelState extends State<MediaPanel> {
       ),
       if (!widget.soundOnly && Platform.isAndroid)
         Btn('Film with the camera', icon: 'media', onTap: _film),
+      if (!widget.soundOnly && s.screenBy != null) ...[
+        Btn('Record the screen', icon: 'screen', onTap: _screen),
+        toggle(
+          'Record what you say, too',
+          spoken,
+          (v) => setState(() => spoken = v),
+        ),
+      ],
       if (widget.soundOnly) ...[
         Field(
           s.project!['script'] ?? '',
@@ -684,36 +769,65 @@ class TextPanel extends StatelessWidget {
   }
 }
 
-/// Languages for writing captions and reading aloud, by two-letter code.
+/// Languages for writing captions, reading aloud and translating, by two-letter code.
 const languages = {
   '': 'Automatic',
   'ar': 'Arabic',
   'bn': 'Bengali',
+  'bg': 'Bulgarian',
+  'ca': 'Catalan',
   'zh': 'Chinese',
+  'hr': 'Croatian',
+  'cs': 'Czech',
+  'da': 'Danish',
+  'nl': 'Dutch',
   'en': 'English',
+  'et': 'Estonian',
+  'fi': 'Finnish',
   'fr': 'French',
   'de': 'German',
+  'el': 'Greek',
+  'gu': 'Gujarati',
+  'he': 'Hebrew',
   'hi': 'Hindi',
+  'hu': 'Hungarian',
   'id': 'Indonesian',
   'it': 'Italian',
   'ja': 'Japanese',
   'kn': 'Kannada',
   'ko': 'Korean',
-  'nl': 'Dutch',
-  'pl': 'Polish',
+  'lv': 'Latvian',
+  'lt': 'Lithuanian',
+  'ms': 'Malay',
   'ml': 'Malayalam',
   'mr': 'Marathi',
+  'no': 'Norwegian',
+  'fa': 'Persian',
+  'pl': 'Polish',
   'pt': 'Portuguese',
+  'pa': 'Punjabi',
+  'ro': 'Romanian',
   'ru': 'Russian',
+  'sr': 'Serbian',
+  'sk': 'Slovak',
+  'sl': 'Slovenian',
   'es': 'Spanish',
+  'sw': 'Swahili',
+  'sv': 'Swedish',
   'ta': 'Tamil',
   'te': 'Telugu',
+  'th': 'Thai',
   'tr': 'Turkish',
+  'uk': 'Ukrainian',
   'ur': 'Urdu',
+  'vi': 'Vietnamese',
 };
 
 /// The languages last chosen for captions and for reading aloud.
 final spoken = ValueNotifier(''), voice = ValueNotifier('');
+
+/// What captions are translated into, and whether the original stays above.
+final translated = ValueNotifier('en'), bilingual = ValueNotifier(false);
 
 /// The shortest pause to cut out, in seconds.
 final pause = ValueNotifier(0.6);
@@ -725,13 +839,15 @@ Widget _language(
   String label,
   ValueNotifier<String> choice, [
   Iterable<dynamic>? only,
+  bool automatic = true,
 ]) => ValueListenableBuilder(
   valueListenable: choice,
   builder: (_, now, _) => Pick(
     label,
     [
       for (final e in languages.entries)
-        if (e.key == '' || only == null || only.contains(e.key)) e.value,
+        if (e.key == '' ? automatic : only == null || only.contains(e.key))
+          e.value,
     ],
     languages[now]!,
     (v) => choice.value = languages.keys.firstWhere((k) => languages[k] == v),
@@ -749,7 +865,7 @@ class CaptionsPanel extends StatelessWidget {
     builder: (_, done, _) {
       if (done != null) {
         return column([
-          Text('Listening… ${percent(done)}', style: small),
+          Text('Working… ${percent(done)}', style: small),
           LinearProgressIndicator(
             value: done,
             minHeight: 6,
@@ -784,14 +900,18 @@ class CaptionsPanel extends StatelessWidget {
         ]),
         ValueListenableBuilder(
           valueListenable: spoken,
+          builder: (_, now, _) => _remove(_fileFor(now)),
+        ),
+        // It also writes the languages that are built in more exactly.
+        ValueListenableBuilder(
+          valueListenable: spoken,
           builder: (_, now, _) =>
-              (s.options['added_speech'] as List).contains(now)
-              ? Btn(
-                  'Remove ${languages[now]} (190 MB)',
-                  icon: 'trash',
-                  onTap: () => s.removeLanguage(now),
-                )
-              : const SizedBox.shrink(),
+              _lacking.contains(now) || _fileFor('uk')?['added'] != false
+              ? const SizedBox.shrink()
+              : _add(
+                  _fileFor('uk')!,
+                  'Fewer mistakes, and 15 more languages, with one extra file',
+                ),
         ),
         const Empty(
           'Made on this device. Works best with clear speech; check names and numbers afterwards.',
@@ -803,19 +923,68 @@ class CaptionsPanel extends StatelessWidget {
   /// Languages that need a file of their own first.
   List get _lacking => s.options['more_speech'] as List;
 
-  Widget _addLanguage(String code) => ValueListenableBuilder(
+  Widget _addLanguage(String code) =>
+      _add(_fileFor(code)!, '${languages[code]} needs one extra file');
+
+  /// The file that a language needs, or that it was added with.
+  Map? _fileFor(String code) => (s.options['files'] as List)
+      .cast<Map>()
+      .where((f) => (f['languages'] as List).contains(code))
+      .firstOrNull;
+
+  Map get _translation => (s.options['files'] as List).cast<Map>().firstWhere(
+    (f) => f['name'] == 'translation',
+  );
+
+  static String _mb(Map file) => '${((file['size'] as int) / 1e6).round()} MB';
+
+  Widget _add(Map file, String why) => ValueListenableBuilder(
     valueListenable: s.adding,
     builder: (_, busy, _) => column([
       Btn(
-        busy ? 'Checking the file…' : 'Add the ${languages[code]} file',
+        busy ? 'Checking the file…' : 'Add ${file['file']}',
         icon: 'plus',
-        primary: true,
         onTap: busy ? null : _pickLanguage,
       ),
       Empty(
-        '${languages[code]} needs one extra file of 190 MB: clipcraft-captions-$code.bin, '
-        'from "Caption languages" on the release page of ClipCraft. Download it once, then add it here.',
+        '$why of ${_mb(file)}. Download ${file['file']} once from "Language files" on the release page of ClipCraft, then add it here.',
       ),
+    ]),
+  );
+
+  Widget _remove(Map? file) => file == null || file['added'] != true
+      ? const SizedBox.shrink()
+      : Btn(
+          'Remove the extra file (${_mb(file)})',
+          icon: 'trash',
+          onTap: () => s.removeLanguage(file['name']),
+        );
+
+  Widget _translate(Track t) => ListenableBuilder(
+    listenable: Listenable.merge([s.transcribing, translated, bilingual]),
+    builder: (_, _) => column([
+      const Label('Translate'),
+      if (_translation['added'] != true)
+        _add(_translation, 'Translating needs one extra file')
+      else ...[
+        _language('Into', translated, s.options['translations'] as List, false),
+        Seg(
+          const {false: 'Instead', true: 'Below the original'},
+          bilingual.value,
+          (v) => bilingual.value = v,
+        ),
+        Btn(
+          'Translate these captions',
+          icon: 'caption',
+          onTap: s.transcribing.value != null
+              ? null
+              : () => s.translate(t, translated.value, below: bilingual.value),
+        ),
+        const Empty(
+          'A first draft made on this device. Read it through before you use it.',
+        ),
+        _remove(_translation),
+      ],
     ]),
   );
 
@@ -924,6 +1093,7 @@ class CaptionsPanel extends StatelessWidget {
             ],
           ),
         Btn('Export SRT', icon: 'down', onTap: () => _export(t)),
+        _translate(t),
       ],
     ]);
   }
@@ -1392,7 +1562,12 @@ class _FilterPanelState extends State<FilterPanel> {
   @override
   Widget build(BuildContext context) => column([
     Seg(
-      const {'filters': 'Filters', 'adjust': 'Adjust', 'face': 'Face'},
+      const {
+        'filters': 'Filters',
+        'adjust': 'Adjust',
+        'face': 'Face',
+        'body': 'Body',
+      },
       part,
       (v) => setState(() => part = v),
     ),
@@ -1404,6 +1579,7 @@ class _FilterPanelState extends State<FilterPanel> {
     switch (part) {
       'adjust' => AdjustPanel(widget.s),
       'face' => FacePanel(widget.s),
+      'body' => BodyPanel(widget.s),
       _ => LookPanel(widget.s, 'filter'),
     },
   ]);
@@ -1491,6 +1667,63 @@ class FacePanel extends StatelessWidget {
         ),
       ],
       const Empty('Works for up to three faces that look at the camera.'),
+    ]);
+  }
+}
+
+/// Reshapes one person in the picture.
+class BodyPanel extends StatelessWidget {
+  const BodyPanel(this.s, {super.key});
+  final Session s;
+  static const _names = [
+    'Slimmer waist',
+    'Slimmer legs',
+    'Slimmer arms',
+    'Wider shoulders',
+    'Smaller head',
+    'Longer legs',
+  ];
+  @override
+  Widget build(BuildContext context) {
+    final c = s.target;
+    final a = c == null ? null : s.assetOf(c);
+    if (c == null || a == null || a.kind == 'audio') {
+      return const Empty('Select a video or photo of a person first.');
+    }
+    final body = [
+      for (final v in c.props['body'] as List) (v as num).toDouble(),
+    ];
+    return column([
+      for (final (i, n) in _names.indexed)
+        Dial(
+          n,
+          value: body[i],
+          min: -1,
+          max: 1,
+          reset: 0,
+          show: (v) => '${(v * 100).round()}',
+          group: s.group,
+          onChanged: (v, g) => s.setPropRaw(c, 'body', [...body]..[i] = v, g),
+        ),
+      if (body.any((v) => v != 0)) ...[
+        ValueListenableBuilder(
+          valueListenable: s.studying,
+          builder: (_, done, _) => done == null
+              ? const SizedBox.shrink()
+              : Text('Looking for the body… ${percent(done)}', style: small),
+        ),
+        Btn(
+          'Reset',
+          icon: 'undo',
+          onTap: () => s.edit('props', {
+            'clip': c.id,
+            'patch': {'body': List.filled(6, 0.0)},
+          }),
+        ),
+      ],
+      const Empty(
+        'Works for the largest person. The background close to them moves a little, too.',
+      ),
     ]);
   }
 }
@@ -2482,9 +2715,10 @@ class Section extends StatelessWidget {
 
   List<Widget> _place() => [
     if (c.isFilm) ...[
-      Btn('Take it apart', icon: 'many', onTap: () => s.takeApart(c)),
+      Btn('Change what is inside', icon: 'many', onTap: () => s.goInside(c)),
+      Btn('Take it apart', icon: 'split', onTap: () => s.takeApart(c)),
       const Empty(
-        'Brings the clips it is made of back to the timeline, to change them. Looks and movement of the whole are lost.',
+        'Taking it apart brings its clips back to the timeline. Looks and movement of the whole are lost.',
       ),
     ],
     dial(s, c, 'scale', 'Scale', 0.05, 4, percent, 1),
@@ -2810,6 +3044,16 @@ class Section extends StatelessWidget {
   }
 
   List<Widget> _sound() => [
+    if ((s.options['keeps'] as List).isNotEmpty)
+      Seg(
+        const {
+          'all': 'All sound',
+          'voice': 'Only voices',
+          'music': 'No voices',
+        },
+        c.props['keep'] as String,
+        (v) => _patch({'keep': v}),
+      ),
     _toggle('Remove background noise', 'denoise'),
     Pick(
       'Voice',
@@ -2817,7 +3061,10 @@ class Section extends StatelessWidget {
       c.props['voice'],
       (v) => _patch({'voice': v}),
     ),
-    if (c.props['denoise'] == true || c.props['voice'] != 'none') _soundNote(),
+    if (c.props['denoise'] == true ||
+        c.props['voice'] != 'none' ||
+        c.props['keep'] != 'all')
+      _soundNote(),
     if (c.media!['frozen'] != true) ...[
       if (c.keys('volume').isEmpty)
         _search('Even out the loudness', 'vol', () => s.matchLevel(c)),
@@ -3358,23 +3605,35 @@ class ProjectPanel extends StatelessWidget {
       'Fills the empty edges when a clip does not fit the frame. With “Keep only people” it softens what is behind them.',
     ),
     ...previewSettings(s),
-    Btn(
-      'Use this moment as the cover',
-      icon: 'media',
-      onTap: s.isEmpty ? null : () => s.edit('cover', {'at': s.playhead.value}),
+    ValueListenableBuilder(
+      valueListenable: s.dim,
+      builder: (_, on, _) =>
+          toggle('Show light brighter than white', on, s.setDim),
     ),
-    if (s.project!['cover'] case final int at)
-      Row(
-        children: [
-          Expanded(child: Text('Cover: ${clock(at, s.frame)}', style: small)),
-          Btn('Go there', onTap: () => s.seek(at)),
-          const SizedBox(width: 8),
-          Btn('Remove', onTap: () => s.edit('cover', {})),
-        ],
-      ),
     const Empty(
-      'Stands for the project here, and is kept in the video for apps that show covers.',
+      'For HDR videos: everything looks darker here, so that you can see what an HDR export keeps in bright places.',
     ),
+    if (s.inside == null) ...[
+      Btn(
+        'Use this moment as the cover',
+        icon: 'media',
+        onTap: s.isEmpty
+            ? null
+            : () => s.edit('cover', {'at': s.playhead.value}),
+      ),
+      if (s.project!['cover'] case final int at)
+        Row(
+          children: [
+            Expanded(child: Text('Cover: ${clock(at, s.frame)}', style: small)),
+            Btn('Go there', onTap: () => s.seek(at)),
+            const SizedBox(width: 8),
+            Btn('Remove', onTap: () => s.edit('cover', {})),
+          ],
+        ),
+      const Empty(
+        'Stands for the project here, and is kept in the video for apps that show covers.',
+      ),
+    ],
     ValueListenableBuilder(
       valueListenable: s.packing,
       builder: (_, done, _) => Btn(

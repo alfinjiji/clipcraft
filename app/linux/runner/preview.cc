@@ -2,6 +2,8 @@
 
 #include <atomic>
 
+#include "screen.h"
+
 extern "C" {
 void cc_on_frame(void (*callback)(void*), void* user);
 const void* cc_frame(const uint8_t** data, uint32_t* width, uint32_t* height);
@@ -69,6 +71,7 @@ static void frame_ready(void*) {
 }
 
 static void method_call(FlMethodChannel*, FlMethodCall* call, gpointer) {
+  if (screen_call(call)) return;
   if (g_strcmp0(fl_method_call_get_name(call), "attach") != 0) {
     fl_method_call_respond_not_implemented(call, nullptr);
     return;

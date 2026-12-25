@@ -9,4 +9,6 @@
 /engine/tests/media/
 build/
 /engine/models/speech.bin
+/engine/models/voice.onnx
 /dist/
+__pycache__/

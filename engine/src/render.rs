@@ -55,6 +55,8 @@ struct LayerUniform {
     warps: [crate::face::Warp; crate::face::WARPS],
     corners: [[f32; 4]; CORNERS / 2],
     makeup: [[f32; 4]; 3],
+    bands: [crate::body::Band; crate::body::BANDS],
+    rows: [[f32; 4]; 2],
 }
 
 /// What one track shows at an instant.
@@ -224,7 +226,10 @@ pub struct Painter {
     blur: wgpu::RenderPipeline,
     comp: wgpu::RenderPipeline,
     /// Turns the finished picture into HLG; only in HDR.
-    hlg: Option<wgpu::RenderPipeline>,
+    /// Turns light into what leaves the renderer, when there is light brighter than white.
+    last: Option<wgpu::RenderPipeline>,
+    /// That goes to an ordinary screen: 8 bits.
+    screen: bool,
     raster: Raster,
     uploads: HashMap<String, Upload>,
     targets: Vec<wgpu::TextureView>,
@@ -246,6 +251,7 @@ struct Draw<'a> {
     /// Where make-up goes.
     makeup: Option<Image>,
     warps: Vec<crate::face::Warp>,
+    body: crate::body::Shape,
     /// Shape of the picture, and the steadied view of it.
     look: (f32, [f32; 4]),
     /// Only decoration: nothing to take hold of.
@@ -291,17 +297,26 @@ impl Draw<'_> {
             ..Default::default()
         };
         let props = Props { brightness: props.brightness.max(-1.0), ..props };
-        Some(Draw { clip: self.clip, props, source: Source::Ready(img.clone(), *bw, *bh), people: None, makeup: None, warps: self.warps.clone(), look: self.look, behind: true })
+        Some(Draw { clip: self.clip, props, source: Source::Ready(img.clone(), *bw, *bh), people: None, makeup: None, warps: self.warps.clone(), body: self.body, look: self.look, behind: true })
     }
 }
 
 impl Renderer {
     pub fn new() -> Res<Self> {
-        Self::with(false)
+        Self::of(false, false)
+    }
+
+    /// Keeps light brighter than white, but shows it on an ordinary screen: everything is darker.
+    pub fn dim() -> Res<Self> {
+        Self::of(true, true)
     }
 
     /// With `deep`, light brighter than white is kept and frames are HDR.
     pub fn with(deep: bool) -> Res<Self> {
+        Self::of(deep, false)
+    }
+
+    fn of(deep: bool, screen: bool) -> Res<Self> {
         let format = if deep { DEEP } else { FORMAT };
         let _turn = Turn::take(true);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
@@ -398,7 +413,8 @@ impl Renderer {
             layer: pipe("fs_layer", &layout_layer),
             blur: pipe("fs_blur", &layout2),
             comp: pipe("fs_comp", &layout4),
-            hlg: deep.then(|| pipe("fs_hlg", &layout2)),
+            last: deep.then(|| pipe(if screen { "fs_dim" } else { "fs_hlg" }, &layout2)),
+            screen: screen || !deep,
             adapter: format!("{} ({:?})", info.name, info.backend),
             software: info.device_type == wgpu::DeviceType::Cpu,
             device, queue, sampler, layout2, layout4, layout_layer,
@@ -424,11 +440,11 @@ impl Painter {
         if self.size != (w, h) {
             // 0 and 1 accumulate, 2 incoming, 3 outgoing, 4 scratch for blur.
             self.output = (0..5)
-                .map(|_| self.texture(w, h, self.hlg.is_some(), wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC))
+                .map(|_| self.texture(w, h, self.last.is_some(), wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC))
                 .collect();
             self.inner.clear();
             self.targets = self.output.iter().map(|t| t.create_view(&Default::default())).collect();
-            let row = (w * if self.hlg.is_some() { 8 } else { 4 }).next_multiple_of(256);
+            let row = (w * if self.last.is_some() { 8 } else { 4 }).next_multiple_of(256);
             let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
                 size: row as u64 * h as u64,
@@ -486,6 +502,7 @@ impl Painter {
         let k = 1.5f32.powi(props.scale.max(0.01).log(1.5).ceil() as i32).clamp(1.0, 5.0);
         let (mut people, mut makeup) = (None, None);
         let mut warps = vec![];
+        let mut body = crate::body::Shape::default();
         let mut look = (1.0, [1.0, 0.0, 0.0, 0.0]);
         let source = match &clip.content {
             Content::Media { asset, frozen, .. } => {
@@ -508,6 +525,10 @@ impl Painter {
                     if props.makeup != [0.0; 4] {
                         makeup = crate::face::places(&faces, look.0);
                     }
+                }
+                if crate::study::wants_body(clip) {
+                    body = pool.studies.body(&a.id, st).map(|b| b.shape(&props.body)).unwrap_or_default();
+                    warps.extend(body.head);
                 }
                 if crate::study::wants_steady(p, clip) {
                     look.1 = pool.studies.steady(clip, st).unwrap_or(look.1);
@@ -543,7 +564,7 @@ impl Painter {
                 Source::Ready(self.raster.shape(shape, *color, px as u32), side, side)
             }
         };
-        Draw { clip, props, source, people, makeup, warps, look, behind: false }
+        Draw { clip, props, source, people, makeup, warps, body, look, behind: false }
     }
 
     /// Draws one clip into `target` (2 or 3). The film so far is in target `film`.
@@ -656,6 +677,8 @@ impl Painter {
                 let [r, g, b] = p.makeup_colors[i];
                 [r, g, b, p.makeup[i]]
             }),
+            bands: d.body.bands,
+            rows: d.body.rows,
         };
         self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people), (6, &table), (7, &later), (8, &flow), (9, makeup.as_ref().unwrap_or(&view))]);
         if blur > 0.3 && !under {
@@ -782,7 +805,7 @@ impl Painter {
     fn film(&mut self, enc: &mut wgpu::CommandEncoder, p: &Project, plan: Vec<Planned>, t: Time, errors: &mut Vec<String>) -> wgpu::TextureView {
         if self.inner.is_empty() {
             let (w, h) = self.size;
-            self.inner = (0..5).map(|_| self.texture(w, h, self.hlg.is_some(), wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default())).collect();
+            self.inner = (0..5).map(|_| self.texture(w, h, self.last.is_some(), wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default())).collect();
         }
         std::mem::swap(&mut self.targets, &mut self.inner);
         // Only the whole can be taken hold of.
@@ -810,8 +833,8 @@ impl Painter {
         let bg = p.background;
         drop(self.begin(&mut enc, 0, wgpu::Color { r: bg[0] as f64, g: bg[1] as f64, b: bg[2] as f64, a: 1.0 }));
         let mut acc = self.compose(&mut enc, p, plan, t, &mut errors);
-        if let Some(hlg) = &self.hlg {
-            self.pass(&mut enc, hlg, 1 - acc, &[0; 16], &[(2, &self.targets[acc])]);
+        if let Some(last) = &self.last {
+            self.pass(&mut enc, last, 1 - acc, &[0; 16], &[(2, &self.targets[acc])]);
             acc = 1 - acc;
         }
         let (buf, row) = self.out.as_ref().unwrap();
@@ -828,11 +851,13 @@ impl Painter {
         buf.map_async(wgpu::MapMode::Read, .., move |r| drop(tx.send(r)));
         self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("graphics driver error: {e}"))?;
         rx.recv().map_err(|e| e.to_string())?.map_err(|e| format!("graphics driver error: {e}"))?;
-        let mut data = Vec::with_capacity((size.0 * size.1 * if self.hlg.is_some() { 8 } else { 4 }) as usize);
+        let mut data = Vec::with_capacity((size.0 * size.1 * if self.screen { 4 } else { 8 }) as usize);
         {
             let view = buf.get_mapped_range(..).map_err(|e| format!("graphics driver error: {e}"))?;
             for line in view.chunks(*row as usize) {
-                if self.hlg.is_some() {
+                if self.last.is_some() && self.screen {
+                    data.extend(line[..size.0 as usize * 8].chunks_exact(2).map(|b| (whole(u16::from_le_bytes([b[0], b[1]])) >> 8) as u8));
+                } else if self.last.is_some() {
                     data.extend(line[..size.0 as usize * 8].chunks_exact(2).flat_map(|b| whole(u16::from_le_bytes([b[0], b[1]])).to_le_bytes()));
                 } else {
                     data.extend_from_slice(&line[..size.0 as usize * 4]);

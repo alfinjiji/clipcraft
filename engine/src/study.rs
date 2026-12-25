@@ -24,6 +24,8 @@ const SLOP: Time = FLICKS / 1000;
 pub struct Masks(Vec<(Time, Vec<u8>)>);
 /// The faces in each frame, packed.
 pub type Faces = Vec<(Time, Vec<u8>)>;
+/// The body in each frame; nothing where there is none.
+pub type Bodies = Vec<(Time, Vec<u8>)>;
 /// Motion since the previous frame, about the picture's centre: across and down in
 /// picture heights, clockwise angle, and natural logarithm of the growth.
 type Moves = Vec<(Time, [f32; 4])>;
@@ -37,6 +39,7 @@ struct Found {
     masks: HashMap<(String, i64), Arc<Masks>>,
     moves: HashMap<(String, i64), Arc<Moves>>,
     faces: HashMap<(String, i64), Arc<Faces>>,
+    bodies: HashMap<(String, i64), Arc<Bodies>>,
     /// By clip, with what it was made for. While that changes, the old one still helps.
     steady: HashMap<String, (u64, Arc<Steady>)>,
 }
@@ -46,15 +49,20 @@ pub enum Kind {
     People,
     Motion,
     Faces,
+    Bodies,
 }
 
 pub fn wants_faces(c: &Clip) -> bool {
     c.props.face != [0.0; 5] || c.props.makeup != [0.0; 4]
 }
 
+pub fn wants_body(c: &Clip) -> bool {
+    c.props.body != [0.0; 6]
+}
+
 /// What a clip asks to be found out.
 fn kinds(p: &Project, c: &Clip) -> impl Iterator<Item = Kind> {
-    [(c.props.cutout, Kind::People), (wants_steady(p, c), Kind::Motion), (wants_faces(c), Kind::Faces)].into_iter().filter(|k| k.0).map(|k| k.1)
+    [(c.props.cutout, Kind::People), (wants_steady(p, c), Kind::Motion), (wants_faces(c), Kind::Faces), (wants_body(c), Kind::Bodies)].into_iter().filter(|k| k.0).map(|k| k.1)
 }
 
 #[derive(Default, Clone)]
@@ -138,6 +146,14 @@ impl Studies {
         at(&part, t).or(part.first()).map(|f| crate::face::Face::unpack(&f.1)).unwrap_or_default()
     }
 
+    pub fn body(&self, asset: &str, t: Time) -> Option<crate::body::Body> {
+        let part = {
+            let f = self.0.lock().unwrap();
+            shown(&f.bodies, |m| &m[..], asset, t)?
+        };
+        crate::body::Body::unpack(&at(&part, t).or(part.first())?.1)
+    }
+
     pub fn steady(&self, c: &Clip, t: Time) -> Option<[f32; 4]> {
         let s = self.0.lock().unwrap().steady.get(&c.id)?.1.clone();
         at(&s.0, t).or(s.0.first()).map(|x| x.1)
@@ -151,6 +167,7 @@ impl Studies {
         f.masks.retain(|k, _| k.0 != asset);
         f.moves.retain(|k, _| k.0 != asset);
         f.faces.retain(|k, _| k.0 != asset);
+        f.bodies.retain(|k, _| k.0 != asset);
         f.steady.clear();
     }
 
@@ -177,6 +194,7 @@ impl Studies {
             f.masks.retain(|k, _| needed(k, Kind::People));
             f.moves.retain(|k, _| needed(k, Kind::Motion));
             f.faces.retain(|k, _| needed(k, Kind::Faces));
+            f.bodies.retain(|k, _| needed(k, Kind::Bodies));
             let ids: HashSet<&String> = clips().filter(|c| wants_steady(p, c)).map(|c| &c.id).collect();
             f.steady.retain(|k, _| ids.contains(k));
             jobs.retain(|(a, n, kind)| {
@@ -185,6 +203,7 @@ impl Studies {
                     Kind::People => f.masks.contains_key(&k),
                     Kind::Motion => f.moves.contains_key(&k),
                     Kind::Faces => f.faces.contains_key(&k),
+                    Kind::Bodies => f.bodies.contains_key(&k),
                 }
             });
         }
@@ -206,6 +225,10 @@ impl Studies {
                 Kind::Faces => {
                     let Some(m) = faces(a, n, cache, stop, &part)? else { return Ok(changed) };
                     self.0.lock().unwrap().faces.insert(key, Arc::new(m));
+                }
+                Kind::Bodies => {
+                    let Some(m) = bodies(a, n, cache, stop, &part)? else { return Ok(changed) };
+                    self.0.lock().unwrap().bodies.insert(key, Arc::new(m));
                 }
             }
             changed = true;
@@ -314,7 +337,7 @@ fn network() -> Res<&'static Network> {
 }
 
 /// How likely each spot belongs to a person, 0..1.
-fn people(img: Image) -> Res<Vec<f32>> {
+pub(crate) fn people(img: Image) -> Res<Vec<f32>> {
     let img = img.upright();
     let (w, h) = (img.width as usize, img.height as usize);
     let mut x = vec![0f32; 3 * SIDE * SIDE];
@@ -386,6 +409,27 @@ fn faces(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dy
         let list = finder.step(img)?;
         if t >= n * CHUNK {
             out.push((t, crate::face::Face::pack(&list)));
+        }
+        Ok(())
+    })?;
+    if !done {
+        return Ok(None);
+    }
+    store(&path, &out)?;
+    Ok(Some(out))
+}
+
+fn bodies(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dyn Fn(f32)) -> Res<Option<Bodies>> {
+    let path = file(cache, a, n, "body");
+    if let Some(b) = fetch(&path) {
+        return Ok(Some(b));
+    }
+    let mut finder = crate::body::Finder::default();
+    let mut out: Bodies = vec![];
+    let done = look(a, n, (640, 640), stop, progress, &mut |t, img| {
+        let body = finder.step(img)?;
+        if t >= n * CHUNK {
+            out.push((t, body.map(|b| b.pack()).unwrap_or_default()));
         }
         Ok(())
     })?;

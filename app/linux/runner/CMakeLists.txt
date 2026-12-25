@@ -10,6 +10,7 @@ add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
   "preview.cc"
+  "screen.cc"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"
 )
 
@@ -23,6 +24,9 @@ add_definitions(-DAPPLICATION_ID="${APPLICATION_ID}")
 # Add dependency libraries. Add any application-specific dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter)
 target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::GTK)
+# Pictures of the screen, on Wayland.
+pkg_check_modules(PIPEWIRE REQUIRED IMPORTED_TARGET libpipewire-0.3)
+target_link_libraries(${BINARY_NAME} PRIVATE PkgConfig::PIPEWIRE)
 target_link_libraries(${BINARY_NAME} PRIVATE "${ENGINE_LIBRARY}")
 add_dependencies(${BINARY_NAME} clipcraft_engine)
 

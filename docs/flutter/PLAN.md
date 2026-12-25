@@ -20,12 +20,12 @@ platform documentation, and general editing conventions (timeline, trim handles,
 
 | Area | Works today | Not built yet |
 | --- | --- | --- |
-| Timeline | Multi-track, trim, split, move, snap, selecting several clips to move, copy, delete or join, markers, layers that change what is beneath them, duplicate, copy and paste of clips and looks, replacing files, cutting out pauses, cutting by words, splitting at new shots, combining clips into one, several cameras lined up by their sound, cutting to the beat, freeze, reverse, speed curves, undo, autosave, templates, light copies of videos above 1080p | Changing combined clips without taking them apart |
-| Picture | Scale, move, rotate, crop, flip, blend, 5 masks and drawn ones that move and turn, key colour, people cut-out, person in view, following objects that turn, change size or are hidden for a while, reshaping faces, make-up, steadying, 16 filters, 11 adjustments with sharpening and skin smoothing, looks from `.cube` files, tone curves, a mixer for 6 colours, blur, blurred picture behind, 29 effects, 26 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes with 5 easings or a drawn curve for place, mask, light, colour and strength, smooth slow motion, guides, colour charts, HDR input | Reshaping bodies |
-| Text | 11 styles, fonts, letter and line spacing, two-colour fills, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, and in Hindi and Malayalam with a file the user adds, reading aloud | Captions in other languages the small speech model writes badly, translated captions |
-| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over with a text to read out, beat markers, noise removal, a three-part equaliser, 6 voice changers, lowering under other sound, equal loudness, natural pitch, 13 sound effects, 8 composed tunes of any length, listening before adding | Taking voice and music apart: needs a large model |
-| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; HDR (HEVC, 10 bits, HLG) where the encoder allows; GIF, M4A sound, PNG picture; everything or a part, own bit rate, a chosen cover, several projects in a row | HDR preview: it shows ordinary light |
-| Projects | Filming with the phone's camera app, atomic saves with a backup, one file that holds a project and its media, reopen, relink, recently deleted for 30 days, settings and storage | Recording the screen |
+| Timeline | Multi-track, trim, split, move, snap, selecting several clips to move, copy, delete or join, markers, layers that change what is beneath them, duplicate, copy and paste of clips and looks, replacing files, cutting out pauses, cutting by words, splitting at new shots, combining clips into one, several cameras lined up by their sound, cutting to the beat, freeze, reverse, speed curves, undo, autosave, templates, light copies of videos above 1080p, changing the clips inside combined ones | |
+| Picture | Scale, move, rotate, crop, flip, blend, 5 masks and drawn ones that move and turn, key colour, people cut-out, person in view, following objects that turn, change size or are hidden for a while, reshaping faces and bodies, make-up, steadying, 16 filters, 11 adjustments with sharpening and skin smoothing, looks from `.cube` files, tone curves, a mixer for 6 colours, blur, blurred picture behind, 29 effects, 26 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes with 5 easings or a drawn curve for place, mask, light, colour and strength, smooth slow motion, guides, colour charts, HDR input and a preview of its bright light | |
+| Text | 11 styles, fonts, letter and line spacing, two-colour fills, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, in 21 more and translated between 44 with files the user adds, reading aloud | |
+| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over with a text to read out, beat markers, noise removal, a three-part equaliser, 6 voice changers, lowering under other sound, equal loudness, natural pitch, 13 sound effects, 8 composed tunes of any length, listening before adding, taking voices and music apart | |
+| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; HDR (HEVC, 10 bits, HLG) where the encoder allows; GIF, M4A sound, PNG picture; everything or a part, own bit rate, a chosen cover, several projects in a row | |
+| Projects | Filming with the phone's camera app, recording the screen on Android, Linux and Windows, atomic saves with a backup, one file that holds a project and its media, reopen, relink, recently deleted for 30 days, settings and storage, updating from inside the desktop app | Recording the screen on a Mac |
 | Platforms | Linux; Android 10 and newer, run so far only in an emulator; Windows 10 and newer and Macs with Apple chips, run so far only on test machines | iOS: needs a paid Apple developer account to install. Web: needs another engine, as browsers cannot run this one |
 
 The design shows some of the unbuilt items. The app must not show a control before it works.
@@ -65,7 +65,8 @@ contain it. The Android, Windows and Mac apps contain an LGPL build without it.
 3. **Measure** on real hardware and fix what misses section 5: GPU-side colour conversion,
    hardware decoding, shared textures.
 4. **Creator tools:** done, see section 2.
-5. **On-device AI:** done with small models: people and faces (MediaPipe) and speech (Whisper base).
+5. **On-device AI:** done with small models: people and faces (MediaPipe) and speech (Whisper base). Later also bodies, parting voices from
+   music (Spleeter) and, with a file the user adds, translating (SMaLL-100).
 6. **Windows and macOS:** built and tested by CI. iOS and web are open, see section 2.
 
 ## 5. Performance budgets
@@ -88,7 +89,9 @@ export always at original quality. Tests run on physical devices, not only emula
 ## 6. Security and privacy
 
 In place:
-- No network code, accounts, analytics or uploads.
+- No accounts, analytics or uploads. The only network code is the desktop app's update button, and it runs
+  only when pressed: HTTPS to GitHub alone, nothing about the user is sent, and a download is installed
+  only if its size and SHA-256 match what the release states. The Android app has no network permission.
 - FFmpeg may open local files only, and playlist formats that point at other files are refused.
 - Picture sizes, sound length, project size, clip counts and all numbers have limits.
 - Project ids and export names cannot leave their folders, nor can anything in a project file from
@@ -97,12 +100,14 @@ In place:
 - Source metadata, including location, is not copied to exports.
 - Filming is done by the phone's own camera app, which writes into one gallery entry the app made
   for it; ClipCraft itself never gets access to the camera.
-- The Android app asks for one permission, the microphone, and only when a voice-over is first
-  recorded. It is left out of cloud backups.
+- The screen is recorded only after the system has asked, on Android and Wayland, and always with a visible sign.
+- The Android app asks for the microphone only when sound is first recorded, and for the screen every
+  time. It is left out of cloud backups.
 - Effects flash at most twice a second.
 - The models are fixed files checked by hash, built into the engine; none is downloaded by the app.
-  Files for more caption languages are added by hand and refused unless their hash is known.
-- Damaged media and project files are run through the parsers with the `corrupt` example.
+  Files for more languages and for translating are added by hand and refused unless their hash is known.
+- Damaged media and project files are run through the parsers with the `corrupt` example. Thousands of random edits
+  run in the tests, and the `soak` example uses the whole engine at random while watching memory.
 
 To do: run FFmpeg in a separate low-privilege process.
 

@@ -39,7 +39,8 @@ const JAW: [(usize, usize, f32); 3] = [(13, 16, 0.8), (14, 17, 1.0), (15, 18, 0.
 pub const MOST: usize = 3;
 /// Moves for one face.
 const MOVES: usize = 13;
-pub const WARPS: usize = MOST * MOVES;
+/// One more for the size of the head.
+pub const WARPS: usize = MOST * MOVES + 1;
 
 /// Places in picture heights from the middle, to the right and down.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -226,20 +227,20 @@ fn run(which: usize, side: usize, x: &[f32]) -> Res<Vec<Vec<f32>>> {
 
 /// A turned square of the picture: middle, side and turn, in pixels and radians.
 #[derive(Clone, Copy, Debug)]
-struct Square {
-    x: f32,
-    y: f32,
-    side: f32,
-    turn: f32,
+pub(crate) struct Square {
+    pub x: f32,
+    pub y: f32,
+    pub side: f32,
+    pub turn: f32,
 }
 impl Square {
-    fn place(&self, u: f32, v: f32) -> P {
+    pub fn place(&self, u: f32, v: f32) -> P {
         let (sin, cos) = self.turn.sin_cos();
         let (u, v) = ((u - 0.5) * self.side, (v - 0.5) * self.side);
         (self.x + u * cos - v * sin, self.y + u * sin + v * cos)
     }
     /// That part of the picture as the networks want it, black outside.
-    fn cut(&self, img: &Image, n: usize, map: impl Fn(f32) -> f32) -> Vec<f32> {
+    pub fn cut(&self, img: &Image, n: usize, map: impl Fn(f32) -> f32) -> Vec<f32> {
         let (w, h) = (img.width as i32, img.height as i32);
         // Several looks per place, or small detail would flicker.
         let many = (self.side / n as f32).ceil().clamp(1.0, 4.0) as usize;

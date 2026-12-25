@@ -75,6 +75,30 @@ Future<bool> allowMicrophone() async =>
 Future<List<String>> film() async =>
     (await _ask<List<Object?>>('film'))?.cast<String>() ?? [];
 
+/// Who records the screen: the engine by itself, the desktop by giving it pictures, or the phone.
+enum ScreenBy { engine, desktop, phone }
+
+/// How the screen can be recorded here, or null if it cannot. [own]: the engine can see it.
+Future<ScreenBy?> screenRecorder(bool own) async {
+  if (Platform.isAndroid) return ScreenBy.phone;
+  if (own) return ScreenBy.engine;
+  if (Platform.isLinux && await _ask<bool>('screen_there') == true) {
+    return ScreenBy.desktop;
+  }
+  return null;
+}
+
+/// Asks what may be recorded, and begins. False if the person said no.
+Future<bool> startScreen({required bool sound}) async =>
+    await _ask<bool>('screen_start', sound) ?? false;
+
+/// Whether the phone still records its screen.
+Future<bool> screenRuns() async => await _ask<bool>('screen_running') ?? false;
+
+/// Ends it. A phone answers with the video.
+Future<String?> stopScreen({required bool keep}) =>
+    _ask<String>('screen_stop', keep);
+
 const videoTypes = [
   'mp4',
   'mov',

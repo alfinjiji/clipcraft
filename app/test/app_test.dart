@@ -11,6 +11,7 @@ import 'package:clipcraft/preview.dart';
 import 'package:clipcraft/session.dart';
 import 'package:clipcraft/timeline.dart';
 import 'package:clipcraft/ui.dart';
+import 'package:clipcraft/update.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide Clip;
@@ -57,6 +58,28 @@ Future<void> importClips(WidgetTester t) async {
     for (final n in ['one', 'two']) '${dir.path}/$n.mp4',
   ], addToTimeline: true);
   await until(t, () => s.tracks.first.clips.length == 2);
+}
+
+class _NoUpdates extends Updater {
+  int downloads = 0;
+  @override
+  Future<Release?> look({String mine = version}) async => (
+    version: '9.0.0',
+    notes: '•  Better',
+    file: Uri.parse('https://github.com/x'),
+    name: 'x.deb',
+    size: 1,
+    sha256: '',
+  );
+  @override
+  Future<File> download(
+    Release r,
+    Directory folder,
+    void Function(double) progress,
+  ) async {
+    downloads++;
+    throw const UpdateError('The download is damaged.');
+  }
 }
 
 void main() {
@@ -669,6 +692,30 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('desktop: a new version is offered, and nothing before asking', (
+    t,
+  ) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.byTooltip('Settings'));
+    expect(find.text('Check for updates'), findsOne);
+    final updater = _NoUpdates();
+    showDialog<void>(
+      context: t.element(find.text('Check for updates')),
+      builder: (_) => UpdateDialog(s, updater: updater),
+    );
+    await pump(t);
+    expect(find.textContaining('Version 9.0.0 is out'), findsOne);
+    expect(find.text('•  Better'), findsOne);
+    expect(updater.downloads, 0);
+    await tapOn(t, find.text('Download and install'));
+    expect(updater.downloads, 1);
+    expect(find.text('The download is damaged.'), findsOne);
+    expect(find.text('Try again'), findsOne);
+    await tapOn(t, find.text('Close').last);
+    await tapOn(t, find.text('Close').last);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('desktop: clips become one, and come apart again', (t) async {
     await start(t, const Size(1440, 900));
     await tapOn(t, find.text('Start empty'));
@@ -689,6 +736,20 @@ void main() {
       await tapOn(t, find.text(tab).last);
       expect(t.takeException(), isNull, reason: tab);
     }
+    // Inside, its clips are the timeline; what changes there changes the film.
+    await tapOn(t, find.text('Change what is inside'));
+    expect([for (final c in s.clips) c.id], before);
+    expect(find.text('Inside a combined clip'), findsOne);
+    final whole = s.duration;
+    s.edit('trim', {'clip': before.first, 'end': timeOf(1)});
+    await pump(t);
+    await tapOn(t, find.text('Back to the film'));
+    expect(s.clips.length, 1);
+    expect(s.duration, whole - timeOf(1));
+    expect(s.inside, isNull);
+    s.undo();
+    s.selected = s.clips.first.id;
+    await pump(t);
     s.seek(timeOf(1));
     s.splitHere();
     expect(s.clips.length, 2);
@@ -773,11 +834,11 @@ void main() {
     if ((s.options['more_speech'] as List).contains('ml')) {
       spoken.value = 'ml';
       await pump(t);
-      expect(find.text('Add the Malayalam file'), findsOne);
+      expect(find.text('Add clipcraft-captions-ml.bin'), findsOne);
       s.addLanguage('${dir.path}/one.mp4');
       await until(t, () => !s.adding.value);
       expect(s.adding.value, isFalse);
-      expect(find.text('Add the Malayalam file'), findsOne);
+      expect(find.text('Add clipcraft-captions-ml.bin'), findsOne);
       spoken.value = '';
       await pump(t);
       expect(find.textContaining('Write captions'), findsOne);
@@ -790,6 +851,50 @@ void main() {
     if (!Platform.isWindows) await tapOn(t, find.text('HDR'));
     expect(find.text('Export video'), findsOne);
     await tapOn(t, tip('Close'));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('desktop: bodies, translating, bright light and the screen', (
+    t,
+  ) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    // Not tried when the computer has no screen to record.
+    if (s.options['screen'] == true) {
+      expect(find.text('Record the screen'), findsOne);
+    }
+    await importClips(t);
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Filters').first);
+    await tapOn(t, find.text('Body'));
+    await t.drag(dialOf('Slimmer waist'), const Offset(40, 0));
+    await pump(t);
+    expect((s.clip!.props['body'] as List)[0], greaterThan(0));
+    await tapOn(t, find.text('Reset'));
+    expect(s.clip!.props['body'], everyElement(0));
+
+    // Translating asks for its file, and appears only when there are captions.
+    await tapOn(t, find.text('Captions'));
+    expect(find.text('Translate'), findsNothing);
+    s.edit('add_captions', {
+      'items': [
+        {'start': 0, 'end': timeOf(1), 'text': 'Good morning'},
+      ],
+      'style': captionStyle,
+    });
+    await pump(t);
+    expect(find.text('Translate'), findsOne);
+    expect(find.text('Add clipcraft-translation.bin'), findsOne);
+    expect(find.text('Translate these captions'), findsNothing);
+
+    s.selected = null;
+    await pump(t);
+    final toggle = find.text('Show light brighter than white');
+    await tapOn(t, toggle);
+    expect(s.dim.value, isTrue);
+    await tapOn(t, toggle);
+    expect(s.dim.value, isFalse);
     expect(t.takeException(), isNull);
   });
 

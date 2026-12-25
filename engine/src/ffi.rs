@@ -49,6 +49,25 @@ pub unsafe extern "C" fn cc_call(json: *const c_char) -> *mut c_char {
     })
 }
 
+/// Ends the engine when the app is about to close.
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_quit() {
+    if let Some(e) = ENGINE.get() {
+        let _ = catch_unwind(AssertUnwindSafe(|| e.quit()));
+        // Threads of the libraries inside still run, and would crash when the data of those
+        // libraries is taken apart. Everything is saved, so end at once instead.
+        #[cfg(unix)]
+        {
+            extern "C" fn end() {
+                // SAFETY: only ends the process.
+                unsafe { libc::_exit(0) }
+            }
+            // SAFETY: the function above needs nothing and lives as long as the process.
+            unsafe { libc::atexit(end) };
+        }
+    }
+}
+
 /// # Safety
 /// `p` must come from this library and be freed once.
 #[unsafe(no_mangle)]
@@ -90,4 +109,19 @@ pub unsafe extern "C" fn cc_frame_release(f: *const c_void) {
     if !f.is_null() {
         drop(unsafe { Arc::from_raw(f as *const Frame) });
     }
+}
+
+/// Takes a picture of the screen from the desktop: 4 bytes for each pixel, `blue` or red first. A
+/// null picture says that no more will come.
+/// # Safety
+/// `data` must point to `stride * height` readable bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cc_screen(data: *const u8, width: u32, height: u32, stride: u32, blue: bool) {
+    let _ = catch_unwind(|| {
+        crate::screen::push((!data.is_null()).then(|| {
+            // SAFETY: promised by the caller.
+            let all = unsafe { std::slice::from_raw_parts(data, stride as usize * height as usize) };
+            (all, stride as usize, width, height, blue)
+        }));
+    });
 }

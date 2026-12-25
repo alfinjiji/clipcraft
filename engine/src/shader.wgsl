@@ -31,9 +31,11 @@ struct Layer {
   place: vec4f,   // mask centre x, y, cos, sin
   mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta; w: strength of the look, number of warps, way to the next frame, number of corners, 1 = make-up, whiter teeth
   curves: array<vec4f, 5>, // what 0, 1/4, 1/2, 3/4, 1 become, for red, green, blue and all light
-  warps: array<vec4f, 78>, // in pairs: centre, reach, growth; shift. In picture heights
+  warps: array<vec4f, 80>, // in pairs: centre, reach, growth; shift. In picture heights
   corners: array<vec4f, 16>, // of a drawn mask, two in each
   makeup: array<vec4f, 3>, // colour and strength on lips, cheeks and eyelids
+  bands: array<vec4f, 20>, // of a body, in pairs: middle, direction; half length, reach aside, how much narrower
+  rows: array<vec4f, 2>, // top of the head, hip and ankle: where they were and where they go
 }
 @group(0) @binding(0) var<uniform> u: Layer;
 @group(0) @binding(1) var smp: sampler;
@@ -58,9 +60,30 @@ fn person(uv: vec2f) -> f32 {
   return sum / 9.0;
 }
 
-// Where to look so that parts of a face seem moved. `face.rs` checks that this never folds.
-fn reshaped(q: vec2f) -> vec2f {
+// Where to look so that parts of a face or body seem moved. `face.rs` and `body.rs` check that this never folds.
+fn reshaped(p: vec2f) -> vec2f {
+  var q = p;
+  // Rows for longer legs. Beyond the picture's edge nothing moves.
+  let to = vec4f(u.rows[1].xyz, 0.5);
+  let was = vec4f(u.rows[0].xyz, 0.5);
+  if (u.rows[0].w > 0.5 && abs(q.y) < 0.5) {
+    let start = vec4f(-0.5, to.xyz);
+    let old = vec4f(-0.5, was.xyz);
+    let part = clamp((vec4f(q.y) - start) / max(to - start, vec4f(1e-4)), vec4f(0.0), vec4f(1.0));
+    q.y = -0.5 + dot(part, was - old);
+  }
   var out = q;
+  for (var i = 0; i < 10; i++) {
+    let b = u.bands[i * 2 + 1];
+    if (b.z != 0.0) {
+      let at = u.bands[i * 2];
+      let d = q - at.xy;
+      let aside = d.y * at.z - d.x * at.w;
+      let e = vec2f(dot(d, at.zw), aside) / b.xy;
+      let k = max(vec2f(1.0) - e * e, vec2f(0.0));
+      out += vec2f(-at.w, at.z) * k.x * k.x * k.y * k.y * b.z * aside;
+    }
+  }
   let n = i32(u.mixer[1].w);
   for (var i = 0; i < n; i++) {
     let w = u.warps[i * 2];
@@ -714,4 +737,9 @@ fn blend(b0: vec3f, s: vec3f) -> vec3f {
   let l = clamp(d * pow(y, -1.0 / 6.0), vec3f(0.0), vec3f(1.0));
   let high = 0.17883277 * log(max(12.0 * l - 0.28466892, vec3f(0.0001))) + 0.55991073;
   return vec4f(clamp(select(high, sqrt(3.0 * l), l <= vec3f(1.0 / 12.0)), vec3f(0.0), vec3f(1.0)), 1.0);
+}
+
+// Light up to the brightest fits a screen that only knows ordinary white, which becomes grey.
+@fragment fn fs_dim(in: Vs) -> @location(0) vec4f {
+  return vec4f(clamp(textureSampleLevel(src, smp, in.uv, 0.0).rgb / 2.0638, vec3f(0.0), vec3f(1.0)), 1.0);
 }

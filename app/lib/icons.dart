@@ -33,6 +33,7 @@ const icons = <String, String>{
   'layer': 'M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5',
   'full': 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
   'eye': 'M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0z',
+  'screen': 'M3 4h18v12H3zM8 20h8M12 16v4',
   'lock': 'M6 11h12v9H6zM8 11V8a4 4 0 0 1 8 0v3',
   'vol': 'M4 9v6h4l5 4V5L8 9zM16 9a4 4 0 0 1 0 6',
   'plus': 'M12 5v14M5 12h14',
