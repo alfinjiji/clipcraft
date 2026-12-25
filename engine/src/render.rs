@@ -6,8 +6,9 @@ use crate::model::*;
 use crate::raster::Raster;
 use bytemuck::{Pod, Zeroable};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
+use std::mem::ManuallyDrop;
+use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, Condvar, Mutex};
 use wgpu::util::DeviceExt;
 
 type Res<T> = Result<T, String>;
@@ -156,7 +157,60 @@ struct Upload {
     view: wgpu::TextureView,
 }
 
-pub struct Renderer {
+/// The software driver of Windows crashes or stops for good when several draw at once, so there
+/// all take turns, in the order they came. Other drivers need no turns.
+struct Turn;
+
+/// The number of the next to come, and of the one whose turn it is.
+static TURNS: Mutex<(u64, u64)> = Mutex::new((0, 0));
+static NEXT: Condvar = Condvar::new();
+
+impl Turn {
+    fn take(software: bool) -> Option<Turn> {
+        if !(cfg!(windows) && software) {
+            return None;
+        }
+        let mut turns = TURNS.lock().unwrap_or_else(|e| e.into_inner());
+        let mine = turns.0;
+        turns.0 += 1;
+        while turns.1 != mine {
+            turns = NEXT.wait(turns).unwrap_or_else(|e| e.into_inner());
+        }
+        Some(Turn)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        TURNS.lock().unwrap_or_else(|e| e.into_inner()).1 += 1;
+        NEXT.notify_all();
+    }
+}
+
+pub struct Renderer(ManuallyDrop<Painter>);
+
+impl Deref for Renderer {
+    type Target = Painter;
+    fn deref(&self) -> &Painter {
+        &self.0
+    }
+}
+
+impl DerefMut for Renderer {
+    fn deref_mut(&mut self) -> &mut Painter {
+        &mut self.0
+    }
+}
+
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        let _turn = Turn::take(self.software);
+        // SAFETY: nothing uses it after this.
+        unsafe { ManuallyDrop::drop(&mut self.0) }
+    }
+}
+
+pub struct Painter {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pub adapter: String,
@@ -232,32 +286,22 @@ impl Draw<'_> {
     }
 }
 
-/// The connection to the graphics card.
-#[derive(Clone)]
-struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    info: wgpu::AdapterInfo,
-    max_side: u32,
-    lost: Arc<AtomicBool>,
-}
+impl Renderer {
+    pub fn new() -> Res<Self> {
+        Self::with(false)
+    }
 
-impl Gpu {
-    /// The preview and exports have one each, so that neither waits for the other. Only with the
-    /// software driver of Windows, which crashes when several draw at once, do they share one;
-    /// a new one replaces one that was lost.
-    fn open() -> Res<Gpu> {
-        static ONE: Mutex<Option<Gpu>> = Mutex::new(None);
-        let mut one = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(gpu) = one.as_ref().filter(|g| !g.lost.load(SeqCst)) {
-            return Ok(gpu.clone());
-        }
+    /// With `deep`, light brighter than white is kept and frames are HDR.
+    pub fn with(deep: bool) -> Res<Self> {
+        let format = if deep { DEEP } else { FORMAT };
+        let _turn = Turn::take(true);
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
         }))
         .map_err(|e| format!("no usable graphics driver: {e}"))?;
+        let info = adapter.get_info();
         // Nothing here needs compute, so OpenGL ES 3.0 phones work too.
         let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
         let max_side = limits.max_texture_dimension_2d;
@@ -267,26 +311,6 @@ impl Gpu {
             ..Default::default()
         }))
         .map_err(|e| format!("graphics driver error: {e}"))?;
-        let lost = Arc::new(AtomicBool::new(false));
-        let mark = lost.clone();
-        device.set_device_lost_callback(move |_, _| mark.store(true, SeqCst));
-        let gpu = Gpu { device, queue, info: adapter.get_info(), max_side, lost };
-        if cfg!(windows) && gpu.info.device_type == wgpu::DeviceType::Cpu {
-            *one = Some(gpu.clone());
-        }
-        Ok(gpu)
-    }
-}
-
-impl Renderer {
-    pub fn new() -> Res<Self> {
-        Self::with(false)
-    }
-
-    /// With `deep`, light brighter than white is kept and frames are HDR.
-    pub fn with(deep: bool) -> Res<Self> {
-        let format = if deep { DEEP } else { FORMAT };
-        let Gpu { device, queue, info, max_side, .. } = Gpu::open()?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").replace("const DEEP: bool = false", &format!("const DEEP: bool = {deep}")).into()),
@@ -361,7 +385,7 @@ impl Renderer {
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
-        Ok(Renderer {
+        Ok(Renderer(ManuallyDrop::new(Painter {
             layer: pipe("fs_layer", &layout_layer),
             blur: pipe("fs_blur", &layout2),
             comp: pipe("fs_comp", &layout4),
@@ -378,9 +402,11 @@ impl Renderer {
             tick: 0,
             max_side,
             bounds: vec![],
-        })
+        })))
     }
+}
 
+impl Painter {
     fn resize(&mut self, w: u32, h: u32) -> Res<()> {
         if w > self.max_side || h > self.max_side {
             return Err(format!("this graphics card is limited to {} pixels per side", self.max_side));
@@ -646,7 +672,9 @@ impl Renderer {
     /// Renders the project at `t`. `step` is the distance to the expected next frame
     /// (0 when scrubbing). Clips that cannot be read are skipped and reported.
     pub fn render(&mut self, p: &Project, t: Time, size: (u32, u32), pool: &mut FramePool, step: Time) -> Res<(Frame, Vec<String>)> {
+        let turn = Turn::take(self.software);
         self.resize(size.0, size.1)?;
+        drop(turn);
         self.tick += 1;
         self.bounds.clear();
         let mut errors = vec![];
@@ -670,6 +698,7 @@ impl Renderer {
             }
         }
 
+        let _turn = Turn::take(self.software);
         let mut enc = self.device.create_command_encoder(&Default::default());
         let bg = p.background;
         drop(self.begin(&mut enc, 0, wgpu::Color { r: bg[0] as f64, g: bg[1] as f64, b: bg[2] as f64, a: 1.0 }));
@@ -714,10 +743,10 @@ impl Renderer {
             },
             self.output[acc].size(),
         );
-        let mine = self.queue.submit([enc.finish()]);
+        self.queue.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         buf.map_async(wgpu::MapMode::Read, .., move |r| drop(tx.send(r)));
-        self.device.poll(wgpu::PollType::Wait { submission_index: mine, timeout: None }).map_err(|e| format!("graphics driver error: {e}"))?;
+        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("graphics driver error: {e}"))?;
         rx.recv().map_err(|e| e.to_string())?.map_err(|e| format!("graphics driver error: {e}"))?;
         let mut data = Vec::with_capacity((size.0 * size.1 * if self.hlg.is_some() { 8 } else { 4 }) as usize);
         {
