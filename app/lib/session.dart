@@ -13,6 +13,9 @@ const int flicks = 705600000;
 double secondsOf(int t) => t / flicks;
 int timeOf(double s) => (s * flicks).round();
 
+/// How a value moves on from a keyframe.
+String easeOf(Map<String, dynamic> key) => key['ease'] ?? 'smooth';
+
 /// Views over the engine's JSON. They hold no state of their own.
 extension type Asset(Map<String, dynamic> j) {
   String get id => j['id'];
@@ -55,6 +58,22 @@ extension type Clip(Map<String, dynamic> j) {
     for (final p in (media?['curve'] as List?) ?? const [])
       ((p[0] as num).toDouble(), (p[1] as num).toDouble()),
   ];
+  bool get animated => (j['keys'] as Map).values.any((k) => k.isNotEmpty);
+
+  /// How the clip moves on from its last keyframe before timeline time [t].
+  String easeAt(int t) {
+    Map<String, dynamic>? last;
+    for (final list in (j['keys'] as Map).values) {
+      for (final k in (list as List).cast<Map<String, dynamic>>()) {
+        if (start + (k['t'] as int) <= t &&
+            (last == null || (k['t'] as int) > (last['t'] as int))) {
+          last = k;
+        }
+      }
+    }
+    return last == null ? 'smooth' : easeOf(last);
+  }
+
   List<int> get beats => (j['beats'] as List? ?? const []).cast();
   List<Map<String, dynamic>> keys(String prop) =>
       ((j['keys'] as Map)[prop] as List? ?? const []).cast();
@@ -72,7 +91,14 @@ extension type Clip(Map<String, dynamic> j) {
     for (var i = 1; i < k.length; i++) {
       if (rel < at(i)) {
         final f = (rel - at(i - 1)) / (at(i) - at(i - 1));
-        return v(i - 1) + (v(i) - v(i - 1)) * f * f * (3 - 2 * f);
+        final e = switch (easeOf(k[i - 1])) {
+          'steady' => f,
+          'speeding' => f * f,
+          'slowing' => f * (2 - f),
+          'hold' => 0.0,
+          _ => f * f * (3 - 2 * f),
+        };
+        return v(i - 1) + (v(i) - v(i - 1)) * e;
       }
     }
     return v(k.length - 1);
@@ -201,6 +227,9 @@ class Session extends ChangeNotifier {
   /// How far looking through the pictures is, 0..1, while it runs.
   final studying = ValueNotifier<double?>(null);
   final findingSubject = ValueNotifier<bool>(false);
+
+  /// Whether movement or quieter music is being worked out.
+  final findingKeys = ValueNotifier<bool>(false);
 
   /// How far writing captions is, 0..1, while it runs.
   final transcribing = ValueNotifier<double?>(null);
@@ -394,6 +423,7 @@ class Session extends ChangeNotifier {
     recording.value = null;
     findingBeats.value = false;
     findingSubject.value = false;
+    findingKeys.value = false;
     trial.value = null;
     studying.value = null;
     transcribing.value = null;
@@ -499,6 +529,23 @@ class Session extends ChangeNotifier {
       findingSubject.value = true;
     }
   }
+
+  /// Makes [c] move with what is beneath it at the playhead.
+  void followObject(Clip c, {required bool resize}) {
+    final args = {'clip': c.id, 'at': playhead.value, 'resize': resize};
+    if (run('follow_object', args, true) != null) findingKeys.value = true;
+  }
+
+  /// Lowers [c] wherever other sound plays.
+  void makeWay(Clip c) {
+    if (run('make_way', {'clip': c.id}, true) != null) findingKeys.value = true;
+  }
+
+  /// Removes all keyframes of these properties.
+  void clearKeys(Clip c, List<String> props) => edit('set_keys', {
+    'clip': c.id,
+    'keys': {for (final p in props) p: <Object>[]},
+  });
 
   /// Starts or stops playing one sound by itself.
   void tryOut({String? asset, String? sound}) {
@@ -656,6 +703,13 @@ class Session extends ChangeNotifier {
           return say('No person was found in this clip');
         }
         edit('follow', {'clip': e['clip'], 'points': e['points']});
+      case 'keys':
+        findingKeys.value = false;
+        if (find(e['clip']) == null) return;
+        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['keys'] case final Map keys) {
+          edit('set_keys', {'clip': e['clip'], 'keys': keys});
+        }
       case 'speech':
         transcribing.value = null;
         if (project == null) return;
@@ -711,7 +765,7 @@ class Session extends ChangeNotifier {
       exportNote = await publish(path);
       exportPhase.value = ExportPhase.done;
     } on FileSystemException catch (e) {
-      exportNote = 'The gallery refused the video. ${e.message}';
+      exportNote = 'The gallery refused the file. ${e.message}';
       exportPhase.value = ExportPhase.failed;
     }
   }

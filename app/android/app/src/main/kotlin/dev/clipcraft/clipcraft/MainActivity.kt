@@ -212,22 +212,28 @@ class MainActivity : FlutterActivity() {
         true
     }
 
-    /** Moves a finished export into the gallery, which needs no storage permission. */
+    /** Moves a finished export to where the phone keeps such files, which needs no storage permission. */
     private fun publish(file: File, result: MethodChannel.Result) = thread {
-        val folder = "${Environment.DIRECTORY_MOVIES}/ClipCraft"
-        val videos = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val on = MediaStore.VOLUME_EXTERNAL_PRIMARY
+        val (type, place, collection) = when (file.extension) {
+            "gif" -> Triple("image/gif", Environment.DIRECTORY_PICTURES, MediaStore.Images.Media.getContentUri(on))
+            "png" -> Triple("image/png", Environment.DIRECTORY_PICTURES, MediaStore.Images.Media.getContentUri(on))
+            "m4a" -> Triple("audio/mp4", Environment.DIRECTORY_MUSIC, MediaStore.Audio.Media.getContentUri(on))
+            else -> Triple("video/mp4", Environment.DIRECTORY_MOVIES, MediaStore.Video.Media.getContentUri(on))
+        }
+        val folder = "$place/ClipCraft"
         val values = ContentValues().apply {
-            put(MediaStore.Video.Media.DISPLAY_NAME, file.name)
-            put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-            put(MediaStore.Video.Media.RELATIVE_PATH, folder)
-            put(MediaStore.Video.Media.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, type)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         var item: Uri? = null
         val error = try {
-            item = contentResolver.insert(videos, values) ?: throw IOException("no gallery")
+            item = contentResolver.insert(collection, values) ?: throw IOException("no gallery")
             contentResolver.openOutputStream(item)?.use { out -> file.inputStream().use { it.copyTo(out) } }
                 ?: throw IOException("no gallery")
-            contentResolver.update(item, ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }, null, null)
+            contentResolver.update(item, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             file.delete()
             null
         } catch (e: Exception) {

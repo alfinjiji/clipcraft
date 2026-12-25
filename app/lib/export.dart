@@ -19,10 +19,10 @@ String safeName(String name) {
 }
 
 /// A path that does not overwrite anything.
-String freePath(String folder, String name) {
-  var path = p.join(folder, '$name.mp4');
+String freePath(String folder, String name, [String ending = 'mp4']) {
+  var path = p.join(folder, '$name.$ending');
   for (var i = 2; File(path).existsSync(); i++) {
-    path = p.join(folder, '$name $i.mp4');
+    path = p.join(folder, '$name $i.$ending');
   }
   return path;
 }
@@ -38,9 +38,27 @@ class ExportView extends StatefulWidget {
 class _ExportViewState extends State<ExportView> {
   late String name = safeName(widget.s.name);
   String folder = '';
-  int size = 1080;
+  int size = 1080, gifSize = 360, gifFps = 15;
   late int fps = widget.s.fps.round();
   String quality = 'balanced', codec = 'h264';
+
+  static const _formats = {
+    'h264': ('Video', 'mp4', 'An MP4 with H.264, which plays everywhere.'),
+    'hevc': (
+      'HEVC',
+      'mp4',
+      'An MP4 with HEVC. Smaller, but takes longer and some old devices cannot play it.',
+    ),
+    'gif': (
+      'GIF',
+      'gif',
+      'Moves by itself in chats and pages. No sound, few colours, at most a minute.',
+    ),
+    'sound': ('Sound', 'm4a', 'Only the sound, as AAC.'),
+    'picture': ('Picture', 'png', 'What is at the playhead now, as a PNG.'),
+  };
+
+  bool get _moves => codec == 'h264' || codec == 'hevc';
 
   @override
   void initState() {
@@ -52,10 +70,12 @@ class _ExportViewState extends State<ExportView> {
 
   void _begin() {
     FocusManager.instance.primaryFocus?.unfocus();
+    final gif = codec == 'gif';
     widget.s.export({
-      'path': freePath(folder, safeName(name)),
-      'short': size,
-      'fps': fps,
+      'path': freePath(folder, safeName(name), _formats[codec]!.$2),
+      'short': gif ? gifSize : size,
+      'fps': gif ? gifFps : fps,
+      'at': widget.s.playhead.value,
       'quality': quality,
       'codec': codec,
     });
@@ -110,7 +130,7 @@ class _ExportViewState extends State<ExportView> {
       ),
     );
     return [
-      _head('Export video'),
+      _head('Export'),
       row(
         'File name',
         Field(
@@ -133,50 +153,73 @@ class _ExportViewState extends State<ExportView> {
           ),
         ),
       row(
-        'Resolution',
-        Seg(
-          const {720: '720p', 1080: '1080p', 1440: '1440p', 2160: '4K'},
-          size,
-          (v) => setState(() => size = v),
-        ),
-      ),
-      row(
-        'Frame rate',
-        Seg(
-          const {24: '24', 25: '25', 30: '30', 60: '60'},
-          fps,
-          (v) => setState(() => fps = v),
-        ),
-      ),
-      row(
-        'Quality',
-        Seg(
-          const {
-            'small': 'Smaller file',
-            'balanced': 'Balanced',
-            'best': 'Best',
-          },
-          quality,
-          (v) => setState(() => quality = v),
-        ),
-      ),
-      row(
         'Format',
         Seg(
-          const {'h264': 'MP4, H.264', 'hevc': 'MP4, HEVC'},
+          {for (final e in _formats.entries) e.key: e.value.$1},
           codec,
           (v) => setState(() => codec = v),
         ),
       ),
-      const Padding(
-        padding: EdgeInsets.only(bottom: 14),
-        child: Text(
-          'H.264 plays everywhere. HEVC makes smaller files but takes longer.',
-          style: small,
-        ),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Text(_formats[codec]!.$3, style: small),
       ),
+      if (codec == 'gif') ...[
+        row(
+          'Resolution',
+          Seg(
+            const {240: '240p', 360: '360p', 480: '480p', 720: '720p'},
+            gifSize,
+            (v) => setState(() => gifSize = v),
+          ),
+        ),
+        row(
+          'Pictures a second',
+          Seg(
+            const {10: '10', 15: '15', 20: '20', 25: '25'},
+            gifFps,
+            (v) => setState(() => gifFps = v),
+          ),
+        ),
+      ],
+      if (_moves || codec == 'picture')
+        row(
+          'Resolution',
+          Seg(
+            const {720: '720p', 1080: '1080p', 1440: '1440p', 2160: '4K'},
+            size,
+            (v) => setState(() => size = v),
+          ),
+        ),
+      if (_moves)
+        row(
+          'Frame rate',
+          Seg(
+            const {24: '24', 25: '25', 30: '30', 60: '60'},
+            fps,
+            (v) => setState(() => fps = v),
+          ),
+        ),
+      if (_moves || codec == 'gif')
+        row(
+          'Quality',
+          Seg(
+            const {
+              'small': 'Smaller file',
+              'balanced': 'Balanced',
+              'best': 'Best',
+            },
+            quality,
+            (v) => setState(() => quality = v),
+          ),
+        ),
       Btn(
-        'Export video',
+        switch (codec) {
+          'gif' => 'Export GIF',
+          'sound' => 'Export sound',
+          'picture' => 'Export picture',
+          _ => 'Export video',
+        },
         primary: true,
         height: 44,
         onTap: folder.isEmpty ? null : _begin,
@@ -213,10 +256,10 @@ class _ExportViewState extends State<ExportView> {
   ];
 
   List<Widget> _done() => [
-    _head('Your video is ready'),
+    _head('Your file is ready'),
     SelectableText(
       Platform.isAndroid
-          ? 'Saved in your gallery: ${widget.s.exportNote}'
+          ? 'Saved on this phone: ${widget.s.exportNote}'
           : widget.s.exportNote,
       style: const TextStyle(fontSize: 13),
     ),

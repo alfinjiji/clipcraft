@@ -72,6 +72,7 @@ void main() {
     expect(safeName(' .hidden. '), 'hidden');
     expect(safeName('///'), 'Video');
     expect(safeName('യാത്ര 1'), 'യാത്ര 1');
+    expect(freePath('/nowhere', 'a', 'gif'), '/nowhere/a.gif');
   });
 
   test('clock counts frames', () {

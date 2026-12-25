@@ -35,6 +35,9 @@ pub struct Project {
     pub fps_den: u32,
     #[serde(default = "black")]
     pub background: [f32; 3],
+    /// Shows the main picture again behind itself, filling the canvas and this blurred. 0 = off.
+    #[serde(default)]
+    pub backdrop: f32,
     #[serde(default)]
     pub assets: BTreeMap<String, Asset>,
     /// Bottom-most first. `tracks[0]` is always the main track.
@@ -136,6 +139,16 @@ pub struct TextStyle {
     pub outline_color: [f32; 4],
     pub shadow: f32,
     pub background: [f32; 4],
+    /// Extra room between letters, in letter heights.
+    pub spacing: f32,
+    /// Distance between lines, in letter heights.
+    pub leading: f32,
+    /// How the words appear over time.
+    pub reveal: String,
+    /// The part of the clip in which they do.
+    pub reveal_by: f32,
+    /// The word being said, for "highlight".
+    pub reveal_color: [f32; 4],
 }
 
 impl Default for TextStyle {
@@ -152,6 +165,11 @@ impl Default for TextStyle {
             outline_color: [0.0, 0.0, 0.0, 1.0],
             shadow: 0.0,
             background: [0.0; 4],
+            spacing: 0.0,
+            leading: 1.2,
+            reveal: "none".into(),
+            reveal_by: 1.0,
+            reveal_color: [0.84, 0.93, 0.31, 1.0],
         }
     }
 }
@@ -163,6 +181,9 @@ pub struct Props {
     /// Offset of the clip centre from the canvas centre, in canvas widths/heights.
     pub x: f32,
     pub y: f32,
+    /// Added to x and y, so that something following an object can sit beside it.
+    pub shift_x: f32,
+    pub shift_y: f32,
     pub scale: f32,
     /// Degrees, clockwise.
     pub rotation: f32,
@@ -178,6 +199,8 @@ pub struct Props {
     pub volume: f32,
     /// Removes steady background noise from speech.
     pub denoise: bool,
+    /// Changes how the sound is heard; one of `VOICES`.
+    pub voice: String,
     /// Keeps voices natural when the speed changes.
     pub keep_pitch: bool,
     pub fade_in: Time,
@@ -192,6 +215,11 @@ pub struct Props {
     pub shadows: f32,
     pub vignette: f32,
     pub grain: f32,
+    pub sharpen: f32,
+    /// Evens out skin.
+    pub smooth: f32,
+    /// Hue, saturation and lightness of the reds, yellows, greens, cyans, blues and magentas.
+    pub mixer: [[f32; 3]; 6],
     pub filter: String,
     pub filter_amount: f32,
 
@@ -203,6 +231,11 @@ pub struct Props {
     pub mask_size: f32,
     pub mask_feather: f32,
     pub mask_invert: bool,
+    /// From the picture's centre, 1 being its edge.
+    pub mask_x: f32,
+    pub mask_y: f32,
+    /// Degrees, clockwise.
+    pub mask_rotation: f32,
 
     /// Leaves only the people in the picture.
     pub cutout: bool,
@@ -226,6 +259,8 @@ impl Default for Props {
         Props {
             x: 0.0,
             y: 0.0,
+            shift_x: 0.0,
+            shift_y: 0.0,
             scale: 1.0,
             rotation: 0.0,
             opacity: 1.0,
@@ -236,6 +271,7 @@ impl Default for Props {
             blend: "normal".into(),
             volume: 1.0,
             denoise: false,
+            voice: "none".into(),
             keep_pitch: true,
             fade_in: 0,
             fade_out: 0,
@@ -248,6 +284,9 @@ impl Default for Props {
             shadows: 0.0,
             vignette: 0.0,
             grain: 0.0,
+            sharpen: 0.0,
+            smooth: 0.0,
+            mixer: [[0.0; 3]; 6],
             filter: "none".into(),
             filter_amount: 1.0,
             effect: "none".into(),
@@ -257,6 +296,9 @@ impl Default for Props {
             mask_size: 0.5,
             mask_feather: 0.05,
             mask_invert: false,
+            mask_x: 0.0,
+            mask_y: 0.0,
+            mask_rotation: 0.0,
             cutout: false,
             stabilise: 0.0,
             chroma: false,
@@ -273,15 +315,19 @@ impl Default for Props {
 
 pub const BLENDS: &[&str] =
     &["normal", "multiply", "screen", "overlay", "add", "darken", "lighten", "difference"];
-pub const FILTERS: &[&str] =
-    &["none", "ember", "glacier", "noir", "meadow", "dusk", "faded", "punch", "sepia"];
+pub const FILTERS: &[&str] = &[
+    "none", "ember", "glacier", "noir", "meadow", "dusk", "faded", "punch", "sepia",
+    "mint", "rose", "amber", "cobalt", "matte", "chrome", "velvet", "bleach",
+];
 pub const EFFECTS: &[&str] = &[
     "none", "pixelate", "rgb_split", "wave", "mirror", "scanlines", "posterize", "invert", "edges",
-    "shake", "pulse", "strobe",
+    "shake", "pulse", "strobe", "glow", "zoom_blur", "fisheye", "kaleidoscope", "glitch", "old_film",
+    "duotone", "dots",
 ];
 pub const TRANSITIONS: &[&str] = &[
     "dissolve", "fade_black", "fade_white", "slide_left", "slide_up", "push", "wipe", "iris",
-    "zoom", "spin",
+    "zoom", "spin", "slide_right", "slide_down", "wipe_down", "blinds", "clock", "pixelate", "ripple",
+    "squares",
 ];
 pub const MASKS: &[&str] = &["none", "circle", "rectangle", "split", "heart", "star"];
 pub const ANIMS: &[&str] =
@@ -291,6 +337,8 @@ pub const SHAPES: &[&str] = &[
     "circle", "square", "triangle", "star", "heart", "arrow", "bubble", "burst", "ring", "line",
     "check", "cross",
 ];
+pub const VOICES: &[&str] = &["none", "deep", "high", "robot", "telephone", "hall", "echo"];
+pub const REVEALS: &[&str] = &["none", "typewriter", "words", "highlight"];
 pub const KEYFRAMED: &[&str] = &["x", "y", "scale", "rotation", "opacity", "volume", "blur"];
 
 impl Props {
@@ -298,6 +346,8 @@ impl Props {
         let ranges = [
             ("x", self.x, -10.0, 10.0),
             ("y", self.y, -10.0, 10.0),
+            ("shift", self.shift_x, -2.0, 2.0),
+            ("shift", self.shift_y, -2.0, 2.0),
             ("scale", self.scale, 0.01, 20.0),
             ("rotation", self.rotation, -36000.0, 36000.0),
             ("opacity", self.opacity, 0.0, 1.0),
@@ -311,11 +361,16 @@ impl Props {
             ("shadows", self.shadows, -1.0, 1.0),
             ("vignette", self.vignette, 0.0, 1.0),
             ("grain", self.grain, 0.0, 1.0),
+            ("sharpen", self.sharpen, 0.0, 1.0),
+            ("smooth", self.smooth, 0.0, 1.0),
             ("filter_amount", self.filter_amount, 0.0, 1.0),
             ("effect_amount", self.effect_amount, 0.0, 1.0),
             ("blur", self.blur, 0.0, 1.0),
             ("mask_size", self.mask_size, 0.0, 2.0),
             ("mask_feather", self.mask_feather, 0.0, 1.0),
+            ("mask position", self.mask_x, -1.0, 1.0),
+            ("mask position", self.mask_y, -1.0, 1.0),
+            ("mask_rotation", self.mask_rotation, -360.0, 360.0),
             ("stabilise", self.stabilise, 0.0, 1.0),
             ("chroma_range", self.chroma_range, 0.0, 1.0),
         ];
@@ -324,6 +379,9 @@ impl Props {
         }
         for c in self.crop.iter().chain(&self.chroma_color) {
             check("crop/colour", *c, 0.0, 1.0)?;
+        }
+        for v in self.mixer.iter().flatten() {
+            check("colour mixer", *v, -1.0, 1.0)?;
         }
         if self.crop[0] + self.crop[2] > 0.98 || self.crop[1] + self.crop[3] > 0.98 {
             return Err("crop leaves nothing visible".into());
@@ -338,6 +396,7 @@ impl Props {
             ("filter", &self.filter, FILTERS),
             ("effect", &self.effect, EFFECTS),
             ("mask", &self.mask, MASKS),
+            ("voice", &self.voice, VOICES),
             ("animation", &self.anim_in, ANIMS),
             ("animation", &self.anim_out, ANIMS),
             ("animation", &self.anim_loop, LOOPS),
@@ -385,6 +444,44 @@ pub struct Key {
     /// Relative to the clip start.
     pub t: Time,
     pub v: f32,
+    /// How the value moves on to the next keyframe.
+    #[serde(default, skip_serializing_if = "Ease::is_smooth")]
+    pub ease: Ease,
+}
+
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Ease {
+    #[default]
+    Smooth,
+    Steady,
+    /// Starts slowly.
+    Speeding,
+    /// Ends slowly.
+    Slowing,
+    /// Stays, then jumps.
+    Hold,
+}
+
+impl Ease {
+    fn is_smooth(&self) -> bool {
+        *self == Ease::Smooth
+    }
+    fn at(self, f: f32) -> f32 {
+        match self {
+            Ease::Smooth => f * f * (3.0 - 2.0 * f),
+            Ease::Steady => f,
+            Ease::Speeding => f * f,
+            Ease::Slowing => f * (2.0 - f),
+            Ease::Hold => 0.0,
+        }
+    }
+}
+
+impl Key {
+    pub fn new(t: Time, v: f32) -> Key {
+        Key { t, v, ease: Ease::Smooth }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -489,6 +586,13 @@ impl Clip {
         }
     }
 
+    /// The moment of a file of length `whole` that is on screen at `t`.
+    pub fn shown_time(&self, t: Time, frame: Time, whole: Time) -> Time {
+        // The end of the range is exclusive when playing backwards.
+        let back = matches!(self.content, Content::Media { reversed: true, frozen: false, .. }) as Time * frame / 2;
+        (self.source_time(t) - back).clamp(0, (whole - 1).max(0))
+    }
+
     /// How much source plays in the first `rel` of the clip. Continues outside it.
     pub fn source_offset(&self, rel: Time) -> f64 {
         match &self.content {
@@ -550,8 +654,7 @@ pub fn sample_keys(keys: &[Key], t: Time) -> Option<f32> {
     for w in keys.windows(2) {
         if t < w[1].t {
             let f = (t - w[0].t) as f32 / (w[1].t - w[0].t) as f32;
-            let eased = f * f * (3.0 - 2.0 * f);
-            return Some(w[0].v + (w[1].v - w[0].v) * eased);
+            return Some(w[0].v + (w[1].v - w[0].v) * w[0].ease.at(f));
         }
     }
     keys.last().map(|k| k.v)
@@ -568,6 +671,7 @@ impl Project {
             fps_num: fps,
             fps_den: 1,
             background: black(),
+            backdrop: 0.0,
             assets: BTreeMap::new(),
             tracks: vec![Track::new(TrackKind::Main)],
         }
@@ -621,6 +725,7 @@ impl Project {
         for c in self.background {
             check("background", c, 0.0, 1.0)?;
         }
+        check("backdrop", self.backdrop, 0.0, 1.0)?;
         if self.tracks.first().map(|t| t.kind) != Some(TrackKind::Main)
             || self.tracks.iter().skip(1).any(|t| t.kind == TrackKind::Main)
             || self.tracks.len() > MAX_TRACKS
@@ -679,7 +784,13 @@ impl Project {
                 check("text size", s.size, 0.01, 1.0)?;
                 check("outline", s.outline, 0.0, 1.0)?;
                 check("shadow", s.shadow, 0.0, 1.0)?;
-                for v in s.color.iter().chain(&s.outline_color).chain(&s.background) {
+                check("letter spacing", s.spacing, -0.2, 2.0)?;
+                check("line spacing", s.leading, 0.5, 4.0)?;
+                check("reveal time", s.reveal_by, 0.05, 1.0)?;
+                if !REVEALS.contains(&s.reveal.as_str()) {
+                    return Err("unknown way to show text".into());
+                }
+                for v in s.color.iter().chain(&s.outline_color).chain(&s.background).chain(&s.reveal_color) {
                     check("colour", *v, 0.0, 1.0)?;
                 }
             }

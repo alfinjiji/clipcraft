@@ -27,8 +27,11 @@ pub struct Settings {
     pub fps: u32,
     /// "small", "balanced" or "best".
     pub quality: String,
-    /// "h264" or "hevc".
+    /// "h264", "hevc", "gif", "sound" or "picture".
     pub codec: String,
+    /// The moment a picture shows.
+    #[serde(default)]
+    pub at: Time,
 }
 
 #[derive(Default)]
@@ -44,8 +47,11 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings,
     if p.duration() == 0 {
         return Err("add a clip before exporting".into());
     }
-    if !(120..=2160).contains(&s.short) || !(1..=120).contains(&s.fps) {
-        return Err("unsupported export size or frame rate".into());
+    if !(120..=2160).contains(&s.short) || !(1..=120).contains(&s.fps) || !["h264", "hevc", "gif", "sound", "picture"].contains(&s.codec.as_str()) {
+        return Err("unsupported export size, frame rate or format".into());
+    }
+    if s.codec == "gif" && (s.short > 720 || p.duration() > 60 * FLICKS) {
+        return Err("a GIF can be at most 720 pixels high or wide and a minute long; choose a video format instead".into());
     }
     for c in p.tracks.iter().filter(|t| !(t.hidden && t.muted)).flat_map(|t| &t.clips) {
         if let Content::Media { asset, .. } = &c.content
@@ -64,7 +70,141 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings,
     result
 }
 
+fn picture(p: &Project, studies: &Studies, s: &Settings, tmp: &Path) -> Res<String> {
+    let size = fit_size(p, s.short);
+    let mut pool = FramePool::new(size);
+    pool.studies = studies.clone();
+    let at = p.snap(s.at).clamp(0, p.duration() - p.frame());
+    let (f, errors) = Renderer::new()?.render(p, at, size, &mut pool, 0)?;
+    if let Some(e) = errors.into_iter().next() {
+        return Err(e);
+    }
+    let size = tiny_skia::IntSize::from_wh(f.width, f.height).ok_or("unsupported export size")?;
+    let png = tiny_skia::Pixmap::from_vec(f.data, size).and_then(|p| p.encode_png().ok()).ok_or("the picture could not be made")?;
+    std::fs::write(tmp, png).map_err(err("cannot save the picture"))?;
+    Ok("png".into())
+}
+
+fn moving_picture(s: &Settings, tmp: &Path, size: (u32, u32), frames: i64, rx: Receiver<Frame>, progress: &Progress) -> Res<String> {
+    let e = |e: gif::EncodingError| format!("cannot write the GIF: {e}");
+    let file = std::io::BufWriter::new(std::fs::File::create(tmp).map_err(err("cannot write to that folder"))?);
+    let mut out = gif::Encoder::new(file, size.0 as u16, size.1 as u16, &[]).map_err(e)?;
+    out.set_repeat(gif::Repeat::Infinite).map_err(e)?;
+    let speed = match s.quality.as_str() {
+        "small" => 20,
+        "best" => 3,
+        _ => 10,
+    };
+    let mut n = 0;
+    for mut f in rx {
+        let mut g = gif::Frame::from_rgba_speed(size.0 as u16, size.1 as u16, &mut f.data, speed);
+        // Times are whole hundredths of a second; spread the rounding.
+        let time = |n: i64| n * 100 / s.fps as i64;
+        g.delay = (time(n + 1) - time(n)) as u16;
+        out.write_frame(&g).map_err(e)?;
+        n += 1;
+        progress.done.store(n as u64, SeqCst);
+    }
+    if n < frames {
+        return Err(CANCELLED.into());
+    }
+    std::io::Write::flush(&mut out.into_inner().map_err(err("cannot write the GIF"))?).map_err(err("cannot write the GIF"))?;
+    Ok("gif".into())
+}
+
+/// Encodes sound up to a moment, so that it can be written in step with the picture.
+struct SoundOut {
+    enc: ff::encoder::audio::Encoder,
+    stream: usize,
+    sample: i64,
+    mixed: Vec<f32>,
+}
+const PLANAR: ff::format::Sample = ff::format::Sample::F32(ff::format::sample::Type::Planar);
+const SOUND_BASE: ff::Rational = ff::Rational(1, RATE as i32);
+
+impl SoundOut {
+    fn open(out: &mut ff::format::context::Output, global: bool) -> Res<SoundOut> {
+        let codec = ff::encoder::find_by_name("aac").ok_or("no AAC encoder is installed")?;
+        let mut a = ff::codec::context::Context::new_with_codec(codec).encoder().audio().map_err(err("encoder"))?;
+        a.set_rate(RATE as i32);
+        a.set_channel_layout(ff::ChannelLayout::STEREO);
+        a.set_format(PLANAR);
+        a.set_bit_rate(192_000);
+        a.set_time_base(SOUND_BASE);
+        if global {
+            unsafe { (*a.as_mut_ptr()).flags |= ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32 };
+        }
+        let enc = a.open().map_err(err("cannot start the audio encoder"))?;
+        let mut st = out.add_stream_with(&enc).map_err(err("encoder"))?;
+        st.set_time_base(SOUND_BASE);
+        let stream = st.index();
+        let chunk = enc.frame_size().max(1024) as usize;
+        Ok(SoundOut { enc, stream, sample: 0, mixed: vec![0.0; chunk * 2] })
+    }
+    fn until(&mut self, p: &Project, pcm: &crate::sound::Bank, end: i64, last: i64, out: &mut ff::format::context::Output, to: ff::Rational) -> Res<()> {
+        while self.sample < end.min(last) {
+            audio::mix(p, pcm, self.sample, &mut self.mixed);
+            let len = (self.mixed.len() / 2).min((last - self.sample) as usize);
+            let mut af = ff::frame::Audio::new(PLANAR, len, ff::ChannelLayout::STEREO);
+            af.set_rate(RATE);
+            af.set_pts(Some(self.sample));
+            for ch in 0..2 {
+                for (d, v) in af.plane_mut::<f32>(ch).iter_mut().zip(self.mixed.chunks(2)) {
+                    *d = v[ch];
+                }
+            }
+            self.enc.send_frame(&af).map_err(err("the audio encoder failed"))?;
+            drain(&mut self.enc, out, self.stream, SOUND_BASE, to)?;
+            self.sample += len as i64;
+        }
+        Ok(())
+    }
+    fn finish(&mut self, out: &mut ff::format::context::Output, to: ff::Rational) -> Res<()> {
+        self.enc.send_eof().map_err(err("encoder"))?;
+        drain(&mut self.enc, out, self.stream, SOUND_BASE, to)
+    }
+}
+
+fn drain(enc: &mut ff::encoder::Encoder, out: &mut ff::format::context::Output, i: usize, tb: ff::Rational, to: ff::Rational) -> Res<()> {
+    let mut pkt = ff::Packet::empty();
+    while enc.receive_packet(&mut pkt).is_ok() {
+        pkt.set_stream(i);
+        if pkt.duration() == 0 && tb != SOUND_BASE {
+            pkt.set_duration(1);
+        }
+        pkt.rescale_ts(tb, to);
+        pkt.write_interleaved(out).map_err(err("cannot write the file (is the disk full?)"))?;
+    }
+    Ok(())
+}
+
+fn sound_only(p: &Project, sounds: &Sounds, progress: &Progress, tmp: &Path) -> Res<String> {
+    let mut out = ff::format::output_as(tmp, "mp4").map_err(err("cannot write to that folder"))?;
+    let global = out.format().flags().contains(ff::format::flag::Flags::GLOBAL_HEADER);
+    let mut sound = SoundOut::open(&mut out, global)?;
+    out.write_header().map_err(err("cannot write the sound"))?;
+    let to = out.stream(0).unwrap().time_base();
+    let (pcm, last) = (sounds.snapshot(), p.duration() / SAMPLE);
+    progress.total.store(last as u64, SeqCst);
+    while sound.sample < last {
+        if progress.cancel.load(SeqCst) {
+            return Err(CANCELLED.into());
+        }
+        let end = sound.sample + RATE as i64;
+        sound.until(p, &pcm, end, last, &mut out, to)?;
+        progress.done.store(sound.sample as u64, SeqCst);
+    }
+    sound.finish(&mut out, to)?;
+    out.write_trailer().map_err(err("cannot finish the file (is the disk full?)"))?;
+    Ok("aac".into())
+}
+
 fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progress: &Arc<Progress>, tmp: &Path) -> Res<String> {
+    match s.codec.as_str() {
+        "picture" => return picture(p, studies, s, tmp),
+        "sound" => return sound_only(p, sounds, progress, tmp),
+        _ => {}
+    }
     let size = fit_size(p, s.short);
     let step = FLICKS / s.fps as i64;
     let frames = (p.duration() + step - 1) / step;
@@ -76,7 +216,9 @@ fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progr
     let (p2, sounds2, s2, tmp2, prog2) = (p.clone(), sounds.clone(), s.clone(), tmp.to_path_buf(), progress.clone());
     let encoder = std::thread::Builder::new()
         .name("encode".into())
-        .spawn(move || encode(&p2, &sounds2, &s2, &tmp2, size, frames, rx, &prog2))
+        .spawn(move || {
+            if s2.codec == "gif" { moving_picture(&s2, &tmp2, size, frames, rx, &prog2) } else { encode(&p2, &sounds2, &s2, &tmp2, size, frames, rx, &prog2) }
+        })
         .map_err(err("cannot start the encoder"))?;
     let mut failure = None;
     for i in 0..frames {
@@ -180,20 +322,7 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
     let vtb = ff::Rational(1, s.fps as i32);
     out.add_stream_with(&video).map_err(err("encoder"))?.set_time_base(vtb);
 
-    let codec = ff::encoder::find_by_name("aac").ok_or("no AAC encoder is installed")?;
-    let mut a = ff::codec::context::Context::new_with_codec(codec).encoder().audio().map_err(err("encoder"))?;
-    a.set_rate(RATE as i32);
-    a.set_channel_layout(ff::ChannelLayout::STEREO);
-    let planar = ff::format::Sample::F32(ff::format::sample::Type::Planar);
-    a.set_format(planar);
-    a.set_bit_rate(192_000);
-    let atb = ff::Rational(1, RATE as i32);
-    a.set_time_base(atb);
-    if global {
-        unsafe { (*a.as_mut_ptr()).flags |= ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32 };
-    }
-    let mut audio_enc = a.open().map_err(err("cannot start the audio encoder"))?;
-    out.add_stream_with(&audio_enc).map_err(err("encoder"))?.set_time_base(atb);
+    let mut sound = SoundOut::open(&mut out, global)?;
     let mut o = ff::Dictionary::new();
     o.set("movflags", "+faststart");
     drop(out.write_header_with(o).map_err(err("cannot write the video"))?);
@@ -210,24 +339,8 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
     }
 
     let pcm = sounds.snapshot();
-    let chunk = audio_enc.frame_size().max(1024) as usize;
     let total_samples = frames * (FLICKS / s.fps as i64) / SAMPLE;
-    let mut sample = 0i64;
-    let mut mixed = vec![0f32; chunk * 2];
     let mut rgba = ff::frame::Video::new(ff::format::Pixel::RGBA, size.0, size.1);
-
-    fn drain(enc: &mut ff::encoder::Encoder, out: &mut ff::format::context::Output, i: usize, tb: ff::Rational, to: ff::Rational) -> Res<()> {
-        let mut pkt = ff::Packet::empty();
-        while enc.receive_packet(&mut pkt).is_ok() {
-            pkt.set_stream(i);
-            if i == 0 && pkt.duration() == 0 {
-                pkt.set_duration(1);
-            }
-            pkt.rescale_ts(tb, to);
-            pkt.write_interleaved(out).map_err(err("cannot write the video (is the disk full?)"))?;
-        }
-        Ok(())
-    }
 
     let mut n = 0i64;
     for f in rx {
@@ -244,21 +357,7 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
         drain(&mut video, &mut out, 0, vtb, bases[0])?;
         n += 1;
         let until = n * (FLICKS / s.fps as i64) / SAMPLE;
-        while sample < until.min(total_samples) {
-            audio::mix(p, &pcm, sample, &mut mixed);
-            let len = chunk.min((total_samples - sample) as usize);
-            let mut af = ff::frame::Audio::new(planar, len, ff::ChannelLayout::STEREO);
-            af.set_rate(RATE);
-            af.set_pts(Some(sample));
-            for ch in 0..2 {
-                for (d, v) in af.plane_mut::<f32>(ch).iter_mut().zip(mixed.chunks(2)) {
-                    *d = v[ch];
-                }
-            }
-            audio_enc.send_frame(&af).map_err(err("the audio encoder failed"))?;
-            drain(&mut audio_enc, &mut out, 1, atb, bases[1])?;
-            sample += len as i64;
-        }
+        sound.until(p, &pcm, until, total_samples, &mut out, bases[1])?;
         progress.done.store(n as u64, SeqCst);
     }
     if n < frames {
@@ -267,8 +366,7 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
     }
     video.send_eof().map_err(err("encoder"))?;
     drain(&mut video, &mut out, 0, vtb, bases[0])?;
-    audio_enc.send_eof().map_err(err("encoder"))?;
-    drain(&mut audio_enc, &mut out, 1, atb, bases[1])?;
+    sound.finish(&mut out, bases[1])?;
     out.write_trailer().map_err(err("cannot finish the video (is the disk full?)"))?;
     Ok(name)
 }

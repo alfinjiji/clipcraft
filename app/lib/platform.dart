@@ -193,6 +193,6 @@ Future<String> videosFolder() async {
   return Directory(videos).existsSync() ? videos : home;
 }
 
-/// Moves a finished video into the phone's gallery. Returns where it can be found.
+/// Moves a finished export to where the phone keeps such files. Returns where it can be found.
 Future<String> publish(String path) async =>
     Platform.isAndroid ? await _ask<String>('publish', path) ?? path : path;

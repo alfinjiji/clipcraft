@@ -35,12 +35,17 @@ pub enum Edit {
     Key { clip: String, prop: String, at: Time, value: f32 },
     RemoveKey { clip: String, prop: String, at: Time },
     ClearKeys { clip: String, prop: String },
+    /// Replaces all keyframes of the named properties. Empty lists remove them.
+    SetKeys { clip: String, keys: std::collections::BTreeMap<String, Vec<Key>> },
+    /// How everything animated in the clip moves on from the last keyframe before `at`.
+    Ease { clip: String, at: Time, ease: Ease },
     Transition { clip: String, kind: Option<String>, #[serde(default)] duration: Option<Time> },
     TrackFlags { track: String, muted: Option<bool>, hidden: Option<bool>, locked: Option<bool> },
     DeleteTrack { track: String },
     Canvas { width: u32, height: u32 },
     Fps { fps: u32 },
     Background { color: [f32; 3] },
+    Backdrop { amount: f32 },
     Rename { name: String },
 }
 
@@ -279,10 +284,11 @@ fn split_at(p: &mut Project, ti: usize, ci: usize, at: Time) -> Result<String, S
     }
     for (name, keys) in c.keys.clone() {
         let v = sample_keys(&keys, cut).unwrap_or(0.0);
+        let ease = keys.iter().rev().find(|k| k.t <= cut).map_or(Ease::Smooth, |k| k.ease);
         let mut left: Vec<Key> = keys.iter().copied().filter(|k| k.t < cut).collect();
-        left.push(Key { t: cut, v });
-        let mut rest = vec![Key { t: 0, v }];
-        rest.extend(keys.iter().filter(|k| k.t > cut).map(|k| Key { t: k.t - cut, v: k.v }));
+        left.push(Key { ease, ..Key::new(cut, v) });
+        let mut rest = vec![Key { ease, ..Key::new(0, v) }];
+        rest.extend(keys.iter().filter(|k| k.t > cut).map(|k| Key { t: k.t - cut, ..*k }));
         c.keys.insert(name.clone(), left);
         right.keys.insert(name, rest);
     }
@@ -306,16 +312,16 @@ fn pan(path: &[(Time, f32)]) -> Vec<Key> {
         let near: Vec<f32> = path[i..].iter().take_while(|q| q.0 <= path[i].0 + FLICKS).map(|q| q.1).collect();
         near.iter().sum::<f32>() / near.len() as f32
     };
-    let mut keys = vec![Key { t: 0, v: around(0) }];
+    let mut keys = vec![Key::new(0, around(0))];
     let mut busy = 0;
     for (i, (t, v)) in path.iter().enumerate() {
         let last = keys[keys.len() - 1].v;
         if *t >= busy && (v - last).abs() > NEAR {
             // Start a little early, so the subject does not leave first.
             let from = (t - MOVE / 2).max(keys[keys.len() - 1].t + 1);
-            keys.push(Key { t: from, v: last });
+            keys.push(Key::new(from, last));
             busy = from + MOVE;
-            keys.push(Key { t: busy, v: around(i) });
+            keys.push(Key::new(busy, around(i)));
         }
     }
     keys.dedup_by(|b, a| a.t == b.t);
@@ -637,8 +643,9 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             }
             let t = at - c.start;
             let keys = c.keys.entry(prop).or_default();
+            let ease = keys.iter().find(|k| k.t == t).map_or(Ease::Smooth, |k| k.ease);
             keys.retain(|k| k.t != t);
-            keys.push(Key { t, v: value });
+            keys.push(Key { ease, ..Key::new(t, value) });
             keys.sort_by_key(|k| k.t);
         }
         Edit::RemoveKey { clip, prop, at } => {
@@ -657,6 +664,23 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
         Edit::ClearKeys { clip, prop } => {
             let (ti, ci) = locate(p, &clip)?;
             p.tracks[ti].clips[ci].keys.remove(&prop);
+        }
+        Edit::SetKeys { clip, keys } => {
+            let (ti, ci) = locate(p, &clip)?;
+            let c = &mut p.tracks[ti].clips[ci];
+            for (name, list) in keys {
+                if list.is_empty() { c.keys.remove(&name) } else { c.keys.insert(name, list) };
+            }
+        }
+        Edit::Ease { clip, at, ease } => {
+            let (ti, ci) = locate(p, &clip)?;
+            let c = &mut p.tracks[ti].clips[ci];
+            let t = at - c.start;
+            for keys in c.keys.values_mut() {
+                if let Some(k) = keys.iter_mut().rev().find(|k| k.t <= t) {
+                    k.ease = ease;
+                }
+            }
         }
         Edit::Transition { clip, kind, duration } => {
             let (ti, ci) = locate(p, &clip)?;
@@ -689,6 +713,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             (p.fps_num, p.fps_den) = (fps, 1);
         }
         Edit::Background { color } => p.background = color,
+        Edit::Backdrop { amount } => p.backdrop = amount,
         Edit::Rename { name } => {
             let name = name.trim();
             if name.is_empty() {

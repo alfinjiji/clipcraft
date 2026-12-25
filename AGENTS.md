@@ -6,10 +6,10 @@ Scope and status: `docs/flutter/PLAN.md`.
 ## Layout
 
 - `engine/`: Rust. `model` and `edit` are pure and hold all editing rules. `media`, `render`,
-  `player`,
-  `record` and `export` own native resources. `sound` prepares cleaned and stretched sound
-  ahead of playback, `study` finds people and measures camera motion, `speech` writes captions,
-  `proxy` makes light copies for the preview. `api` and `ffi` are the only boundary.
+  `player`, `record` and `export` own native resources. `sound` prepares cleaned and stretched
+  sound ahead of playback, `voice` changes voices and lowers music, `study` finds people and
+  measures camera motion, `follow` follows objects, `speech` writes captions, `proxy` makes light
+  copies for the preview. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
   `Session.edit`. The interface never decides editing rules.
 - `app/lib/platform.dart`: everything that differs between phone and desktop.

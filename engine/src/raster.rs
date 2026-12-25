@@ -48,6 +48,61 @@ fn emoji_runs(text: &str) -> Vec<(&str, bool)> {
     out
 }
 
+/// The part of a text to draw: how many bytes of it, and which of them are being said.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reveal {
+    pub shown: usize,
+    pub lit: (usize, usize),
+}
+
+/// Where words begin and end. Scripts written without spaces go sign by sign.
+fn words(text: &str) -> Vec<(usize, usize)> {
+    let alone = |c: char| matches!(c as u32, 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0x20000..=0x3FFFF);
+    let mut out: Vec<(usize, usize)> = vec![];
+    let mut open = false;
+    for (i, c) in text.char_indices() {
+        let end = i + c.len_utf8();
+        if c.is_whitespace() {
+            open = false;
+        } else if open && !alone(c) {
+            out.last_mut().unwrap().1 = end;
+        } else {
+            out.push((i, end));
+            open = !alone(c);
+        }
+    }
+    out
+}
+
+/// What of `s` can be seen `at` this part of its clip, 0..1.
+pub fn reveal(s: &TextStyle, at: f32) -> Reveal {
+    let all = Reveal { shown: s.text.len(), lit: (0, 0) };
+    let at = at / s.reveal_by.max(0.01);
+    if at >= 1.0 || s.reveal == "none" {
+        return all;
+    }
+    if s.reveal == "typewriter" {
+        let n = s.text.chars().count();
+        let k = (at.max(0.0) * n as f32) as usize + 1;
+        return Reveal { shown: s.text.char_indices().nth(k).map_or(s.text.len(), |c| c.0), ..all };
+    }
+    // Long words take longer to say.
+    let words = words(&s.text);
+    let weight = |w: &(usize, usize)| s.text[w.0..w.1].chars().count() as f32 + 2.0;
+    let total: f32 = words.iter().map(weight).sum();
+    let mut sum = 0.0;
+    let now = words.iter().take_while(|w| {
+        let begun = sum <= at * total;
+        sum += weight(w);
+        begun
+    });
+    match now.last() {
+        Some(w) if s.reveal == "highlight" => Reveal { lit: *w, ..all },
+        Some(w) => Reveal { shown: w.1, ..all },
+        None => all,
+    }
+}
+
 fn font_db() -> cosmic_text::fontdb::Database {
     let mut db = cosmic_text::fontdb::Database::new();
     db.load_system_fonts();
@@ -106,24 +161,29 @@ impl Raster {
         img
     }
 
-    pub fn text(&mut self, s: &TextStyle, short: f32, wrap: f32) -> Arc<Image> {
-        let key = format!("{}|{short}|{wrap}", serde_json::to_string(s).unwrap_or_default());
-        self.cached(key, |r| r.draw_text(s, short, wrap))
+    /// `at` is how much of the clip has played, 0..1.
+    pub fn text(&mut self, s: &TextStyle, short: f32, wrap: f32, at: f32) -> Arc<Image> {
+        let part = reveal(s, at);
+        let key = format!("{}|{short}|{wrap}|{part:?}", serde_json::to_string(s).unwrap_or_default());
+        self.cached(key, |r| r.draw_text(s, short, wrap, part))
     }
 
     pub fn shape(&mut self, shape: &str, color: [f32; 4], side: u32) -> Arc<Image> {
         self.cached(format!("{shape}|{color:?}|{side}"), |_| draw_shape(shape, color, side.clamp(8, 2048)))
     }
 
-    fn draw_text(&mut self, s: &TextStyle, short: f32, wrap: f32) -> Image {
+    fn draw_text(&mut self, s: &TextStyle, short: f32, wrap: f32, part: Reveal) -> Image {
         let px = (s.size * short).max(2.0);
-        let mut buf = Buffer::new(&mut self.fonts, Metrics::new(px, px * 1.2));
+        let mut buf = Buffer::new(&mut self.fonts, Metrics::new(px, px * s.leading));
         buf.set_wrap(Wrap::WordOrGlyph);
         buf.set_size(Some(wrap), None);
-        let attrs = Attrs::new()
+        let mut attrs = Attrs::new()
             .family(Family::Name(&s.font))
             .weight(if s.bold { Weight::BOLD } else { Weight::NORMAL })
             .style(if s.italic { Style::Italic } else { Style::Normal });
+        if s.spacing != 0.0 {
+            attrs = attrs.letter_spacing(s.spacing);
+        }
         let align = match s.align.as_str() {
             "left" => Align::Left,
             "right" => Align::Right,
@@ -133,7 +193,7 @@ impl Raster {
         let parts = emoji_runs(&s.text).into_iter().map(|(t, e)| (t, if e { colour.clone() } else { attrs.clone() }));
         buf.set_rich_text(parts, &attrs, Shaping::Advanced, Some(align));
         buf.shape_until_scroll(&mut self.fonts, false);
-        let (mut x0, mut x1, mut y1) = (f32::MAX, 0f32, px * 1.2);
+        let (mut x0, mut x1, mut y1) = (f32::MAX, 0f32, px * s.leading);
         for run in buf.layout_runs() {
             for g in run.glyphs {
                 x0 = x0.min(g.x);
@@ -147,20 +207,30 @@ impl Raster {
         let outline = s.outline * px * 0.15;
         let shadow = s.shadow * px * 0.2;
         let boxed = s.background[3] > 0.0;
-        let pad = (px * if boxed { 0.35 } else { 0.15 } + outline + shadow * 2.0).ceil();
+        // Tight lines let letters reach beyond their own.
+        let pad = (px * if boxed { 0.35 } else { 0.15 + (1.2 - s.leading).max(0.0) / 2.0 } + outline + shadow * 2.0).ceil();
         let w = ((x1 - x0 + pad * 2.0).ceil() as usize).clamp(2, MAX_SIDE);
         let h = ((y1 + pad * 2.0).ceil() as usize).clamp(2, MAX_SIDE);
 
         let mut ink = vec![0u8; w * h * 4];
         let mut cover = vec![0u8; w * h];
         let (ox, oy) = ((pad - x0).round() as i32, pad as i32);
-        let [r, g, b, a] = s.color.map(to8);
-        buf.draw(&mut self.fonts, &mut self.glyphs, Color::rgba(r, g, b, 255), |x, y, gw, gh, c| {
-            for yy in y..y + gh as i32 {
-                for xx in x..x + gw as i32 {
-                    let (xx, yy) = (xx + ox, yy + oy);
+        let ([red, green, blue, a], [lr, lg, lb, _]) = (s.color.map(to8), s.reveal_color.map(to8));
+        // Glyphs count bytes from the start of their line.
+        let lines: Vec<usize> = std::iter::once(0).chain(s.text.match_indices('\n').map(|m| m.0 + 1)).collect();
+        for run in buf.layout_runs() {
+            let line = lines.get(run.line_i).copied().unwrap_or(0);
+            for g in run.glyphs {
+                let from = line + g.start;
+                if from >= part.shown {
+                    continue;
+                }
+                let color = if (part.lit.0..part.lit.1).contains(&from) { Color::rgb(lr, lg, lb) } else { Color::rgb(red, green, blue) };
+                let at = g.physical((0.0, run.line_y), 1.0);
+                self.glyphs.with_pixels(&mut self.fonts, at.cache_key, color, |x, y, c| {
+                    let (xx, yy) = (x + at.x + ox, y + at.y + oy);
                     if xx < 0 || yy < 0 || xx >= w as i32 || yy >= h as i32 || c.a() == 0 {
-                        continue;
+                        return;
                     }
                     let i = yy as usize * w + xx as usize;
                     let ca = c.a() as u32;
@@ -169,9 +239,9 @@ impl Raster {
                         *d = ((v as u32 * ca + *d as u32 * (255 - ca)) / 255) as u8;
                     }
                     cover[i] = ink[i * 4 + 3];
-                }
+                });
             }
-        });
+        }
 
         let mut out = sk::Pixmap::new(w as u32, h as u32).expect("bounded size");
         if boxed {
@@ -377,6 +447,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn words_appear_in_order_and_the_layout_stays() {
+        let s = |reveal: &str, text: &str| TextStyle { reveal: reveal.into(), text: text.into(), ..Default::default() };
+        assert_eq!(words("Hi  you\n日本 ok"), [(0, 2), (4, 7), (8, 11), (11, 14), (15, 17)]);
+        for kind in ["typewriter", "words"] {
+            let t = s(kind, "One twö\nthree");
+            let steps: Vec<usize> = (0..=100).map(|i| reveal(&t, i as f32 / 100.0).shown).collect();
+            assert!(steps.is_sorted() && steps[0] > 0 && steps[0] < 5 && steps[100] == t.text.len());
+            assert!(steps.iter().all(|&n| t.text.is_char_boundary(n)));
+        }
+        let t = s("highlight", "One two");
+        assert_eq!((reveal(&t, 0.0).lit, reveal(&t, 0.9).lit, reveal(&t, 1.0).lit), ((0, 3), (4, 7), (0, 0)));
+        reveal(&s("highlight", ""), 0.5);
+        let mut r = Raster::default();
+        let ink = |i: &Image| i.data.chunks_exact(4).map(|p| p[3] as u64).sum::<u64>();
+        let (a, b) = (r.text(&s("words", "One two"), 300.0, 900.0, 0.0), r.text(&s("words", "One two"), 300.0, 900.0, 1.0));
+        assert_eq!((a.width, a.height), (b.width, b.height));
+        assert!(ink(&a) * 3 < ink(&b) * 2 && ink(&a) > 0);
+        // The second line begins where its own bytes do.
+        let lit = r.text(&TextStyle { reveal_color: [1.0, 0.0, 0.0, 1.0], ..s("highlight", "ab\ncd") }, 300.0, 900.0, 0.9);
+        let red: Vec<usize> = lit.data.chunks_exact(4).enumerate().filter(|(_, p)| p[0] > 200 && p[1] < 50).map(|x| x.0 / lit.width as usize).collect();
+        assert!(!red.is_empty() && red.iter().all(|y| *y > lit.height as usize / 2));
+    }
+
+    #[test]
     fn emoji_are_found_and_keep_their_colour() {
         assert_eq!(emoji_runs("Hi 👩\u{200D}🚀! ❤\u{FE0F}1 ❤"), [("Hi ", false), ("👩\u{200D}🚀", true), ("! ", false), ("❤\u{FE0F}", true), ("1 ❤", false)]);
         assert_eq!(emoji_runs(""), [("", false)]);
@@ -384,7 +478,7 @@ mod tests {
         if r.fonts.db().faces().any(|f| f.families.iter().any(|(n, _)| *n == r.emoji)) {
             for x in ["😀", "😂", "⭐", "❤\u{FE0F}"] {
                 let s = TextStyle { text: x.into(), ..Default::default() };
-                let i = r.text(&s, 1000.0, 1000.0);
+                let i = r.text(&s, 1000.0, 1000.0, 0.0);
                 let bright = i.data.chunks_exact(4).filter(|p| p[3] > 200 && p[0].abs_diff(p[2]) > 60).count();
                 assert!(bright > 100, "{x} has no colour");
             }

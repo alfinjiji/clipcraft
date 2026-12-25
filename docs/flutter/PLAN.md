@@ -21,10 +21,10 @@ platform documentation, and general editing conventions (timeline, trim handles,
 | Area | Works today | Not built yet |
 | --- | --- | --- |
 | Timeline | Multi-track, trim, split, move, snap, duplicate, freeze, reverse, speed curves, undo, autosave, templates, light copies of videos above 1080p | |
-| Picture | Scale, move, rotate, crop, flip, blend, 5 masks, key colour, people cut-out, person in view, steadying, 8 filters, 9 adjustments, blur, 11 effects, 10 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes, HDR input | Following objects, face retouching |
-| Text | 8 styles, fonts, outline, shadow, backing, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, reading aloud | Captions in Hindi, Malayalam and others the small speech model writes badly |
-| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over, beat markers, noise removal, natural pitch, 13 sound effects, listening before adding | A music library |
-| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps | HDR output |
+| Picture | Scale, move, rotate, crop, flip, blend, 5 masks that move and turn, key colour, people cut-out, person in view, following objects, steadying, 16 filters, 11 adjustments with sharpening and skin smoothing, a mixer for 6 colours, blur, blurred picture behind, 19 effects, 18 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes with 5 easings, HDR input | Reshaping faces, objects that turn or are hidden for long while followed |
+| Text | 8 styles, fonts, letter and line spacing, outline, shadow, backing, typewriter, word by word, highlighted words, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, reading aloud | Captions in Hindi, Malayalam and others the small speech model writes badly |
+| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over, beat markers, noise removal, 6 voice changers, lowering under other sound, natural pitch, 13 sound effects, listening before adding | A music library |
+| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; GIF, M4A sound, PNG picture | HDR output |
 | Projects | Atomic saves with a backup, reopen, relink, recently deleted for 30 days, settings and storage | |
 | Platforms | Linux; Android 10 and newer, run so far only in an emulator | Windows, macOS, iOS, web |
 

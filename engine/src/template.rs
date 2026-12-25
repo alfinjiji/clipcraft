@@ -130,7 +130,7 @@ impl Plan {
 }
 
 fn grow(c: &mut Clip, from: f32, to: f32) {
-    c.keys.insert("scale".into(), vec![Key { t: 0, v: from }, Key { t: c.duration, v: to }]);
+    c.keys.insert("scale".into(), vec![Key::new(0, from), Key::new(c.duration, to)]);
 }
 
 /// The templates that come with ClipCraft.

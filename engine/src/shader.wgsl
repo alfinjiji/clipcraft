@@ -19,6 +19,9 @@ struct Layer {
   mask: vec4f,    // kind, size, feather, invert
   key: vec4f,     // colour, 1 = only people
   look: vec4f,    // steadied view: a, b, x, y in picture heights
+  more: vec4f,    // sharpen, smooth skin, 1 = colours are mixed
+  place: vec4f,   // mask centre x, y, cos, sin
+  mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta
 }
 @group(0) @binding(0) var<uniform> u: Layer;
 @group(0) @binding(1) var smp: sampler;
@@ -84,8 +87,106 @@ fn effect_sample(uv0: vec2f) -> vec4f {
       let c = fetch(uv);
       return vec4f(mix(c.rgb, vec3f(clamp(length(vec2f(gx, gy)) * 4.0, 0.0, 1.0)) * c.a, a), c.a);
     }
+    case 12 { // glow
+      let base = fetch(uv);
+      var soft = vec3f(0.0);
+      for (var i = 0; i < 24; i++) {
+        let an = f32(i) * 2.39996;
+        let r = 0.05 * sqrt((f32(i) + 0.5) / 24.0);
+        let s = fetch(uv + vec2f(cos(an) / aspect, sin(an)) * r).rgb;
+        soft += max(s - 0.45, vec3f(0.0)) * 1.8 / 24.0;
+      }
+      return vec4f(min(1.0 - (1.0 - base.rgb) * (1.0 - soft * a * 1.6 * base.a), vec3f(base.a)), base.a);
+    }
+    case 13 { // zoom blur
+      var sum = vec4f(0.0);
+      for (var i = 0; i < 16; i++) { sum += fetch((uv - 0.5) * (1.0 - a * 0.35 * f32(i) / 16.0) + 0.5); }
+      return sum / 16.0;
+    }
+    case 14 { // fisheye
+      let q = (uv - 0.5) * 2.0;
+      let r = length(q) / 1.41421;
+      return fetch(q * mix(1.0, 0.45 + 0.55 * r * r, a) * 0.5 + 0.5);
+    }
+    case 15 { // kaleidoscope
+      let q = (uv - 0.5) * vec2f(aspect, 1.0);
+      let part = 6.28318 / (4.0 + 2.0 * floor(a * 4.0));
+      let an = abs(fract(atan2(q.y, q.x) / part + 0.25) - 0.5) * part;
+      let c = fetch(vec2f(cos(an), sin(an)) * length(q) / vec2f(aspect, 1.0) + 0.5);
+      return mix(fetch(uv), c, step(0.001, a));
+    }
+    case 16 { // glitch: strips jump sideways a few times a second
+      let beat = floor(t * 7.0);
+      let strip = floor(uv.y * 18.0);
+      let on = step(1.0 - 0.45 * a, hash(vec2f(strip, beat)));
+      let d = vec2f((hash(vec2f(strip + 7.0, beat)) - 0.5) * 0.25 * a * on, 0.0);
+      let e = vec2f(0.012 * a * (0.4 + on), 0.0);
+      let l = fetch(uv + d - e); let m = fetch(uv + d); let r = fetch(uv + d + e);
+      return vec4f(l.r, m.g, r.b, max(m.a, max(l.a, r.a)));
+    }
+    case 17 { // old film: the frame trembles
+      let n = floor(t * 12.0);
+      return fetch(uv + (vec2f(hash(vec2f(n, 1.0)), hash(vec2f(n, 2.0))) - 0.5) * vec2f(0.004, 0.014) * a);
+    }
     default { return fetch(uv); }
   }
+}
+
+fn to_hsl(c: vec3f) -> vec3f {
+  let hi = max(c.r, max(c.g, c.b));
+  let lo = min(c.r, min(c.g, c.b));
+  let d = hi - lo;
+  let l = (hi + lo) / 2.0;
+  if (d < 0.0001) { return vec3f(0.0, 0.0, l); }
+  var h = (c.r - c.g) / d + 4.0;
+  if (hi == c.r) { h = (c.g - c.b) / d; } else if (hi == c.g) { h = (c.b - c.r) / d + 2.0; }
+  return vec3f(fract(h / 6.0 + 1.0), d / max(1.0 - abs(2.0 * l - 1.0), 0.0001), l);
+}
+fn from_hsl(c: vec3f) -> vec3f {
+  let k = clamp(abs(fract(vec3f(c.x) + vec3f(0.0, 2.0, 1.0) / 3.0) * 6.0 - 3.0) - 1.0, vec3f(0.0), vec3f(1.0));
+  return c.z + c.y * (k - 0.5) * (1.0 - abs(2.0 * c.z - 1.0));
+}
+
+// Changes each colour by itself; between two colours the change is shared.
+fn mixed(c0: vec3f) -> vec3f {
+  var c = to_hsl(clamp(c0, vec3f(0.0), vec3f(1.0)));
+  let at = c.x * 6.0;
+  let i = i32(floor(at)) % 6;
+  let f = smoothstep(0.0, 1.0, fract(at));
+  let m = mix(u.mixer[i].xyz, u.mixer[(i + 1) % 6].xyz, f);
+  // Greys have no colour to change.
+  let sure = smoothstep(0.03, 0.2, c.y * (1.0 - abs(2.0 * c.z - 1.0)));
+  c.x = fract(c.x + m.x * sure / 6.0 + 1.0);
+  c.y = clamp(c.y * (1.0 + m.y * sure), 0.0, 1.0);
+  c.z = clamp(c.z + m.z * sure * 0.3, 0.0, 1.0);
+  return from_hsl(c);
+}
+
+// 1 for the colours skin has, whatever its depth.
+fn skin(c: vec3f) -> f32 {
+  let cb = dot(c, vec3f(-0.169, -0.331, 0.5));
+  let cr = dot(c, vec3f(0.5, -0.419, -0.081));
+  return smoothstep(0.03, 0.06, cr) * (1.0 - smoothstep(0.17, 0.22, cr))
+    * smoothstep(-0.24, -0.19, cb) * (1.0 - smoothstep(-0.02, 0.01, cb));
+}
+
+// Averages neighbours of nearly the same colour, so edges stay.
+fn smoothed(uv: vec2f, c: vec4f) -> vec4f {
+  let k = skin(c.rgb / max(c.a, 0.0001)) * u.more.y;
+  if (k <= 0.0) { return c; }
+  let aspect = u.rect.z / max(u.rect.w, 1.0);
+  var sum = c;
+  var w = 1.0;
+  for (var i = 0; i < 28; i++) {
+    let an = f32(i) * 2.39996;
+    let r = 0.014 * sqrt((f32(i) + 0.5) / 28.0);
+    let s = fetch(uv + vec2f(cos(an) / aspect, sin(an)) * r);
+    let d = distance(s.rgb, c.rgb) / 0.11;
+    let g = exp(-d * d);
+    sum += s * g;
+    w += g;
+  }
+  return mix(c, sum / w, k * 0.9);
 }
 
 fn saturate_by(c: vec3f, s: f32) -> vec3f { return mix(vec3f(dot(c, LUMA)), c, s); }
@@ -101,6 +202,14 @@ fn filtered(c: vec3f, id: i32) -> vec3f {
     case 6 { return saturate_by(c, 0.7) * 0.82 + 0.10; }
     case 7 { return saturate_by(mix(c, smoothstep(vec3f(0.0), vec3f(1.0), c), 0.7), 1.35); }
     case 8 { return vec3f(l) * vec3f(1.08, 0.90, 0.68) + vec3f(0.06, 0.03, 0.0); }
+    case 9 { return saturate_by(c, 0.8) * vec3f(0.92, 1.03, 0.98) + vec3f(0.0, 0.04, 0.03); }
+    case 10 { return mix(c, vec3f(l), 0.2) * vec3f(1.06, 0.93, 0.97) + vec3f(0.05, 0.01, 0.03); }
+    case 11 { return pow(c, vec3f(0.9, 1.0, 1.35)) * vec3f(1.06, 1.0, 0.8); }
+    case 12 { return mix(vec3f(0.02, 0.05, 0.16), vec3f(0.92, 0.97, 1.0), saturate_by(c, 0.55)); }
+    case 13 { return saturate_by(c, 0.85) * 0.78 + vec3f(0.07, 0.075, 0.09); }
+    case 14 { let k = clamp((l - 0.5) * 1.5 + 0.5, 0.0, 1.0); return mix(c, vec3f(k), 0.75) * vec3f(0.97, 1.0, 1.04); }
+    case 15 { return saturate_by(pow(c, vec3f(1.2)), 1.15) * vec3f(1.04, 0.92, 1.02) + vec3f(0.02, 0.0, 0.03); }
+    case 16 { let k = mix(c, vec3f(l), 0.45); return clamp((k - 0.5) * 1.45 + 0.56, vec3f(0.0), vec3f(1.0)); }
     default { return c; }
   }
 }
@@ -128,7 +237,8 @@ fn mask_alpha(uv: vec2f) -> f32 {
   let kind = i32(u.mask.x);
   if (kind == 0) { return 1.0; }
   let k = min(u.rect.z, u.rect.w);
-  let p = (uv * 2.0 - 1.0) * u.rect.zw / max(k, 1.0);
+  let o = (uv * 2.0 - 1.0 - u.place.xy) * u.rect.zw / max(k, 1.0);
+  let p = vec2f(o.x * u.place.z + o.y * u.place.w, o.y * u.place.z - o.x * u.place.w);
   let s = max(u.mask.y, 0.001);
   var d = 0.0;
   switch kind {
@@ -153,7 +263,14 @@ fn mask_alpha(uv: vec2f) -> f32 {
   let edge = clamp(min(min(lo.x, lo.y), min(hi.x, hi.y)) + 0.5, 0.0, 1.0);
   if (edge <= 0.0) { return vec4f(0.0); }
 
-  let s = effect_sample(uv);
+  var s = effect_sample(uv);
+  if (u.more.y > 0.0) { s = smoothed(uv, s); }
+  if (u.more.x > 0.0) {
+    // A fixed part of the picture, so preview and export agree.
+    let e = vec2f(min(u.canvas.x, u.canvas.y) / 900.0) / (u.rect.zw * 2.0);
+    let near = fetch(uv + vec2f(e.x, 0.0)) + fetch(uv - vec2f(e.x, 0.0)) + fetch(uv + vec2f(0.0, e.y)) + fetch(uv - vec2f(0.0, e.y));
+    s = vec4f(clamp(s.rgb + (s.rgb - near.rgb / 4.0) * u.more.x * 2.5, vec3f(0.0), vec3f(s.a)), s.a);
+  }
   var a = s.a;
   var c = s.rgb / max(a, 0.0001);
 
@@ -174,12 +291,37 @@ fn mask_alpha(uv: vec2f) -> f32 {
   if (fx == 7) { c = mix(c, 1.0 - c, min(amt * 2.0, 1.0)); }
   if (fx == 11) { c = mix(c, vec3f(1.0), amt * step(0.82, fract(t * 2.0))); } // under 3 flashes a second
 
+  if (fx == 17) { // old film: brown, scratched and dusty
+    let n = floor(t * 12.0);
+    let l = dot(c, LUMA);
+    c = mix(c, vec3f(l) * vec3f(1.05, 0.93, 0.74) + 0.03, amt);
+    let line = abs(uv.x - hash(vec2f(n, 3.0)));
+    c += amt * 0.35 * (1.0 - smoothstep(0.0, 0.0015, line)) * step(0.4, hash(vec2f(n, 4.0)));
+    let dust = distance(uv, vec2f(hash(vec2f(n, 5.0)), hash(vec2f(n, 6.0))));
+    c -= amt * 0.6 * (1.0 - smoothstep(0.003, 0.007, dust));
+    c *= 1.0 - amt * 0.06 * hash(vec2f(n, 7.0));
+  }
+  if (fx == 18) {
+    let l = smoothstep(0.05, 0.95, dot(c, LUMA));
+    c = mix(c, mix(vec3f(0.16, 0.05, 0.42), vec3f(1.0, 0.78, 0.36), l), amt);
+  }
+  if (fx == 19) {
+    let size = mix(0.006, 0.022, amt);
+    let q = (uv - 0.5) * vec2f(u.rect.z / u.rect.w, 1.0) / size;
+    let r = vec2f(q.x + q.y, q.y - q.x) * 0.7071;
+    let d = length(fract(r) - 0.5);
+    let l = clamp(dot(c, LUMA), 0.0, 1.0);
+    let ink = 1.0 - smoothstep(-0.12, 0.12, d - 0.72 * sqrt(1.0 - l));
+    c = mix(c, mix(min(c * 1.25 + 0.15, vec3f(1.0)), c * 0.3, ink), min(amt * 2.5, 1.0));
+  }
+
   c = mix(c, clamp(filtered(c, i32(u.adj2.y)), vec3f(0.0), vec3f(1.0)), u.adj2.z);
   c += u.adj0.x * 0.5;
   c = (c - 0.5) * (1.0 + u.adj0.y * select(0.8, 1.2, u.adj0.y > 0.0)) + 0.5;
   let l = clamp(dot(c, LUMA), 0.0, 1.0);
   c += u.adj1.y * 0.35 * l * l + u.adj1.z * 0.35 * (1.0 - l) * (1.0 - l);
   c = saturate_by(c, 1.0 + u.adj0.z * select(1.0, 1.5, u.adj0.z > 0.0));
+  if (u.more.z > 0.5) { c = mixed(c); }
   c += vec3f(0.12, 0.0, -0.12) * u.adj0.w + vec3f(0.06, -0.10, 0.06) * u.adj1.x;
   c *= 1.0 - u.adj1.w * smoothstep(0.35, 1.0, length((uv - 0.5) * 1.3));
   c += (hash(floor(in.uv * u.canvas.xy) + fract(t * 7.13) * 911.0) - 0.5) * u.adj2.x * 0.4;
@@ -240,6 +382,32 @@ fn transition(uv: vec2f) -> vec4f {
       let o = pick(false, (uv - 0.5) / (1.0 + e) + 0.5);
       let i = pick(true, (uv - 0.5) / (0.6 + 0.4 * e) + 0.5);
       return over(i * e, o * (1.0 - e * (1.0 - step(0.999, i.a))));
+    }
+    case 10 { return over(pick(true, uv + vec2f(1.0 - e, 0.0)), pick(false, uv)); }
+    case 11 { return over(pick(true, uv + vec2f(0.0, 1.0 - e)), pick(false, uv)); }
+    case 12 { return mix(pick(false, uv), pick(true, uv), 1.0 - smoothstep(e * 1.04 - 0.04, e * 1.04, uv.y)); }
+    case 13 { return select(pick(false, uv), pick(true, uv), fract(uv.x * 9.0) < e); }
+    case 14 {
+      let an = fract(atan2(uv.x - 0.5, 0.5 - uv.y) / 6.28318 + 1.0);
+      return mix(pick(false, uv), pick(true, uv), 1.0 - smoothstep(e * 1.02 - 0.02, e * 1.02, an));
+    }
+    case 15 {
+      let k = 1.0 - abs(p * 2.0 - 1.0);
+      let n = vec2f(max(mix(120.0, 10.0, sqrt(k)), 1.0)) * vec2f(m.a.w, 1.0);
+      let q = select((floor(uv * n) + 0.5) / n, uv, k < 0.02);
+      return mix(pick(false, q), pick(true, q), smoothstep(0.35, 0.65, p));
+    }
+    case 16 {
+      let q = (uv - 0.5) * vec2f(m.a.w, 1.0);
+      let r = length(q);
+      let d = q / max(r, 0.001) * sin(r * 40.0 - p * 18.0) * 0.03 * (1.0 - abs(p * 2.0 - 1.0));
+      let at = clamp(uv + d, vec2f(0.0), vec2f(1.0));
+      return mix(pick(false, at), pick(true, at), e);
+    }
+    case 17 {
+      let n = vec2f(floor(9.0 * m.a.w + 0.5), 9.0);
+      let turn = hash(floor(uv * n) + 3.0);
+      return mix(pick(false, uv), pick(true, uv), smoothstep(turn * 0.8, turn * 0.8 + 0.2, p));
     }
     default {
       let first = p < 0.5;
