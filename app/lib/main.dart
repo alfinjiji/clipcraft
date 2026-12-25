@@ -19,6 +19,7 @@ Future<void> main(List<String> files) async {
   String? problem;
   try {
     final (data, cache) = await folders();
+    await clearUnfinished();
     session = Session(NativeEngine(data, cache));
     final s = session;
     void awake() => keepAwake(

@@ -30,6 +30,7 @@ Scope and status: `docs/flutter/PLAN.md`.
 ```sh
 cd engine && cargo test                 # needs ffmpeg tools and a Vulkan device
 cd engine && cargo build --release --lib
+cd engine && cargo run --example corrupt -- 60 tests/media/ramp.mp4 tests/media/tone.mp3   # after parser changes
 cd app && flutter analyze && flutter test   # uses the release engine
 cd app && flutter build linux --release
 engine/android.sh arm64-v8a && cd app && flutter build apk --release --target-platform android-arm64

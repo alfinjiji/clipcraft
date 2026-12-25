@@ -38,6 +38,16 @@ Future<(String, String)> folders() async {
   );
 }
 
+/// Exports pass through the app's own storage on phones. Removes what an app that was
+/// closed halfway left behind; call before anything can be exported.
+Future<void> clearUnfinished() async {
+  if (!Platform.isAndroid) return;
+  final dir = Directory(await videosFolder());
+  await for (final f in dir.list()) {
+    await f.delete(recursive: true);
+  }
+}
+
 /// Stops the phone's screen from sleeping during playback and export.
 Future<void> keepAwake(bool on) async {
   if (Platform.isAndroid) await _ask<void>('awake', on);

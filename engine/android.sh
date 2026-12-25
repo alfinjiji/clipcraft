@@ -4,12 +4,12 @@
 # Needs ANDROID_HOME with NDK 28.2, make, curl and the matching Rust targets.
 set -euo pipefail
 cd "$(dirname "$0")"
-VERSION=6.1.2
-SHA=9cbefd67b7e4fffde3846699ec03324b7ef789a81c2e9b1059e93719b5b8d189
+VERSION=6.1.7 # Take the newest 6.1 patch release: it reads untrusted files.
+SHA=c04e4d8bce99c05fa039355ec2789eeb7a4dbf2f9ba37669081df6b16412889b
 API=29
 NDK="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/28.2.13676358}"
 BIN="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
-WORK="$PWD/target/ffmpeg"
+WORK="$PWD/target/ffmpeg-$VERSION"
 JNI="$PWD/../app/android/app/src/main/jniLibs"
 LIBS="avutil swresample swscale avcodec avformat"
 mkdir -p "$WORK"

@@ -98,7 +98,9 @@ In place:
 - The Android app asks for no permissions and is left out of cloud backups.
 - Effects flash at most twice a second.
 
-To do: fuzz the project and caption parsers, run FFmpeg in a separate low-privilege
+- Damaged media and project files are run through the parsers with the `corrupt` example.
+
+To do: run FFmpeg in a separate low-privilege
 process.
 
 ## 7. Testing
