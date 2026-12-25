@@ -601,6 +601,7 @@ class Session extends ChangeNotifier {
   }
 
   bool _addWhenReady = false;
+  bool _keepSelection = false;
   int? _addAt;
   String? _replace;
 
@@ -610,9 +611,16 @@ class Session extends ChangeNotifier {
     _replace = c.id;
   }
 
-  /// With [at], sound goes there on the timeline.
-  void import(List<String> paths, {bool addToTimeline = false, int? at}) {
+  /// With [at], sound goes there on the timeline. With [keepSelection], what is
+  /// added does not take the selection from the clip being worked on.
+  void import(
+    List<String> paths, {
+    bool addToTimeline = false,
+    int? at,
+    bool keepSelection = false,
+  }) {
     if (paths.isEmpty) return;
+    _keepSelection = keepSelection;
     _addWhenReady = addToTimeline || at != null;
     _addAt = at;
     _replace = null;
@@ -821,7 +829,7 @@ class Session extends ChangeNotifier {
     speaking.value = true;
     try {
       final path = await speak(c.text!['text'], language);
-      if (project?['id'] == id) import([path], at: at);
+      if (project?['id'] == id) import([path], at: at, keepSelection: true);
     } on FileSystemException catch (e) {
       say(e.message);
     } finally {
@@ -919,10 +927,14 @@ class Session extends ChangeNotifier {
           return;
         }
         if (_addWhenReady && a != null) {
+          final was = _selected;
           edit('add_media', {
             'asset': a.id,
             'at': a.kind == 'audio' ? _addAt ?? 0 : duration,
           });
+          if (_keepSelection && was != null && find(was) != null) {
+            selected = was;
+          }
         }
       case 'import_failed':
         _replace = null;
