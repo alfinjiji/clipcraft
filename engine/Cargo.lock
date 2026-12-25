@@ -293,6 +293,7 @@ dependencies = [
  "cosmic-text",
  "cpal",
  "ffmpeg-next",
+ "libc",
  "memmap2",
  "miniz_oxide 0.9.1",
  "ndk-context",

@@ -115,8 +115,16 @@ pub fn listen(sound: &[f32], language: Option<&str>, stop: Arc<AtomicBool>, prog
     p.set_print_special(false);
     p.set_print_timestamps(false);
     p.set_progress_callback_safe(move |n: i32| progress(n as f32 / 100.0));
-    let halt = stop.clone();
-    p.set_abort_callback_safe(move || halt.load(SeqCst));
+    // Not `set_abort_callback_safe`: in whisper-rs 0.16 it hands the closure the wrong pointer.
+    unsafe extern "C" fn halted(stop: *mut std::ffi::c_void) -> bool {
+        // SAFETY: set below to the flag, which outlives the call to `full`.
+        unsafe { (*stop.cast::<AtomicBool>()).load(SeqCst) }
+    }
+    // SAFETY: the callback gets the pointer it expects, and `stop` is held until the end.
+    unsafe {
+        p.set_abort_callback(Some(halted));
+        p.set_abort_callback_user_data(Arc::as_ptr(&stop).cast_mut().cast());
+    }
     // The model expects at least a second.
     let mut padded = sound.to_vec();
     padded.resize(sound.len().max(HEARD as usize * 11 / 10), 0.0);

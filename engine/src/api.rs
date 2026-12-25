@@ -179,7 +179,7 @@ impl Engine {
         let jobs: [Job; 3] = [(work, Engine::prepare_sound), (look, Engine::study_pictures), (heavy, Engine::make_light)];
         for (wake, job) in jobs {
             let me = Arc::downgrade(&engine);
-            std::thread::spawn(move || {
+            in_background(move || {
                 while wake.recv().is_ok() {
                     while wake.try_recv().is_ok() {}
                     let Some(me) = me.upgrade() else { return };
@@ -364,7 +364,7 @@ impl Engine {
                 let built_in = crate::template::built_in().into_iter().find(|p| p.id == id);
                 let t = built_in.map_or_else(|| self.shelves.templates.load(&id), Ok)?;
                 let me = self.clone();
-                std::thread::spawn(move || {
+                in_background(move || {
                     let files: Result<Vec<Asset>, String> = paths.iter().map(|p| media::probe(p)).collect();
                     let made = files.and_then(|f| crate::template::fill(&t, &f, &name)).and_then(|p| me.shelves.projects.save(&p).map(|_| p.id));
                     me.event(match made {
@@ -434,7 +434,7 @@ impl Engine {
             Command::Import { paths } => {
                 let id = inner.editor.as_ref().ok_or(none)?.project.id.clone();
                 let me = self.clone();
-                std::thread::spawn(move || me.import(paths, id));
+                in_background(move || me.import(paths, id));
                 Value::Null
             }
             Command::Relink { asset, path } => {
@@ -498,7 +498,7 @@ impl Engine {
                 let progress = Arc::new(Progress::default());
                 inner.export = Some(progress.clone());
                 let me = self.clone();
-                std::thread::spawn(move || {
+                in_background(move || {
                     // Sound is decoded in the background after import; make sure it is complete.
                     let r = p
                         .assets
@@ -532,7 +532,7 @@ impl Engine {
                 let bank = self.sounds.snapshot();
                 let (pcm, _) = bank.source(c).ok_or("the sound is still being read; try again in a moment")?;
                 let (me, pcm) = (self.clone(), pcm.clone());
-                std::thread::spawn(move || {
+                in_background(move || {
                     let beats = crate::sound::beats(&pcm);
                     me.event(json!({ "type": "beats", "clip": clip, "beats": beats }));
                 });
@@ -548,7 +548,7 @@ impl Engine {
                 }
                 let c = p.clip(&clip).ok_or("that clip no longer exists")?.clone();
                 let me = self.clone();
-                std::thread::spawn(move || {
+                in_background(move || {
                     let own = Studies::default();
                     let gone = || me.open_project().is_none_or(|n| n.id != p.id);
                     let r = own.prepare(&p, &me.cache, &gone, &|x| *me.studying.lock().unwrap() = Some(x));
@@ -624,7 +624,7 @@ impl Engine {
                 let job = Arc::new(Transcript::default());
                 inner.transcript = Some(job.clone());
                 let me = self.clone();
-                std::thread::spawn(move || {
+                in_background(move || {
                     let used = |a: &&Asset| p.tracks.iter().flat_map(|t| &t.clips).any(|c| matches!(&c.content, Content::Media { asset, .. } if *asset == a.id));
                     let heard = job.clone();
                     let r = p
@@ -759,7 +759,7 @@ impl Engine {
     /// Prepares thumbnails, sound and waveform in the background.
     fn analyse(self: &Arc<Self>, a: Asset) {
         let me = self.clone();
-        std::thread::spawn(move || {
+        in_background(move || {
             if !std::path::Path::new(&a.path).is_file() {
                 return me.event(json!({ "type": "missing", "asset": a.id }));
             }
@@ -806,6 +806,19 @@ impl Engine {
             let _ = std::fs::write(path, png);
         }
     }
+}
+
+/// Runs slow work on a thread that makes way for the interface. On Android a new thread, and
+/// those it starts, would otherwise be as urgent as the interface that asked for the work.
+fn in_background(work: impl FnOnce() + Send + 'static) {
+    std::thread::spawn(move || {
+        // SAFETY: plain numbers; on Linux and Android 0 means the calling thread. Failing is harmless.
+        #[cfg(unix)]
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS, 0, 5)
+        };
+        work()
+    });
 }
 
 /// Bytes in a folder.

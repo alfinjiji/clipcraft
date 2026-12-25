@@ -378,6 +378,15 @@ fn speech_becomes_captions_at_the_right_time() {
     let lunch = lines.iter().find(|l| l["text"].as_str().unwrap().contains("lunch")).unwrap();
     assert!(at(lunch, "start") > (5 * FLICKS + end) / 2, "{lines:?}");
     app.edit(json!({ "items": lines }), "add_captions");
+    // Stopping is quick, and nothing arrives afterwards.
+    app.call(json!({ "cmd": "transcribe", "language": "en" }));
+    std::thread::sleep(Duration::from_millis(300));
+    app.call(json!({ "cmd": "stop_transcribing" }));
+    let began = Instant::now();
+    while !app.call(json!({ "cmd": "poll" }))["transcribing"].is_null() {
+        assert!(began.elapsed() < Duration::from_secs(20), "it did not stop");
+        std::thread::sleep(Duration::from_millis(50));
+    }
     assert!(app.raw(json!({ "cmd": "transcribe", "language": "ml" })).get("ok").is_some());
     assert!(app.wait("speech", 1)[0]["error"].as_str().unwrap().contains("language"));
 }
