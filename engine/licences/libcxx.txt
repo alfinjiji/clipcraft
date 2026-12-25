@@ -1,0 +1,2 @@
+Android NDK libc++
+libc++ from the LLVM project: Apache License v2.0 with LLVM Exceptions. https://llvm.org/LICENSE.txt

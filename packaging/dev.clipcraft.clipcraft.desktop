@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=ClipCraft
+GenericName=Video editor
+Comment=Edit videos privately on this computer
+Exec=clipcraft %F
+Icon=dev.clipcraft.clipcraft
+Terminal=false
+Categories=AudioVideo;AudioVideoEditing;Video;
+Keywords=video;editor;clip;captions;
+MimeType=video/mp4;video/quicktime;video/x-matroska;video/webm;
+StartupNotify=true
+StartupWMClass=dev.clipcraft.clipcraft

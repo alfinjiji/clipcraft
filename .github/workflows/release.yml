@@ -1,0 +1,138 @@
+name: Release
+# Every merge to main becomes a version: once CI has passed there, this builds the Android app
+# and the Ubuntu package, then makes the tag and the release with both attached. If another merge
+# lands meanwhile, its release contains both. "Run workflow" builds the files without releasing.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.event_name }}
+env:
+  SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+jobs:
+  version:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      number: ${{ steps.v.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+      - id: v
+        run: |
+          if git tag --points-at HEAD | grep -q '^v'; then echo "Already released."; exit 0; fi
+          echo "version=$(packaging/next-version.sh)" >> "$GITHUB_OUTPUT"
+          echo "number=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+  linux:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      NUMBER: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: ./.github/actions/tools
+        with:
+          system: linux
+      - name: Build
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build linux --release --build-name="$VERSION" --build-number="$NUMBER" --dart-define=VERSION="$VERSION"
+      - name: Pack, install and start it
+        run: |
+          packaging/build-deb.sh "$VERSION"
+          sudo apt-get install -y --no-install-recommends "./dist/clipcraft_${VERSION}_amd64.deb" xvfb mesa-vulkan-drivers
+          timeout 15 xvfb-run -a clipcraft > run.log 2>&1 && code=0 || code=$?
+          cat run.log
+          [ "$code" = 124 ] # Still running when stopped.
+          ! grep -iE 'could not start|error while loading' run.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: dist/*.deb
+          if-no-files-found: error
+  android:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    outputs:
+      key: ${{ steps.build.outputs.key }}
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      NUMBER: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+      - uses: ./.github/actions/tools
+        with:
+          system: android
+      - name: Build engine
+        run: engine/android.sh arm64-v8a
+      - name: Build and sign the app
+        id: build
+        working-directory: app
+        env:
+          KEY: ${{ secrets.CLIPCRAFT_KEYSTORE_BASE64 }}
+          CLIPCRAFT_KEYSTORE_PASSWORD: ${{ secrets.CLIPCRAFT_KEYSTORE_PASSWORD }}
+        run: |
+          key=debug
+          if [ -n "$KEY" ]; then
+            export CLIPCRAFT_KEYSTORE="$RUNNER_TEMP/key.jks"
+            base64 --decode <<< "$KEY" > "$CLIPCRAFT_KEYSTORE"
+            key=release
+          else
+            echo "::warning::No signing key: later versions cannot update this APK. See Signing in README.md."
+          fi
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --target-platform android-arm64 \
+            --build-name="$VERSION" --build-number="$NUMBER" --dart-define=VERSION="$VERSION"
+          rm -f "$RUNNER_TEMP/key.jks"
+          mkdir -p ../dist
+          cp build/app/outputs/flutter-apk/app-release.apk "../dist/clipcraft_$VERSION.apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner" verify --print-certs "../dist/clipcraft_$VERSION.apk"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: dist/*.apk
+          if-no-files-found: error
+  release:
+    needs: [version, linux, android]
+    if: github.event_name == 'workflow_run'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # the tag and the release
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Tag and publish
+        run: |
+          packaging/release-notes.sh "$VERSION" "${{ needs.android.outputs.key }}" > notes.md
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          gh release create "v$VERSION" --target "$SHA" --title "ClipCraft $VERSION" --notes-file notes.md dist/*

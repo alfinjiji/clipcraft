@@ -1,62 +1,48 @@
-name: Foundation checks
+name: CI
 on:
   push:
   pull_request:
 permissions:
   contents: read
 jobs:
-  checks:
-    runs-on: ubuntu-latest
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: ./.github/actions/tools
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm install --global npm@11.8.0
-      - run: npm ci
-      - run: make test-tooling
-      - run: make format-check
-      - run: npm run typecheck
-      - run: npm run lint
-      - run: npm run test
-      - run: npm run build
-      - run: npx playwright install --with-deps chromium
-      - run: sudo apt-get update && sudo apt-get install --yes ffmpeg
-      - run: npm run test:e2e
-      - run: npm run test:e2e:production
+          system: linux
+      - name: Engine tests
+        working-directory: engine
+        run: cargo test --locked
+      - name: Build engine
+        working-directory: engine
+        run: cargo build --release --locked --lib
+      - name: App checks
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter analyze
+          flutter test
+          flutter build linux --release
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/tools
+        with:
+          system: android
+      - name: Build engine
+        run: engine/android.sh arm64-v8a
+      - name: Build app
+        working-directory: app
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build apk --release --target-platform android-arm64
       - uses: actions/upload-artifact@v4
-        if: failure()
         with:
-          name: playwright-failure-report
-          path: |
-            playwright-report/
-            test-results/
-
-  developer-tooling:
-    runs-on: ubuntu-latest
-    timeout-minutes: 35
-    env:
-      COMPOSE_PROJECT_NAME: clipcraft-ci-devex
-      CLIPCRAFT_DOCKER_PORT: 5175
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm install --global npm@11.8.0
-      - run: npm ci
-      - run: make test-tooling
-      - run: make docker-build
-      - run: make docker-up
-      - run: curl --fail http://127.0.0.1:5175/
-      - run: npx playwright install --with-deps chromium
-      - run: CLIPCRAFT_BASE_URL=http://127.0.0.1:5175 node scripts/smoke-dev.mjs
-      - run: make docker-test
-      - run: make docker-build-production
-      - run: make docker-test-e2e
-      - run: docker compose logs --no-color
-        if: failure()
-      - run: make docker-down
-        if: always()
+          name: clipcraft-android
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+          if-no-files-found: error

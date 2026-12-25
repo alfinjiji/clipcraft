@@ -1,0 +1,23 @@
+//! ClipCraft engine. `model` and `edit` are pure; `media`, `render`, `player` and
+//! `export` own native resources; `api` and `ffi` are the boundary with the interface.
+
+#[cfg(target_os = "android")]
+pub mod android;
+pub mod api;
+pub mod audio;
+pub mod edit;
+pub mod export;
+pub mod ffi;
+pub mod fx;
+pub mod media;
+pub mod model;
+pub mod player;
+pub mod proxy;
+pub mod raster;
+pub mod record;
+pub mod render;
+pub mod sound;
+pub mod speech;
+pub mod store;
+pub mod study;
+pub mod template;

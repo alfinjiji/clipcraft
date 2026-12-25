@@ -1,0 +1,840 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart' hide Clip;
+
+import 'export.dart';
+import 'panels.dart';
+import 'preview.dart';
+import 'platform.dart';
+import 'session.dart';
+import 'timeline.dart';
+import 'ui.dart';
+
+const _tools = {
+  'media': 'Media',
+  'audio': 'Audio',
+  'text': 'Text',
+  'caption': 'Captions',
+  'sticker': 'Stickers',
+  'trans': 'Transitions',
+  'effect': 'Effects',
+  'filter': 'Filters',
+};
+
+Widget _panel(Session s, String tool) => switch (tool) {
+  'media' => MediaPanel(s, key: const ValueKey('media')),
+  'audio' => MediaPanel(s, key: const ValueKey('audio'), soundOnly: true),
+  'text' => TextPanel(s),
+  'caption' => CaptionsPanel(s),
+  'sticker' => StickerPanel(s),
+  'trans' => TransitionPanel(s),
+  'effect' => LookPanel(s, 'effect'),
+  'filter' => FilterPanel(s),
+  _ => ProjectPanel(s),
+};
+
+class EditorPage extends StatefulWidget {
+  const EditorPage(this.s, {super.key});
+  final Session s;
+  @override
+  State<EditorPage> createState() => _EditorPageState();
+}
+
+class _EditorPageState extends State<EditorPage>
+    with SingleTickerProviderStateMixin {
+  Session get s => widget.s;
+  final view = TimelineView();
+  late final Ticker _ticker = createTicker((_) => s.poll());
+  final _focus = FocusNode(debugLabel: 'editor');
+  int? _texture;
+  String tool = 'media';
+
+  /// Last inspector tab used for each kind of clip.
+  final _tabs = <String, String>{};
+
+  /// Open sheet on a phone: a tool, 'project', 'more' or a clip section.
+  String? sheet;
+  bool _full = false;
+
+  @override
+  void initState() {
+    super.initState();
+    s.playing.addListener(_tick);
+    attachTexture().then((id) {
+      if (mounted) setState(() => _texture = id);
+    });
+  }
+
+  void _tick() {
+    if (s.playing.value && !_ticker.isActive) _ticker.start();
+    if (!s.playing.value && _ticker.isActive) _ticker.stop();
+  }
+
+  @override
+  void dispose() {
+    s.playing.removeListener(_tick);
+    _ticker.dispose();
+    _focus.dispose();
+    view.dispose();
+    super.dispose();
+  }
+
+  KeyEventResult _key(FocusNode _, KeyEvent e) {
+    if (e is KeyUpEvent || isTyping) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    final shift = HardwareKeyboard.instance.isShiftPressed;
+    final VoidCallback? act;
+    if (primaryModifier) {
+      act = switch (k) {
+        LogicalKeyboardKey.keyZ => shift ? s.redo : s.undo,
+        LogicalKeyboardKey.keyY => s.redo,
+        LogicalKeyboardKey.keyB => s.splitHere,
+        LogicalKeyboardKey.keyD => _duplicate,
+        LogicalKeyboardKey.keyE => _export,
+        _ => null,
+      };
+    } else {
+      act = switch (k) {
+        LogicalKeyboardKey.space => e is KeyDownEvent ? s.togglePlay : () {},
+        LogicalKeyboardKey.keyS => s.splitHere,
+        LogicalKeyboardKey.delete ||
+        LogicalKeyboardKey.backspace => s.deleteSelected,
+        LogicalKeyboardKey.arrowLeft => () => s.step(shift ? -10 : -1),
+        LogicalKeyboardKey.arrowRight => () => s.step(shift ? 10 : 1),
+        LogicalKeyboardKey.home => () => s.seek(0),
+        LogicalKeyboardKey.end => () => s.seek(s.duration),
+        LogicalKeyboardKey.escape => () {
+          s.selected = null;
+          setState(() => _full = false);
+        },
+        _ => null,
+      };
+    }
+    if (act == null) return KeyEventResult.ignored;
+    act();
+    return KeyEventResult.handled;
+  }
+
+  void _duplicate() {
+    if (s.selected case final id?) s.edit('duplicate', {'clip': id});
+  }
+
+  void _export() {
+    if (s.isEmpty) return s.say('Add a clip before exporting');
+    showExport(context, s, _phone);
+  }
+
+  bool _phone = false;
+
+  void _transition(Clip c) {
+    s.selected = c.id;
+    setState(() {
+      tool = 'trans';
+      sheet = 'trans';
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (done, _) {
+      if (!done) sheet != null ? setState(() => sheet = null) : s.close();
+    },
+    child: Focus(
+      focusNode: _focus,
+      autofocus: true,
+      onKeyEvent: _key,
+      child: Listener(
+        // A click outside a text field ends typing, so shortcuts work again.
+        onPointerDown: (_) {
+          if (!isTyping) _focus.requestFocus();
+        },
+        child: Scaffold(
+          body: SafeArea(
+            child: LayoutBuilder(
+              builder: (context, box) {
+                _phone = box.maxWidth < 840;
+                if (_full) return _stage(full: true);
+                return _phone ? _phoneBody(box) : _desktopBody(box);
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  // ---- Shared parts ----
+
+  Widget _bar() => ListenableBuilder(
+    listenable: s,
+    builder: (context, _) => SizedBox(
+      height: _phone ? 60 : 48,
+      child: Row(
+        children: [
+          const SizedBox(width: 8),
+          IconBtn(
+            _phone ? 'x' : 'back',
+            'Back to projects',
+            size: _phone ? 44 : 36,
+            onTap: s.close,
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Row(
+              children: [
+                Flexible(
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: _rename,
+                    child: Padding(
+                      padding: const EdgeInsets.all(8),
+                      child: Text(
+                        s.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: heading.copyWith(fontSize: 15),
+                      ),
+                    ),
+                  ),
+                ),
+                if (!_phone) Text(s.saved ? 'Saved' : 'Saving', style: small),
+              ],
+            ),
+          ),
+          TextButton(
+            onPressed: () =>
+                _phone ? setState(() => sheet = 'project') : s.selected = null,
+            child: Row(
+              children: [
+                Text(
+                  _phone
+                      ? ratioOf(s.width, s.height) ?? 'Shape'
+                      : '${ratioOf(s.width, s.height) ?? '${s.width}×${s.height}'}, ${s.fps.round()} fps',
+                  style: small.copyWith(fontWeight: FontWeight.w600),
+                ),
+                if (_phone) const Ico('down', size: 16, color: C.quiet),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Btn(
+            'Export',
+            primary: true,
+            height: _phone ? 44 : 34,
+            onTap: _export,
+          ),
+          const SizedBox(width: 12),
+        ],
+      ),
+    ),
+  );
+
+  Future<void> _rename() async {
+    final name = await askName(
+      context,
+      'Rename project',
+      action: 'Rename',
+      label: 'Project name',
+      name: s.name,
+    );
+    if (name != null) s.edit('rename', {'name': name});
+  }
+
+  Widget _clock() => ListenableBuilder(
+    listenable: Listenable.merge([s, s.playhead]),
+    builder: (context, _) => Text.rich(
+      TextSpan(
+        children: [
+          TextSpan(
+            text: clock(s.playhead.value, s.frame),
+            style: digits.copyWith(color: C.text, fontWeight: FontWeight.w600),
+          ),
+          TextSpan(text: ' / ${clock(s.duration, s.frame)}', style: digits),
+        ],
+      ),
+    ),
+  );
+
+  Widget _play({double size = 40}) => ValueListenableBuilder(
+    valueListenable: s.playing,
+    builder: (context, on, _) => Container(
+      decoration: const BoxDecoration(color: C.text, shape: BoxShape.circle),
+      child: IconBtn(
+        on ? 'pause' : 'play',
+        on ? 'Pause' : 'Play',
+        size: size,
+        color: C.onAccent,
+        onTap: s.togglePlay,
+      ),
+    ),
+  );
+
+  Widget _stage({bool full = false}) => Container(
+    clipBehavior: ui.Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: C.stage,
+      borderRadius: BorderRadius.circular(full ? 0 : 12),
+    ),
+    child: Column(
+      children: [
+        Expanded(
+          child: Stack(
+            children: [
+              Padding(
+                padding: const EdgeInsets.all(12),
+                child: Preview(s, _texture),
+              ),
+              PreviewNote(s),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 52,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              children: [
+                Expanded(child: _clock()),
+                IconBtn('prev', 'To the start', onTap: () => s.seek(0)),
+                _play(),
+                IconBtn('next', 'To the end', onTap: () => s.seek(s.duration)),
+                Expanded(
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      ValueListenableBuilder(
+                        valueListenable: s.status,
+                        builder: (context, v, _) => Tooltip(
+                          message:
+                              'Preview resolution. Exports use full quality.',
+                          child: Text(
+                            v.short == 0 ? '' : '${v.short}p',
+                            style: small,
+                          ),
+                        ),
+                      ),
+                      IconBtn(
+                        'full',
+                        full ? 'Leave full screen' : 'Full screen',
+                        onTap: () => setState(() => _full = !_full),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  // ---- Desktop ----
+
+  Widget _desktopBody(BoxConstraints box) => Column(
+    children: [
+      _bar(),
+      Expanded(
+        flex: 62,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _rail(),
+            _dock(
+              width: box.maxWidth < 1200 ? 240 : 300,
+              child: ListenableBuilder(
+                listenable: Listenable.merge([
+                  s,
+                  if (tool == 'trans') s.playhead,
+                ]),
+                builder: (context, _) =>
+                    _scroll(_tools[tool]!, _panel(s, tool)),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: _stage()),
+            const SizedBox(width: 8),
+            _dock(
+              width: box.maxWidth < 1200 ? 250 : 288,
+              child: ListenableBuilder(
+                listenable: s,
+                builder: (context, _) => _inspector(),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+        ),
+      ),
+      _toolbar(),
+      Expanded(
+        flex: 38,
+        child: Timeline(s, view, phone: false, onTransition: _transition),
+      ),
+    ],
+  );
+
+  Widget _dock({required double width, required Widget child}) => Container(
+    width: width,
+    clipBehavior: ui.Clip.antiAlias,
+    decoration: BoxDecoration(
+      color: C.panel,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: child,
+  );
+
+  Widget _scroll(String name, Widget child, {Widget? under}) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
+        child: Text(
+          name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: heading,
+        ),
+      ),
+      ?under,
+      Expanded(
+        child: SingleChildScrollView(
+          key: PageStorageKey(name),
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: child,
+        ),
+      ),
+    ],
+  );
+
+  Widget _rail() => SizedBox(
+    width: 84,
+    child: SingleChildScrollView(
+      child: Column(
+        children: [
+          for (final e in _tools.entries)
+            _railItem(
+              e.key,
+              e.value,
+              e.key == tool,
+              () => setState(() => tool = e.key),
+            ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _railItem(
+    String icon,
+    String label,
+    bool on,
+    VoidCallback tap, {
+    double width = 76,
+  }) => Semantics(
+    selected: on,
+    button: true,
+    child: Material(
+      color: on ? C.raised : Colors.transparent,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: tap,
+        child: SizedBox(
+          width: width,
+          height: 54,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Ico(icon, color: on ? C.accent : C.text),
+              const SizedBox(height: 6),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w500,
+                  color: on ? C.accent : C.quiet,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+
+  String _nameOf(Clip c) => c.text != null
+      ? 'Text'
+      : c.shape != null
+      ? title(c.shape!['shape'])
+      : s.assetOf(c)?.name ?? 'Clip';
+
+  Widget _inspector() {
+    final c = s.clip;
+    if (c == null) return _scroll('Project', ProjectPanel(s));
+    final tabs = sectionsFor(s, c);
+    final kind = '${c.content['type']}${s.trackOf(c).kind}';
+    final last = _tabs[kind];
+    final now = tabs.containsKey(last) ? last! : tabs.keys.first;
+    return _scroll(
+      _nameOf(c),
+      Section(s, c, now, key: ValueKey('${c.id}$now')),
+      under: tabs.length < 2
+          ? null
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+              child: Wrap(
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  for (final e in tabs.entries)
+                    _chip(
+                      e.value,
+                      e.key == now,
+                      () => setState(() => _tabs[kind] = e.key),
+                    ),
+                ],
+              ),
+            ),
+    );
+  }
+
+  Widget _chip(String label, bool on, VoidCallback tap) => Semantics(
+    selected: on,
+    button: true,
+    child: Material(
+      color: on ? C.raised : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: tap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: on ? C.text : C.quiet,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _toolbar() => ListenableBuilder(
+    listenable: Listenable.merge([s, view]),
+    builder: (context, _) {
+      final c = s.clip;
+      final main = c != null && s.trackOf(c).kind == 'main';
+      final moving = c != null && hasSpeed(s, c);
+      return SizedBox(
+        height: 44,
+        child: Row(
+          children: [
+            const SizedBox(width: 8),
+            IconBtn('undo', 'Undo (Ctrl+Z)', onTap: s.canUndo ? s.undo : null),
+            IconBtn(
+              'redo',
+              'Redo (Ctrl+Shift+Z)',
+              onTap: s.canRedo ? s.redo : null,
+            ),
+            Container(
+              width: 1,
+              height: 18,
+              color: C.line,
+              margin: const EdgeInsets.symmetric(horizontal: 6),
+            ),
+            IconBtn(
+              'split',
+              'Split at the playhead (S)',
+              onTap: s.isEmpty ? null : s.splitHere,
+            ),
+            IconBtn(
+              'trash',
+              'Delete (Del)',
+              onTap: c == null ? null : s.deleteSelected,
+            ),
+            IconBtn(
+              'copy',
+              'Duplicate (Ctrl+D)',
+              onTap: c == null ? null : _duplicate,
+            ),
+            IconBtn(
+              'freeze',
+              'Freeze this frame',
+              onTap: main && moving ? () => _freeze(c) : null,
+            ),
+            IconBtn(
+              'reverse',
+              'Reverse',
+              onTap: moving ? () => s.edit('reverse', {'clip': c.id}) : null,
+            ),
+            const Spacer(),
+            IconBtn(
+              'magnet',
+              view.snap ? 'Snapping is on' : 'Snapping is off',
+              color: view.snap ? C.accent : C.quiet,
+              onTap: () => view.update(() => view.snap = !view.snap),
+            ),
+            const Ico('search', size: 16, color: C.quiet),
+            SizedBox(
+              width: 150,
+              child: Slider(
+                value: _zoomValue,
+                semanticFormatterCallback: (v) => 'Zoom ${percent(v)}',
+                onChanged: (v) =>
+                    view.zoom(2 * math.pow(400, v) / view.perSecond, 200),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
+        ),
+      );
+    },
+  );
+
+  // The slider is logarithmic: 2 to 800 pixels a second.
+  double get _zoomValue =>
+      (math.log(view.perSecond / 2) / math.log(400)).clamp(0.0, 1.0);
+
+  void _freeze(Clip c) =>
+      s.edit('freeze', {'clip': c.id, 'at': s.playhead.value});
+
+  // ---- Phone ----
+
+  Widget _phoneBody(BoxConstraints box) {
+    final open = sheet != null;
+    return Column(
+      children: [
+        _bar(),
+        Expanded(
+          child: ColoredBox(
+            color: C.stage,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [Preview(s, _texture), PreviewNote(s)],
+            ),
+          ),
+        ),
+        ListenableBuilder(
+          listenable: s,
+          builder: (context, _) => SizedBox(
+            height: 52,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  Expanded(child: _clock()),
+                  ValueListenableBuilder(
+                    valueListenable: s.playing,
+                    builder: (context, on, _) => IconBtn(
+                      on ? 'pause' : 'play',
+                      on ? 'Pause' : 'Play',
+                      size: 48,
+                      iconSize: 22,
+                      onTap: s.togglePlay,
+                    ),
+                  ),
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        IconBtn(
+                          'undo',
+                          'Undo',
+                          size: 44,
+                          onTap: s.canUndo ? s.undo : null,
+                        ),
+                        IconBtn(
+                          'redo',
+                          'Redo',
+                          size: 44,
+                          onTap: s.canRedo ? s.redo : null,
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (open)
+          SizedBox(height: box.maxHeight * 0.44, child: _sheet())
+        else ...[
+          SizedBox(
+            height: box.maxHeight * 0.3,
+            child: Stack(
+              children: [
+                Timeline(s, view, phone: true, onTransition: _transition),
+                Positioned(
+                  right: 12,
+                  top: 40,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: C.text,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: IconBtn(
+                      'plus',
+                      'Add media',
+                      size: 44,
+                      color: C.onAccent,
+                      onTap: () => setState(() => sheet = 'media'),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          _phoneTools(),
+        ],
+      ],
+    );
+  }
+
+  Widget _phoneTools() => ListenableBuilder(
+    listenable: s,
+    builder: (context, _) {
+      final c = s.clip;
+      Widget item(String icon, String label, VoidCallback tap) =>
+          _railItem(icon, label, false, tap, width: 68);
+      VoidCallback go(String name) =>
+          () => setState(() => sheet = name);
+      final items = c == null
+          ? [
+              for (final e in _tools.entries)
+                if (e.key != 'media') item(e.key, e.value, go(e.key)),
+              item('crop', 'Canvas', go('project')),
+            ]
+          : [
+              item('back', 'Done', () => s.selected = null),
+              item('split', 'Split', s.splitHere),
+              for (final e in sectionsFor(s, c).entries)
+                item(_sectionIcon(e.key, c), e.value, go(e.key)),
+              if (!isSound(s, c)) ...[
+                item('filter', 'Filters', go('filter')),
+                item('effect', 'Effects', go('effect')),
+              ],
+              if (hasSpeed(s, c)) ...[
+                if (s.trackOf(c).kind == 'main')
+                  item('freeze', 'Freeze', () => _freeze(c)),
+                item(
+                  'reverse',
+                  'Reverse',
+                  () => s.edit('reverse', {'clip': c.id}),
+                ),
+              ],
+              item('copy', 'Duplicate', _duplicate),
+              item('trash', 'Delete', s.deleteSelected),
+            ];
+      return Container(
+        height: 68,
+        color: C.panel,
+        child: SingleChildScrollView(
+          key: ValueKey(c == null),
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+          child: Row(children: items),
+        ),
+      );
+    },
+  );
+
+  static String _sectionIcon(String name, Clip c) => switch (name) {
+    'style' => c.text != null ? 'text' : 'adjust',
+    'sound' => 'vol',
+    'speed' => 'speed',
+    'motion' => 'anim',
+    'crop' => 'crop',
+    'mask' => 'mask',
+    'chroma' => 'bg',
+    _ => 'adjust',
+  };
+
+  Widget _sheet() => ListenableBuilder(
+    listenable: s,
+    builder: (context, _) {
+      final name = sheet!;
+      final c = s.clip;
+      final sections = c == null ? const <String, String>{} : sectionsFor(s, c);
+      final label = _tools[name] ?? sections[name] ?? 'Canvas';
+      return Container(
+        decoration: const BoxDecoration(
+          color: C.panel,
+          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        ),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 10, 12, 0),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(label, style: heading.copyWith(fontSize: 17)),
+                  ),
+                  IconBtn(
+                    'check',
+                    'Done',
+                    size: 44,
+                    iconSize: 22,
+                    color: C.accent,
+                    onTap: () => setState(() => sheet = null),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: SingleChildScrollView(
+                key: ValueKey(name),
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
+                child: sections.containsKey(name)
+                    ? Section(s, c!, name)
+                    : _panel(s, _tools.containsKey(name) ? name : 'project'),
+              ),
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// What to know about the picture: nothing added yet, or why it cannot be drawn.
+class PreviewNote extends StatelessWidget {
+  const PreviewNote(this.s, {super.key});
+  final Session s;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([s, s.status]),
+    builder: (context, _) {
+      final e = s.status.value.errors.firstOrNull;
+      if (s.isEmpty) {
+        return const IgnorePointer(
+          child: Center(child: Text('Add a clip to begin', style: small)),
+        );
+      }
+      if (e == null) return const SizedBox();
+      return Align(
+        alignment: Alignment.topCenter,
+        child: Container(
+          margin: const EdgeInsets.all(20),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: C.raised,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            title(e),
+            style: const TextStyle(fontSize: 12, color: C.danger),
+          ),
+        ),
+      );
+    },
+  );
+}

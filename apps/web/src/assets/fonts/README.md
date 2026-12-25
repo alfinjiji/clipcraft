@@ -1,7 +1,0 @@
-# Bundled Noto Sans faces
-
-Unmodified Noto Sans Regular/Bold from the official [noto-fonts repository](https://github.com/notofonts/noto-fonts/tree/ffebf8c1ee449e544955a7e813c54f9b73848eac/hinted/ttf/NotoSans), immutable upstream commit `ffebf8c1ee449e544955a7e813c54f9b73848eac`. Copyright 2018 The Noto Project Authors. Both files are licensed under SIL Open Font License 1.1; [full copyright/license](OFL.txt) accompanies distribution. No font modification, rebranding, font-only sale or remote font service is introduced.
-
-Regular SHA-256: `b85c38ecea8a7cfb39c24e395a4007474fa5a4fc864f6ee33309eb4948d232d5` (569208 bytes). Bold SHA-256: `c976e4b1b99edc88775377fcc21692ca4bfa46b6d6ca6522bfda505b28ff9d6a` (575740 bytes). Saved styles refer to a stable face ID/hash; workers verify the downloaded local bundle bytes before loading. Assets are self-hosted, not fetched from upstream at runtime.
-
-M5 qualifies Latin/Latin-1 and a named common punctuation set, not every glyph or script in the upstream family. Each enabled character is checked against the actual cmap before rendering; unsupported characters produce actionable errors. Complex shaping, emoji, arbitrary font uploads and system fallback are unavailable. Fonts are rasterized off the UI thread with the same shared text layout for preview/export. A Chrome worker/main-thread owned-sample probe produced identical pixels/metrics before adoption; further native/container tests remain recorded in M5 status.

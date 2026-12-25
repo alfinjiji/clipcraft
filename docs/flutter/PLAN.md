@@ -1,0 +1,118 @@
+# ClipCraft fresh start: Flutter implementation plan
+
+Status: **approved and under way.** Personal use, offline, no accounts. Order of targets:
+Linux desktop, Android 10 with 6 GB RAM, other desktops, iOS, web.
+Design: https://claude.ai/artifact/Bm2yJtGtpvJjsNF1zeuDiP (private to the owner).
+
+## 1. What we are building
+
+A fast multi-track short-form video editor with the capabilities creators expect from
+the category CapCut belongs to. It is an **original product**: its own name, visual
+design, icons, layout details, effects, templates, fonts and music.
+
+We do not decompile the CapCut APK or copy its code, shaders, models, assets or screens.
+That material belongs to someone else, and shipping it risks store removal and legal
+claims. It would also help little: the hard parts are device-specific media plumbing
+that we need to own. References we do use: owner-described workflows, public help pages,
+platform documentation, and general editing conventions (timeline, trim handles, layers).
+
+## 2. Where it stands
+
+| Area | Works today | Not built yet |
+| --- | --- | --- |
+| Timeline | Multi-track, trim, split, move, snap, duplicate, freeze, reverse, speed curves, undo, autosave, templates, light copies of videos above 1080p | |
+| Picture | Scale, move, rotate, crop, flip, blend, 5 masks, key colour, people cut-out, person in view, steadying, 8 filters, 9 adjustments, blur, 11 effects, 10 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes, HDR input | Following objects, face retouching |
+| Text | 8 styles, fonts, outline, shadow, backing, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, reading aloud | Captions in Hindi, Malayalam and others the small speech model writes badly |
+| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over, beat markers, noise removal, natural pitch, 13 sound effects, listening before adding | A music library |
+| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps | HDR output |
+| Projects | Atomic saves with a backup, reopen, relink, recently deleted for 30 days, settings and storage | |
+| Platforms | Linux; Android 10 and newer, run so far only in an emulator | Windows, macOS, iOS, web |
+
+The design shows some of the unbuilt items. The app must not show a control before it works.
+
+**Not measured:** real graphics cards, phones, and audio output. The build machine has only
+a software renderer and no sound card, so section 5 is still a list of targets.
+
+## 3. Architecture
+
+Flutter draws the interface. Video frames never pass through Dart.
+
+```text
+app/     Flutter: home, editor, timeline, panels, export
+           | JSON commands and state (C interface)     ^ texture
+engine/  Rust: model, edits and undo, media (FFmpeg), GPU compositor (wgpu),
+         audio mixer, player, exporter, project files
+```
+
+| Decision | Reason |
+| --- | --- |
+| Rust engine | It parses untrusted media settings and project files; memory safety matters |
+| One wgpu renderer for preview and export | What you see is what you export |
+| FFmpeg on every native platform, using its wrappers for hardware codecs | One code path to test. Replaces the earlier idea of an adapter per platform |
+| Engine owns the project; Dart holds a snapshot | Two models would drift |
+| Time in integer flicks, snapped to frames | No rounding drift at any frame rate |
+| One JSON file per project, written atomically with a backup | Simple to inspect and recover |
+| Preview frames are copied through memory for now | Works on every driver. Sharing GPU memory is the next speed step |
+
+The Ubuntu package links to the system's FFmpeg, a GPL build that includes x264, and does not
+contain it. The APK contains an LGPL build without it.
+
+## 4. Order of work
+
+1. **Linux, first slice:** done, see section 2.
+2. **Android:** build, preview, file chooser and gallery done. Next: tests on the owner's
+   phone, then decoding with the phone's hardware. Today only encoding uses it.
+3. **Measure** on real hardware and fix what misses section 5: GPU-side colour conversion,
+   hardware decoding, shared textures.
+4. **Creator tools:** done, see section 2.
+5. **On-device AI:** done with small models: people (MediaPipe) and speech (Whisper base).
+6. Windows, macOS, iOS, then web with a declared subset.
+
+## 5. Performance budgets
+
+Targets, not measurements. Measurements on real devices will confirm or revise them.
+
+| Metric | Mid-range Android | Desktop with integrated GPU |
+| --- | --- | --- |
+| Preview, 2 x 1080p30 layers plus text and one effect | 30 fps, under 1% drops | 60 fps UI, under 1% drops |
+| Seek to visible frame, p95 | 150 ms | 80 ms |
+| Audio/video offset | under 40 ms | under 40 ms |
+| Export, same 1080p30 project | real time or faster | 2x real time or faster |
+| Cold start to project list | 2 s | 2 s |
+| Peak app memory while editing | 600 MB | 1.5 GB |
+
+Methods: zero-copy frames, bounded decoder pool, frame cache sized by device tier,
+proxies for 4K, preview resolution that adapts and says so, thermal back-off, and
+export always at original quality. Tests run on physical devices, not only emulators.
+
+## 6. Security and privacy
+
+In place:
+- No network code, accounts, analytics or uploads.
+- FFmpeg may open local files only, and playlist formats that point at other files are refused.
+- Picture sizes, sound length, project size, clip counts and all numbers have limits.
+- Project ids and export names cannot leave their folders.
+- A damaged project falls back to its backup; a failed or cancelled export leaves no file.
+- Source metadata, including location, is not copied to exports.
+- The Android app asks for one permission, the microphone, and only when a voice-over is first
+  recorded. It is left out of cloud backups.
+- Effects flash at most twice a second.
+- The models are fixed files checked by hash, built into the engine; none is downloaded by the app.
+- Damaged media and project files are run through the parsers with the `corrupt` example.
+
+To do: run FFmpeg in a separate low-privilege process.
+
+## 7. Testing
+
+See `AGENTS.md` for the commands. The engine tests check frame-exact decoding, colour
+through decode, render and export, that every look draws, edits and undo, saving and
+recovery, hostile input, and a full import-to-reopen journey. The app tests drive the real
+interface and engine at desktop, laptop and phone sizes.
+
+## 8. Main risks
+
+| Risk | Response |
+| --- | --- |
+| Memory-copied preview is too slow on the phone | Lower preview size adapts now; shared GPU textures next |
+| Hardware codecs behave differently by vendor | Each is opened before use, with software fallbacks |
+| Scope: CapCut reflects years of work by a large team | The order in section 4 |

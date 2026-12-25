@@ -1,0 +1,761 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'icons.dart';
+
+abstract final class C {
+  static const ink = Color(0xFF111318);
+  static const panel = Color(0xFF191C23);
+  static const raised = Color(0xFF232732);
+  static const line = Color(0xFF2E3340);
+  static const text = Color(0xFFF1F3F7);
+  static const quiet = Color(0xFFA3AAB8);
+  static const accent = Color(0xFFD6EE4E);
+  static const onAccent = Color(0xFF14170A);
+  static const stage = Color(0xFF0B0C10);
+  static const video = Color(0xFF4F78A8);
+  static const overlay = Color(0xFF8E68B4);
+  static const title = Color(0xFFD99A3D);
+  static const audio = Color(0xFF26796B);
+  static const danger = Color(0xFFFF8A7A);
+}
+
+const heading = TextStyle(
+  fontFamily: 'Space Grotesk',
+  fontWeight: FontWeight.w600,
+  fontSize: 16,
+  color: C.text,
+);
+const small = TextStyle(fontSize: 12, color: C.quiet);
+const digits = TextStyle(
+  fontFeatures: [FontFeature.tabularFigures()],
+  fontSize: 13,
+  color: C.quiet,
+);
+
+ThemeData theme() {
+  final base = ThemeData(
+    brightness: Brightness.dark,
+    fontFamily: 'Inter',
+    colorScheme: const ColorScheme.dark(
+      primary: C.accent,
+      onPrimary: C.onAccent,
+      surface: C.panel,
+      onSurface: C.text,
+      error: C.danger,
+      outline: C.line,
+    ),
+    scaffoldBackgroundColor: C.ink,
+    splashFactory: NoSplash.splashFactory,
+  );
+  const none = RoundedRectangleBorder(
+    borderRadius: BorderRadius.all(Radius.circular(12)),
+  );
+  return base.copyWith(
+    textTheme: base.textTheme.apply(bodyColor: C.text, displayColor: C.text),
+    dialogTheme: const DialogThemeData(backgroundColor: C.panel, shape: none),
+    popupMenuTheme: const PopupMenuThemeData(
+      color: C.raised,
+      shape: none,
+      textStyle: TextStyle(fontFamily: 'Inter', fontSize: 13, color: C.text),
+    ),
+    snackBarTheme: const SnackBarThemeData(
+      backgroundColor: C.raised,
+      behavior: SnackBarBehavior.floating,
+      shape: none,
+      contentTextStyle: TextStyle(
+        fontFamily: 'Inter',
+        fontSize: 13,
+        color: C.text,
+      ),
+    ),
+    tooltipTheme: const TooltipThemeData(
+      waitDuration: Duration(milliseconds: 500),
+      decoration: BoxDecoration(
+        color: C.raised,
+        borderRadius: BorderRadius.all(Radius.circular(6)),
+      ),
+      textStyle: TextStyle(fontFamily: 'Inter', fontSize: 12, color: C.text),
+    ),
+    sliderTheme: const SliderThemeData(
+      trackHeight: 4,
+      activeTrackColor: C.text,
+      inactiveTrackColor: C.line,
+      thumbColor: C.text,
+      overlayColor: Color(0x22F1F3F7),
+      thumbShape: RoundSliderThumbShape(enabledThumbRadius: 8, elevation: 0),
+      overlayShape: RoundSliderOverlayShape(overlayRadius: 16),
+    ),
+  );
+}
+
+class Ico extends StatelessWidget {
+  const Ico(this.name, {super.key, this.size = 18, this.color = C.text});
+  final String name;
+  final double size;
+  final Color color;
+  @override
+  Widget build(BuildContext context) =>
+      CustomPaint(size: Size.square(size), painter: _IcoPainter(name, color));
+}
+
+void drawIcon(Canvas canvas, String name, Offset at, double size, Color color) {
+  canvas.save();
+  canvas.translate(at.dx, at.dy);
+  canvas.scale(size / 24);
+  final solid = name == 'play';
+  canvas.drawPath(
+    iconPath(name),
+    Paint()
+      ..color = color
+      ..style = solid ? PaintingStyle.fill : PaintingStyle.stroke
+      ..strokeWidth = name == 'more' ? 3 : 1.7
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round,
+  );
+  canvas.restore();
+}
+
+class _IcoPainter extends CustomPainter {
+  _IcoPainter(this.name, this.color);
+  final String name;
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) =>
+      drawIcon(canvas, name, Offset.zero, size.width, color);
+  @override
+  bool shouldRepaint(_IcoPainter old) => old.name != name || old.color != color;
+}
+
+class Btn extends StatelessWidget {
+  const Btn(
+    this.label, {
+    super.key,
+    this.icon,
+    this.primary = false,
+    required this.onTap,
+    this.height = 36,
+  });
+  final String label;
+  final String? icon;
+  final bool primary;
+  final VoidCallback? onTap;
+  final double height;
+  @override
+  Widget build(BuildContext context) {
+    final ink = primary ? C.onAccent : C.text;
+    return Opacity(
+      opacity: onTap == null ? 0.4 : 1,
+      child: Material(
+        color: primary ? C.accent : C.raised,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(10),
+          side: BorderSide(color: primary ? C.accent : C.line),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Container(
+            height: height,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                if (icon != null) ...[
+                  Ico(icon!, size: 16, color: ink),
+                  const SizedBox(width: 8),
+                ],
+                Flexible(
+                  child: Text(
+                    label,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: ink,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class IconBtn extends StatelessWidget {
+  const IconBtn(
+    this.icon,
+    this.label, {
+    super.key,
+    required this.onTap,
+    this.color = C.text,
+    this.size = 36,
+    this.iconSize = 18,
+  });
+  final String icon, label;
+  final VoidCallback? onTap;
+  final Color color;
+  final double size, iconSize;
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: label,
+    child: Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: size,
+            child: Center(
+              child: Ico(
+                icon,
+                size: iconSize,
+                color: onTap == null ? color.withValues(alpha: 0.35) : color,
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Segmented choice. A null value in [items] order means nothing is chosen.
+class Seg<T> extends StatelessWidget {
+  const Seg(this.items, this.value, this.onChanged, {super.key});
+  final Map<T, String> items;
+  final T? value;
+  final ValueChanged<T>? onChanged;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(3),
+    decoration: BoxDecoration(
+      color: C.ink,
+      borderRadius: BorderRadius.circular(10),
+    ),
+    child: Row(
+      children: [
+        for (final e in items.entries)
+          Expanded(
+            child: Semantics(
+              selected: e.key == value,
+              child: Material(
+                color: e.key == value ? C.raised : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: onChanged == null ? null : () => onChanged!(e.key),
+                  child: Container(
+                    height: 32,
+                    alignment: Alignment.center,
+                    child: Text(
+                      e.value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: e.key == value ? C.text : C.quiet,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+}
+
+/// A labelled slider. Double-click the value to reset it.
+class Dial extends StatefulWidget {
+  const Dial(
+    this.label, {
+    super.key,
+    required this.value,
+    required this.min,
+    required this.max,
+    required this.show,
+    required this.onChanged,
+    required this.group,
+    this.reset,
+    this.keyed,
+    this.onKey,
+  });
+  final String label;
+  final double value, min, max;
+  final String Function(double) show;
+
+  /// Receives the value and the undo group of the drag.
+  final void Function(double, String) onChanged;
+  final String Function() group;
+  final double? reset;
+
+  /// Null hides the keyframe button; true when a keyframe is under the playhead.
+  final bool? keyed;
+  final VoidCallback? onKey;
+  @override
+  State<Dial> createState() => _DialState();
+}
+
+class _DialState extends State<Dial> {
+  String? _group;
+  @override
+  Widget build(BuildContext context) {
+    final w = widget;
+    return Column(
+      children: [
+        SizedBox(
+          height: 28,
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  w.label,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+              if (w.keyed != null)
+                IconBtn(
+                  'key',
+                  w.keyed!
+                      ? 'Remove ${w.label} keyframe'
+                      : 'Add ${w.label} keyframe',
+                  onTap: w.onKey,
+                  size: 28,
+                  iconSize: 14,
+                  color: w.keyed! ? C.accent : C.quiet,
+                ),
+              Tooltip(
+                message: w.reset == null ? '' : 'Double-click to reset',
+                child: GestureDetector(
+                  onDoubleTap: w.reset == null
+                      ? null
+                      : () => w.onChanged(w.reset!, w.group()),
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 48),
+                    alignment: Alignment.centerRight,
+                    child: Text(w.show(w.value), style: digits),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: 28,
+          child: Slider(
+            value: w.value.clamp(w.min, w.max),
+            min: w.min,
+            max: w.max,
+            semanticFormatterCallback: w.show,
+            onChangeStart: (_) => _group = w.group(),
+            // Keyboard changes arrive without a drag start.
+            onChanged: (v) => w.onChanged(v, _group ?? w.group()),
+            onChangeEnd: (_) => _group = null,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+String percent(double v) => '${(v * 100).round()}%';
+
+class Tile extends StatelessWidget {
+  const Tile({
+    super.key,
+    required this.label,
+    required this.child,
+    required this.onTap,
+    this.selected = false,
+    this.aspect = 1.6,
+    this.named = true,
+  });
+
+  /// Whether the label is also written below.
+  final bool named;
+  final String label;
+  final Widget child;
+  final VoidCallback? onTap;
+  final bool selected;
+  final double aspect;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    selected: selected,
+    label: label,
+    excludeSemantics: true,
+    onTap: onTap,
+    child: GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          AspectRatio(
+            aspectRatio: aspect,
+            child: Container(
+              foregroundDecoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(10),
+                border: selected ? Border.all(color: C.accent, width: 2) : null,
+              ),
+              child: Material(
+                color: C.raised,
+                borderRadius: BorderRadius.circular(10),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onTap,
+                  child: SizedBox.expand(child: child),
+                ),
+              ),
+            ),
+          ),
+          if (named) ...[
+            const SizedBox(height: 6),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+                color: selected ? C.text : C.quiet,
+              ),
+            ),
+          ],
+        ],
+      ),
+    ),
+  );
+}
+
+class TileGrid extends StatelessWidget {
+  const TileGrid(this.children, {super.key, this.width = 118, this.most = 8});
+  final List<Widget> children;
+  final int most;
+  final double width;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, box) {
+      final n = (box.maxWidth / width).round().clamp(2, most);
+      final w = (box.maxWidth - 12 * (n - 1)) / n;
+      return Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        children: [
+          for (final c in children)
+            SizedBox(width: w.floorToDouble(), child: c),
+        ],
+      );
+    },
+  );
+}
+
+const swatches = [
+  Color(0xFFFFFFFF),
+  Color(0xFF14170A),
+  Color(0xFFD6EE4E),
+  Color(0xFFF2B84B),
+  Color(0xFFE9738A),
+  Color(0xFFA9D8EA),
+  Color(0xFF2B1B3D),
+  Color(0xFF35B56A),
+];
+
+List<double> rgba(Color c) => [c.r, c.g, c.b, c.a];
+Color fromRgba(List v) => Color.from(
+  alpha: v.length > 3 ? (v[3] as num).toDouble() : 1,
+  red: (v[0] as num).toDouble(),
+  green: (v[1] as num).toDouble(),
+  blue: (v[2] as num).toDouble(),
+);
+
+/// Swatches plus a hexadecimal field for any other colour.
+class ColorRow extends StatelessWidget {
+  const ColorRow(this.label, this.value, this.onChanged, {super.key});
+  final String label;
+  final Color value;
+  final ValueChanged<Color> onChanged;
+
+  static String hex(Color c) =>
+      (c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Label(label),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final c in swatches)
+            Semantics(
+              button: true,
+              label: 'Colour ${hex(c)}',
+              child: InkWell(
+                onTap: () => onChanged(c),
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(
+                    color: c,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      width: 2,
+                      color: hex(c) == hex(value) && value.a > 0
+                          ? C.accent
+                          : C.line,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          SizedBox(
+            width: 92,
+            height: 30,
+            child: Field(hex(value), (v) {
+              final n = int.tryParse(v.replaceAll('#', ''), radix: 16);
+              if (n != null && v.replaceAll('#', '').length == 6) {
+                onChanged(Color(0xFF000000 | n));
+              }
+            }, label: '$label, hexadecimal'),
+          ),
+        ],
+      ),
+    ],
+  );
+}
+
+class Label extends StatelessWidget {
+  const Label(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(bottom: 6),
+    child: Text(text, style: small),
+  );
+}
+
+/// Text field that follows outside changes and reports when editing ends.
+class Field extends StatefulWidget {
+  const Field(
+    this.value,
+    this.onDone, {
+    super.key,
+    required this.label,
+    this.onChanged,
+    this.lines = 1,
+    this.hint,
+  });
+  final String value, label;
+  final String? hint;
+  final ValueChanged<String> onDone;
+  final ValueChanged<String>? onChanged;
+  final int lines;
+  @override
+  State<Field> createState() => _FieldState();
+}
+
+class _FieldState extends State<Field> {
+  late final _text = TextEditingController(text: widget.value);
+  final _focus = FocusNode();
+  @override
+  void initState() {
+    super.initState();
+    _focus.addListener(() {
+      if (!_focus.hasFocus && _text.text != widget.value) {
+        widget.onDone(_text.text);
+        // A refused value falls back to the real one.
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.onChanged == null) _text.text = widget.value;
+        });
+      }
+    });
+  }
+
+  @override
+  void didUpdateWidget(Field old) {
+    super.didUpdateWidget(old);
+    if (old.value != widget.value && _text.text != widget.value) {
+      _text.text = widget.value;
+    }
+  }
+
+  @override
+  void dispose() {
+    _text.dispose();
+    _focus.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: widget.label,
+    child: TextField(
+      controller: _text,
+      focusNode: _focus,
+      minLines: widget.lines,
+      maxLines: widget.lines,
+      style: const TextStyle(fontSize: 13),
+      onChanged: widget.onChanged,
+      onSubmitted: widget.lines == 1 ? (_) => _focus.unfocus() : null,
+      decoration: InputDecoration(
+        isDense: true,
+        hintText: widget.hint,
+        hintStyle: const TextStyle(color: C.quiet),
+        filled: true,
+        fillColor: C.ink,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 9),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: C.line),
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(8),
+          borderSide: const BorderSide(color: C.accent),
+        ),
+      ),
+    ),
+  );
+}
+
+class Pick extends StatelessWidget {
+  const Pick(this.label, this.items, this.value, this.onChanged, {super.key});
+  final String label, value;
+  final List<String> items;
+  final ValueChanged<String> onChanged;
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Label(label),
+      PopupMenuButton<String>(
+        tooltip: label,
+        initialValue: value,
+        constraints: const BoxConstraints(maxHeight: 360, minWidth: 180),
+        onSelected: onChanged,
+        itemBuilder: (_) => [
+          for (final i in items)
+            PopupMenuItem(value: i, height: 36, child: Text(title(i))),
+        ],
+        child: Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: C.ink,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: C.line),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title(value),
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ),
+              const Ico('down', size: 16, color: C.quiet),
+            ],
+          ),
+        ),
+      ),
+    ],
+  );
+}
+
+/// Engine names to interface names.
+String title(String id) => switch (id) {
+  'fade_black' => 'Dip to black',
+  'fade_white' => 'Dip to white',
+  'rgb_split' => 'Colour split',
+  'scanlines' => 'Scan lines',
+  'posterize' => 'Posterise',
+  'edges' => 'Outline',
+  'none' => 'None',
+  _ when id.isEmpty => id,
+  _ => id[0].toUpperCase() + id.substring(1).replaceAll('_', ' '),
+};
+
+Widget look(String name) => Image.asset(
+  'assets/looks/$name.png',
+  fit: BoxFit.cover,
+  excludeFromSemantics: true,
+);
+
+class Empty extends StatelessWidget {
+  const Empty(this.text, {super.key});
+  final String text;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 8),
+    child: Text(text, style: small.copyWith(height: 1.5, fontSize: 13)),
+  );
+}
+
+/// True while the user is typing, so single-key shortcuts stay out of the way.
+bool get isTyping =>
+    FocusManager.instance.primaryFocus?.context
+        ?.findAncestorWidgetOfExactType<EditableText>() !=
+    null;
+
+bool get primaryModifier =>
+    HardwareKeyboard.instance.isControlPressed ||
+    HardwareKeyboard.instance.isMetaPressed;
+
+/// Asks for a name. Null if the user changed their mind.
+Future<String?> askName(
+  BuildContext context,
+  String title, {
+  required String action,
+  required String label,
+  String name = '',
+}) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(title, style: heading),
+      content: SizedBox(
+        width: 320,
+        child: Field(name, (_) {}, label: label, onChanged: (v) => name = v),
+      ),
+      actions: [
+        Btn('Cancel', onTap: () => Navigator.pop(context, false)),
+        Btn(action, primary: true, onTap: () => Navigator.pop(context, true)),
+      ],
+    ),
+  );
+  name = name.trim();
+  return ok == true && name.isNotEmpty ? name : null;
+}
+
+/// A labelled switch.
+Widget toggle(String label, bool value, ValueChanged<bool> onChanged) =>
+    MergeSemantics(
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+          Switch(
+            value: value,
+            activeThumbColor: C.onAccent,
+            activeTrackColor: C.accent,
+            onChanged: onChanged,
+          ),
+        ],
+      ),
+    );

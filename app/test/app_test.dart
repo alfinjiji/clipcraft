@@ -1,0 +1,371 @@
+// Drives the real interface and the real engine together.
+// Build the engine first: cargo build --release --lib (in ../engine).
+import 'dart:io';
+
+import 'package:clipcraft/engine.dart';
+import 'package:clipcraft/main.dart';
+import 'package:clipcraft/panels.dart';
+import 'package:clipcraft/session.dart';
+import 'package:clipcraft/ui.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart' hide Clip;
+
+late Session s;
+final dir = Directory.systemTemp.createTempSync('clipcraft_test');
+
+Future<void> pump(WidgetTester t) async {
+  s.poll();
+  await t.pump();
+  await t.pump(const Duration(milliseconds: 400));
+}
+
+Future<void> tapOn(WidgetTester t, Finder f) async {
+  await t.ensureVisible(f.first);
+  await t.pump();
+  await t.tap(f.first);
+  await pump(t);
+}
+
+Finder tip(String label) => find.byTooltip(label);
+
+Future<void> start(WidgetTester t, Size size) async {
+  t.view
+    ..physicalSize = size
+    ..devicePixelRatio = 1;
+  addTearDown(t.view.reset);
+  if (s.isOpen) s.close();
+  await t.pumpWidget(App(s));
+  await pump(t);
+}
+
+/// Waits, in real time, for background work in the engine.
+Future<void> until(WidgetTester t, bool Function() done) async {
+  for (var i = 0; !done(); i++) {
+    expect(i < 300, isTrue, reason: 'the engine did not answer');
+    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
+    await pump(t);
+  }
+}
+
+Future<void> importClips(WidgetTester t) async {
+  s.import([
+    for (final n in ['one', 'two']) '${dir.path}/$n.mp4',
+  ], addToTimeline: true);
+  await until(t, () => s.tracks.first.clips.length == 2);
+}
+
+void main() {
+  setUpAll(() {
+    for (final (name, color) in [('one', 'red'), ('two', 'blue')]) {
+      final r = Process.runSync('ffmpeg', [
+        '-v',
+        'error',
+        '-f',
+        'lavfi',
+        '-i',
+        'color=$color:s=320x180:r=30:d=2', //
+        '-f', 'lavfi', '-i', 'sine=d=2', '-pix_fmt', 'yuv420p', '-shortest',
+        '${dir.path}/$name.mp4',
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+    }
+    s = Session(
+      NativeEngine(
+        '${dir.path}/data',
+        '${dir.path}/cache',
+        library: File('../engine/target/release/libclipcraft_engine.so')
+            .absolute
+            .path,
+      ),
+    );
+  });
+  tearDownAll(() {
+    s.dispose();
+    dir.deleteSync(recursive: true);
+  });
+
+  for (final (name, size) in [
+    ('desktop', const Size(1440, 900)),
+    ('small laptop', const Size(1100, 660)),
+    ('phone', const Size(360, 740)),
+  ]) {
+    final phone = name == 'phone';
+    testWidgets('$name: every panel opens without layout errors', (t) async {
+      await start(t, size);
+      await tapOn(t, find.text('Start empty'));
+      expect(s.isOpen, isTrue);
+      Future<void> tour() async {
+        for (final tool in [
+          'Audio',
+          'Text',
+          'Captions',
+          'Stickers',
+          'Transitions',
+          'Effects',
+          'Filters',
+        ]) {
+          await tapOn(t, find.text(tool));
+          if (phone) await tapOn(t, tip('Done'));
+        }
+      }
+
+      await tour();
+      await importClips(t);
+      s.selected = null;
+      await pump(t);
+      await tour();
+      s.edit('add_text', {
+        'at': 0,
+        'style': {'text': 'Hi'},
+      });
+      final text = s.selected!;
+      s.edit('add_shape', {
+        'at': 0,
+        'shape': 'star',
+        'color': [1, 1, 1, 1],
+      });
+      for (final id in [text, s.selected!, s.tracks.first.clips.first.id]) {
+        s.selected = id;
+        await pump(t);
+        for (final label in sectionsFor(s, s.clip!).values) {
+          await tapOn(t, find.text(label));
+          if (phone) await tapOn(t, tip('Done'));
+        }
+      }
+      await tapOn(t, find.text('Export'));
+      expect(find.text('Resolution'), findsOneWidget);
+      await tapOn(t, tip('Close'));
+    });
+  }
+
+  testWidgets('desktop: shortcuts edit, and typing does not trigger them', (
+    t,
+  ) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.seek(flicks);
+    s.selected = null;
+    await t.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await pump(t);
+    expect(s.tracks.first.clips.length, 3);
+    await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyZ);
+    await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await pump(t);
+    expect(s.tracks.first.clips.length, 2);
+    await t.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    expect(s.playhead.value, flicks + s.frame);
+
+    s.edit('add_text', {
+      'at': 0,
+      'style': {'text': 'Hi'},
+    });
+    await pump(t);
+    final field = find.byType(TextField).first;
+    await t.tap(field);
+    await pump(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.backspace);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyS);
+    expect(
+      s.clips.length,
+      3,
+      reason: 'the clip was deleted or split while typing',
+    );
+    await t.enterText(field, 'Hello');
+    await pump(t);
+    expect(s.clip!.text!['text'], 'Hello');
+  });
+
+  testWidgets('desktop: a slider drag is one undo step and keyframes follow', (
+    t,
+  ) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = s.tracks.first.clips.first.id;
+    s.seek(0);
+    await pump(t);
+    final slider = find.descendant(
+      of: find.ancestor(of: find.text('Scale'), matching: find.byType(Dial)),
+      matching: find.byType(Slider),
+    );
+    final before = s.clip!.prop('scale');
+    await t.timedDrag(
+      slider,
+      const Offset(60, 0),
+      const Duration(milliseconds: 300),
+    );
+    await pump(t);
+    expect(s.clip!.prop('scale'), isNot(before));
+    s.undo();
+    expect(s.clip!.prop('scale'), before);
+
+    s.toggleKey(s.clip!, 'scale');
+    s.seek(flicks);
+    s.setProp(s.clip!, 'scale', 2.0);
+    expect(s.clip!.keys('scale').length, 2);
+    expect(s.clip!.propAt('scale', flicks ~/ 2), closeTo(1.5, 0.01));
+  });
+
+  testWidgets('phone: speed curve, clean sound and beats from the sheets', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Speed'));
+    final whole = s.clip!.duration;
+    await tapOn(t, find.text('Curve'));
+    expect(s.clip!.curve, speedCurves.values.first);
+    final box = t.getRect(find.byType(CurveEditor));
+    await t.timedDragFrom(
+      Offset(box.left + 14, box.top + 75 - 61 * 0.398),
+      const Offset(0, 40),
+      const Duration(milliseconds: 300),
+    );
+    await pump(t);
+    expect(s.clip!.curve.first.$2, lessThan(1.2));
+    final points = s.clip!.curve.length;
+    await t.tapAt(Offset(box.left + 80, box.top + 120));
+    await t.pump(const Duration(milliseconds: 400));
+    expect(s.clip!.curve.length, points + 1);
+    await tapOn(t, find.text('Remove point'));
+    expect(s.clip!.curve.length, points);
+    await t.ensureVisible(find.text('Keep the natural pitch'));
+    await tapOn(t, find.text('Steady'));
+    // Every separate edit rounds to whole frames, which count more at high speed.
+    expect((s.clip!.duration - whole).abs(), lessThan(8 * s.frame));
+    await tapOn(t, tip('Done'));
+
+    await tapOn(t, find.text('Sound'));
+    await tapOn(
+      t,
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Remove background noise'),
+          matching: find.byType(Row),
+        ),
+        matching: find.byType(Switch),
+      ),
+    );
+    expect(s.clip!.props['denoise'], isTrue);
+    // A steady tone has no beat, and the button comes back.
+    await until(t, () => !s.preparing.value);
+    s.edit('beats', {
+      'clip': s.clip!.id,
+      'beats': [flicks ~/ 2, flicks],
+    });
+    await pump(t);
+    await tapOn(t, find.text('Remove beat marks'));
+    expect(s.clip!.beats, isEmpty);
+    await tapOn(t, find.text('Mark beats'));
+    await until(t, () => !s.findingBeats.value);
+  });
+
+  testWidgets('phone: stickers move, sounds and people tools work', (t) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Stickers'));
+    await tapOn(t, find.text('Emoji'));
+    await tapOn(t, find.byTooltip('Movement'));
+    await tapOn(t, find.text('Swing').last);
+    await tapOn(t, find.text('😀'));
+    expect(s.clip!.text!['text'], '😀');
+    expect(s.clip!.props['anim_loop'], 'swing');
+    await tapOn(t, tip('Done'));
+
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Audio'));
+    await tapOn(t, find.text('Effects').last);
+    final before = s.clips.length;
+    await tapOn(t, tip('Add Whoosh'));
+    await until(t, () => s.clips.length > before);
+    expect(isSound(s, s.clip!), isTrue);
+    await tapOn(t, tip('Done'));
+
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Background'));
+    await tapOn(
+      t,
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Keep only people'),
+          matching: find.byType(Row),
+        ),
+        matching: find.byType(Switch),
+      ),
+    );
+    expect(s.clip!.props['cutout'], isTrue);
+    await tapOn(t, tip('Done'));
+    await tapOn(t, find.text('Picture'));
+    await tapOn(t, find.text('Keep the person in view'));
+    await until(t, () => !s.findingSubject.value);
+    // The test pictures hold nobody, so nothing was changed.
+    expect(s.clip!.keys('x'), isEmpty);
+  });
+
+  testWidgets('templates, settings and recently deleted', (t) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Quick cuts'));
+    expect(find.text('Choose files').last, findsOneWidget);
+    await tapOn(t, find.text('Cancel'));
+    final all = s.run('templates') as List;
+    s.useTemplate(all.first['id'], 'Mine', ['${dir.path}/one.mp4']);
+    await until(t, () => s.isOpen);
+    expect(s.name, 'Mine');
+    expect(s.tracks.first.clips.length, 8);
+    s.run('save_template', {'name': 'My look'});
+    await tapOn(t, tip('Back to projects'));
+    await tapOn(t, find.text('My look'));
+    await tapOn(t, find.text('Cancel'));
+    await tapOn(t, tip('Delete My look'));
+    await tapOn(t, find.text('Delete template'));
+    expect(find.text('My look'), findsNothing);
+
+    await tapOn(t, tip('Settings'));
+    await tapOn(t, find.text('360p'));
+    expect(s.previewQuality.value, 360);
+    await tapOn(t, find.text('Clear previews and light copies'));
+    await tapOn(t, find.text('Close'));
+    s.setQuality(0);
+
+    await tapOn(t, tip('Delete Mine'));
+    await tapOn(t, find.text('Delete project'));
+    expect(find.text('Mine'), findsNothing);
+    await tapOn(t, find.text('Recently deleted'));
+    await tapOn(t, find.text('Restore'));
+    await tapOn(t, find.text('Close'));
+    expect(find.text('Mine'), findsOneWidget);
+    await tapOn(t, tip('Delete Mine'));
+    await tapOn(t, find.text('Delete project'));
+    await tapOn(t, find.text('Recently deleted'));
+    await tapOn(t, find.text('Delete for good'));
+    await tapOn(t, find.text('Really delete?'));
+    expect(s.run('deleted'), isEmpty);
+    await tapOn(t, find.text('Close'));
+  });
+
+  testWidgets('a project reopens as it was and can be deleted', (t) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    final name = s.name, saved = s.project.toString();
+    await tapOn(t, tip('Back to projects'));
+    expect(s.isOpen, isFalse);
+    await tapOn(t, find.text(name));
+    expect(s.project.toString(), saved);
+    await tapOn(t, tip('Back to projects'));
+    await tapOn(t, tip('Delete $name'));
+    await tapOn(t, find.text('Delete project'));
+    expect(find.text(name), findsNothing);
+  });
+}

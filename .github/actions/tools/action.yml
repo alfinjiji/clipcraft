@@ -1,0 +1,43 @@
+name: Build tools
+description: Flutter, Rust and what one system needs, at the versions ClipCraft is built with
+inputs:
+  system:
+    description: linux or android
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Flutter and Rust
+      shell: bash
+      run: |
+        git clone --depth 1 -b 3.50.4 https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
+        echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
+        rustup toolchain install 1.97.0 --profile minimal --target aarch64-linux-android
+        rustup default 1.97.0
+    - uses: actions/cache@v4
+      with:
+        path: engine/models/speech.bin
+        key: speech-${{ hashFiles('engine/models/fetch.sh') }}
+    - name: Speech model
+      shell: bash
+      run: engine/models/fetch.sh
+    - name: System packages
+      if: inputs.system == 'linux'
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev \
+          libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev \
+          libswscale-dev libswresample-dev ffmpeg mesa-vulkan-drivers fonts-noto-color-emoji espeak-ng
+    - uses: actions/setup-java@v4
+      if: inputs.system == 'android'
+      with:
+        distribution: temurin
+        java-version: 21
+    - name: Android NDK
+      if: inputs.system == 'android'
+      shell: bash
+      run: |
+        command -v ninja || sudo apt-get install -y ninja-build
+        { yes || true; } 2> /dev/null | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+        echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"

@@ -1,0 +1,562 @@
+//! GPU compositor. Preview and export both call `Renderer::render`; only the output
+//! size differs.
+
+use crate::media::{FramePool, Image, Pending};
+use crate::model::*;
+use crate::raster::Raster;
+use bytemuck::{Pod, Zeroable};
+use std::collections::HashMap;
+use std::sync::Arc;
+use wgpu::util::DeviceExt;
+
+type Res<T> = Result<T, String>;
+const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub data: Vec<u8>,
+}
+
+/// Where a clip landed, normalised to the canvas, for on-canvas handles.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct Bounds {
+    pub id: String,
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    pub rotation: f32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct LayerUniform {
+    canvas: [f32; 4],
+    rect: [f32; 4],
+    rot: [f32; 4],
+    flip: [f32; 4],
+    crop: [f32; 4],
+    adj0: [f32; 4],
+    adj1: [f32; 4],
+    adj2: [f32; 4],
+    mask: [f32; 4],
+    key: [f32; 4],
+    look: [f32; 4],
+}
+
+/// What one track shows at an instant.
+pub struct Shown<'a> {
+    pub clip: &'a Clip,
+    pub outgoing: Option<&'a Clip>,
+    /// Transition name, length and progress while `outgoing` is set.
+    pub transition: Option<(&'a str, f32)>,
+}
+
+pub fn shown_at(track: &Track, t: Time) -> Option<Shown<'_>> {
+    for (i, c) in track.clips.iter().enumerate() {
+        if let Some(tr) = c.transition.as_ref().filter(|_| i > 0) {
+            let from = c.start - tr.duration / 2;
+            if t >= from && t < from + tr.duration {
+                let p = (t - from) as f32 / tr.duration as f32;
+                return Some(Shown { clip: c, outgoing: Some(&track.clips[i - 1]), transition: Some((&tr.kind, p)) });
+            }
+        }
+    }
+    track.clips.iter().find(|c| c.start <= t && t < c.end()).map(|clip| Shown { clip, outgoing: None, transition: None })
+}
+
+/// Props at `t` including keyframes, entrance/exit animation and motion effects.
+pub fn animated(c: &Clip, t: Time) -> Props {
+    let mut p = c.props_at(t.clamp(c.start, c.end()));
+    let mut apply = |kind: &str, e: f32, dir: f32| {
+        // `e` runs from 1 (hidden) to 0 (settled).
+        match kind {
+            "fade" => p.opacity *= 1.0 - e,
+            "slide_left" => p.x += e * 1.2 * dir,
+            "slide_right" => p.x -= e * 1.2 * dir,
+            "slide_up" => p.y += e * 1.2 * dir,
+            "slide_down" => p.y -= e * 1.2 * dir,
+            "zoom" => {
+                p.scale *= 1.0 - 0.7 * e;
+                p.opacity *= 1.0 - e;
+            }
+            "pop" => {
+                let q = 1.0 - e;
+                p.scale *= (q + (q * std::f32::consts::PI).sin() * 0.25).max(0.01);
+            }
+            "spin" => {
+                p.rotation += e * 180.0;
+                p.scale *= (1.0 - e).max(0.01);
+            }
+            _ => {}
+        }
+    };
+    let rel = t - c.start;
+    let left = c.end() - t;
+    let eased = |x: Time, len: Time| {
+        let q = 1.0 - (x as f32 / len as f32).clamp(0.0, 1.0);
+        q * q * q
+    };
+    let (ain, aout) = (c.props.anim_in_time.min(c.duration), c.props.anim_out_time.min(c.duration));
+    if ain > 0 && rel < ain {
+        apply(&c.props.anim_in, eased(rel, ain), 1.0);
+    }
+    if aout > 0 && left < aout {
+        apply(&c.props.anim_out, eased(left, aout), -1.0);
+    }
+    let s = seconds(rel) as f32;
+    let wave = |per_second: f32| (s * per_second * std::f32::consts::TAU).sin();
+    match p.anim_loop.as_str() {
+        "breathe" => p.scale *= 1.0 + 0.08 * wave(0.8),
+        "bounce" => p.y -= 0.06 * wave(0.7).abs(),
+        "float" => {
+            p.x += 0.012 * wave(0.23);
+            p.y += 0.02 * wave(0.4);
+        }
+        "wiggle" => p.rotation += 7.0 * wave(2.2),
+        "swing" => p.rotation += 14.0 * wave(0.6),
+        "spin" => p.rotation += (s * 120.0) % 360.0,
+        _ => {}
+    }
+    let k = p.effect_amount;
+    match p.effect.as_str() {
+        "shake" => {
+            p.x += k * 0.05 * ((s * 37.0).sin() + (s * 61.0).cos() * 0.6);
+            p.y += k * 0.05 * ((s * 43.0).cos() + (s * 71.0).sin() * 0.6);
+            p.rotation += k * 3.0 * (s * 29.0).sin();
+        }
+        "pulse" => p.scale *= 1.0 + k * 0.25 * (1.0 - (s * 2.0).fract()).powi(3),
+        _ => {}
+    }
+    p
+}
+
+fn index(set: &[&str], v: &str) -> f32 {
+    set.iter().position(|s| *s == v).unwrap_or(0) as f32
+}
+
+struct Upload {
+    image: u64,
+    used: u64,
+    size: (u32, u32),
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+}
+
+pub struct Renderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pub adapter: String,
+    pub software: bool,
+    sampler: wgpu::Sampler,
+    layout2: wgpu::BindGroupLayout,
+    layout4: wgpu::BindGroupLayout,
+    layout_layer: wgpu::BindGroupLayout,
+    layer: wgpu::RenderPipeline,
+    blur: wgpu::RenderPipeline,
+    comp: wgpu::RenderPipeline,
+    raster: Raster,
+    uploads: HashMap<String, Upload>,
+    targets: Vec<wgpu::TextureView>,
+    out: Option<(wgpu::Buffer, u32)>,
+    output: Vec<wgpu::Texture>,
+    size: (u32, u32),
+    tick: u64,
+    max_side: u32,
+    pub bounds: Vec<Bounds>,
+}
+
+struct Draw<'a> {
+    clip: &'a Clip,
+    props: Props,
+    source: Source,
+    people: Option<Image>,
+    /// Shape of the picture, and the steadied view of it.
+    look: (f32, [f32; 4]),
+}
+enum Source {
+    Pending(Pending, f32, f32),
+    Ready(Arc<Image>, f32, f32),
+}
+
+impl Renderer {
+    pub fn new() -> Res<Self> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("no usable graphics driver: {e}"))?;
+        let info = adapter.get_info();
+        // Nothing here needs compute, so OpenGL ES 3.0 phones work too.
+        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+        let max_side = limits.max_texture_dimension_2d;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("clipcraft"),
+            required_limits: limits,
+            ..Default::default()
+        }))
+        .map_err(|e| format!("graphics driver error: {e}"))?;
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: None,
+            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
+        });
+        let tex = |binding| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Texture {
+                sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                view_dimension: wgpu::TextureViewDimension::D2,
+                multisampled: false,
+            },
+            count: None,
+        };
+        let head = [
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                count: None,
+            },
+        ];
+        let bgl = |extra: &[wgpu::BindGroupLayoutEntry]| {
+            device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: None,
+                entries: &[&head[..], extra].concat(),
+            })
+        };
+        let layout2 = bgl(&[tex(2)]);
+        let layout4 = bgl(&[tex(2), tex(3), tex(4)]);
+        let layout_layer = bgl(&[tex(2), tex(5)]);
+        let pipe = |entry: &str, l: &wgpu::BindGroupLayout| {
+            let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: None,
+                bind_group_layouts: &[Some(l)],
+                immediate_size: 0,
+            });
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(entry),
+                layout: Some(&pl),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(FORMAT.into())],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        });
+        Ok(Renderer {
+            layer: pipe("fs_layer", &layout_layer),
+            blur: pipe("fs_blur", &layout2),
+            comp: pipe("fs_comp", &layout4),
+            adapter: format!("{} ({:?})", info.name, info.backend),
+            software: info.device_type == wgpu::DeviceType::Cpu,
+            device, queue, sampler, layout2, layout4, layout_layer,
+            raster: Raster::default(),
+            uploads: HashMap::new(),
+            targets: vec![],
+            output: vec![],
+            out: None,
+            size: (0, 0),
+            tick: 0,
+            max_side,
+            bounds: vec![],
+        })
+    }
+
+    fn resize(&mut self, w: u32, h: u32) -> Res<()> {
+        if w > self.max_side || h > self.max_side {
+            return Err(format!("this graphics card is limited to {} pixels per side", self.max_side));
+        }
+        if self.size != (w, h) {
+            // 0 and 1 accumulate, 2 incoming, 3 outgoing, 4 scratch for blur.
+            self.output = (0..5)
+                .map(|_| self.texture(w, h, wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC))
+                .collect();
+            self.targets = self.output.iter().map(|t| t.create_view(&Default::default())).collect();
+            let row = (w * 4).next_multiple_of(256);
+            let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: row as u64 * h as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            self.out = Some((buf, row));
+            self.size = (w, h);
+        }
+        Ok(())
+    }
+
+    fn texture(&self, width: u32, height: u32, extra: wgpu::TextureUsages) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | extra,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        })
+    }
+
+    fn upload(&mut self, key: &str, img: &Image) -> Res<wgpu::TextureView> {
+        if img.width > self.max_side || img.height > self.max_side {
+            return Err("a picture is too large for this graphics card".into());
+        }
+        let size = (img.width, img.height);
+        if self.uploads.get(key).is_none_or(|u| u.size != size) {
+            let texture = self.texture(size.0, size.1, wgpu::TextureUsages::COPY_DST);
+            let view = texture.create_view(&Default::default());
+            self.uploads.insert(key.into(), Upload { image: 0, used: 0, size, texture, view });
+        }
+        let u = self.uploads.get_mut(key).unwrap();
+        u.used = self.tick;
+        if u.image != img.id {
+            u.image = img.id;
+            self.queue.write_texture(
+                u.texture.as_image_copy(),
+                &img.data,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.0 * 4), rows_per_image: None },
+                u.texture.size(),
+            );
+        }
+        Ok(u.view.clone())
+    }
+
+    fn prepare<'a>(&mut self, p: &Project, clip: &'a Clip, t: Time, pool: &mut FramePool, step: Time) -> Draw<'a> {
+        let props = animated(clip, t);
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        // Rasterize text a little larger than shown so scaled titles stay crisp.
+        let k = 1.5f32.powi(props.scale.max(0.01).log(1.5).ceil() as i32).clamp(1.0, 5.0);
+        let mut people = None;
+        let mut look = (1.0, [1.0, 0.0, 0.0, 0.0]);
+        let source = match &clip.content {
+            Content::Media { asset, reversed, frozen, .. } => {
+                let a = &p.assets[asset];
+                let (aw, ah) = (a.width.max(1) as f32, a.height.max(1) as f32);
+                let fit = if props.fill { (w / aw).max(h / ah) } else { (w / aw).min(h / ah) };
+                // The end of the range is exclusive when playing backwards.
+                let back = if *reversed && !*frozen { p.frame() / 2 } else { 0 };
+                let last = (a.duration - 1).max(0);
+                let st = (clip.source_time(t) - back).clamp(0, last);
+                let ss = if *frozen {
+                    0
+                } else {
+                    let next = (clip.source_time(t + step) - back).clamp(0, last);
+                    next - st
+                };
+                look.0 = aw / ah;
+                if props.cutout {
+                    people = pool.studies.mask(&a.id, st);
+                }
+                if crate::study::wants_steady(p, clip) {
+                    look.1 = pool.studies.steady(clip, st).unwrap_or(look.1);
+                }
+                Source::Pending(pool.request(&clip.id, a, st, ss), aw * fit, ah * fit)
+            }
+            Content::Text(s) => {
+                let img = self.raster.text(s, w.min(h) * k, w * 0.9 * k);
+                let (iw, ih) = (img.width as f32 / k, img.height as f32 / k);
+                Source::Ready(img, iw, ih)
+            }
+            Content::Shape { shape, color } => {
+                let side = w.min(h);
+                let px = (side * props.scale).max(8.0).log2().ceil().exp2();
+                Source::Ready(self.raster.shape(shape, *color, px as u32), side, side)
+            }
+        };
+        Draw { clip, props, source, people, look }
+    }
+
+    /// Draws one clip into `target` (2 or 3).
+    fn draw(&mut self, enc: &mut wgpu::CommandEncoder, d: Draw, t: Time, target: usize) -> Res<()> {
+        let (img, bw, bh) = match d.source {
+            Source::Ready(i, w, h) => (i, w, h),
+            Source::Pending(p, w, h) => (p.wait()?, w, h),
+        };
+        let p = &d.props;
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let (cx, cy) = (w * (0.5 + p.x), h * (0.5 + p.y));
+        let (rw, rh) = (bw * p.scale, bh * p.scale);
+        self.bounds.push(Bounds { id: d.clip.id.clone(), x: cx / w, y: cy / h, w: rw / w, h: rh / h, rotation: p.rotation });
+        let view = self.upload(&d.clip.id, &img)?;
+        let people = match &d.people {
+            Some(m) => self.upload(&format!("{} people", d.clip.id), m)?,
+            None => view.clone(),
+        };
+        let (sin, cos) = p.rotation.to_radians().sin_cos();
+        let u = LayerUniform {
+            canvas: [w, h, seconds(t - d.clip.start) as f32, d.look.0],
+            rect: [cx, cy, (rw / 2.0).max(0.5), (rh / 2.0).max(0.5)],
+            rot: [cos, sin, img.quarter_turns as f32, p.opacity],
+            flip: [p.flip_h as u8 as f32, p.flip_v as u8 as f32, index(EFFECTS, &p.effect), p.effect_amount],
+            crop: p.crop,
+            adj0: [p.brightness, p.contrast, p.saturation, p.temperature],
+            adj1: [p.tint, p.highlights, p.shadows, p.vignette],
+            adj2: [p.grain, index(FILTERS, &p.filter), p.filter_amount, if p.chroma { p.chroma_range } else { -1.0 }],
+            mask: [index(MASKS, &p.mask), p.mask_size, p.mask_feather, p.mask_invert as u8 as f32],
+            key: [p.chroma_color[0], p.chroma_color[1], p.chroma_color[2], d.people.is_some() as u8 as f32],
+            look: d.look.1,
+        };
+        let blur = p.blur * w.min(h) * 0.12;
+        self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people)]);
+        if blur > 0.3 {
+            let s = blur / 16.0;
+            self.pass(enc, &self.blur, 4, bytemuck::bytes_of(&[s / w, 0.0, 0.0, 0.0]), &[(2, &self.targets[target])]);
+            self.pass(enc, &self.blur, target, bytemuck::bytes_of(&[0.0, s / h, 0.0, 0.0]), &[(2, &self.targets[4])]);
+        }
+        Ok(())
+    }
+
+    fn pass(&self, enc: &mut wgpu::CommandEncoder, pipe: &wgpu::RenderPipeline, target: usize, uniform: &[u8], tex: &[(u32, &wgpu::TextureView)]) {
+        let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: None,
+            contents: uniform,
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let mut entries = vec![
+            wgpu::BindGroupEntry { binding: 0, resource: buf.as_entire_binding() },
+            wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+        ];
+        for (binding, v) in tex {
+            entries.push(wgpu::BindGroupEntry { binding: *binding, resource: wgpu::BindingResource::TextureView(v) });
+        }
+        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: [&self.layout2, &self.layout_layer, &self.layout4][tex.len() - 1],
+            entries: &entries,
+        });
+        let mut rp = self.begin(enc, target, wgpu::Color::TRANSPARENT);
+        rp.set_pipeline(pipe);
+        rp.set_bind_group(0, &group, &[]);
+        rp.draw(0..3, 0..1);
+    }
+
+    fn begin<'e>(&self, enc: &'e mut wgpu::CommandEncoder, target: usize, clear: wgpu::Color) -> wgpu::RenderPass<'e> {
+        enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: None,
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &self.targets[target],
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(clear), store: wgpu::StoreOp::Store },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        })
+    }
+
+    /// Renders the project at `t`. `step` is the distance to the expected next frame
+    /// (0 when scrubbing). Clips that cannot be read are skipped and reported.
+    pub fn render(&mut self, p: &Project, t: Time, size: (u32, u32), pool: &mut FramePool, step: Time) -> Res<(Frame, Vec<String>)> {
+        self.resize(size.0, size.1)?;
+        self.tick += 1;
+        self.bounds.clear();
+        let mut errors = vec![];
+        let mut plan = vec![];
+        for track in p.tracks.iter().filter(|t| !t.hidden && t.kind != TrackKind::Audio) {
+            let Some(s) = shown_at(track, t) else { continue };
+            let incoming = self.prepare(p, s.clip, t, pool, step);
+            let outgoing = s.outgoing.map(|c| self.prepare(p, c, t, pool, step));
+            plan.push((incoming, outgoing, s.transition));
+        }
+        if step != 0 {
+            let soon = t + FLICKS;
+            for c in p.tracks.iter().filter(|t| !t.hidden).flat_map(|t| &t.clips) {
+                let from = c.start - c.transition.as_ref().map_or(0, |t| t.duration / 2);
+                if from > t && from <= soon
+                    && let Content::Media { asset, .. } = &c.content
+                {
+                    let a = &p.assets[asset];
+                    pool.warm(&c.id, a, c.source_time(from).clamp(0, (a.duration - 1).max(0)));
+                }
+            }
+        }
+
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let bg = p.background;
+        drop(self.begin(&mut enc, 0, wgpu::Color { r: bg[0] as f64, g: bg[1] as f64, b: bg[2] as f64, a: 1.0 }));
+        let mut acc = 0;
+        for (incoming, outgoing, transition) in plan {
+            let blend = index(BLENDS, &incoming.props.blend);
+            let mut clear = |s: &Self, target| drop(s.begin(&mut enc, target, wgpu::Color::TRANSPARENT));
+            clear(self, 2);
+            clear(self, 3);
+            if let Err(e) = self.draw(&mut enc, incoming, t, 2) {
+                errors.push(e);
+            }
+            let (kind, progress) = transition.map_or((-1.0, 0.0), |(k, p)| (index(TRANSITIONS, k), p));
+            if let Some(o) = outgoing
+                && let Err(e) = self.draw(&mut enc, o, t, 3)
+            {
+                errors.push(e);
+            }
+            let u = [kind, progress, blend, size.0 as f32 / size.1 as f32];
+            self.pass(&mut enc, &self.comp, 1 - acc, bytemuck::bytes_of(&u), &[(2, &self.targets[2]), (3, &self.targets[acc]), (4, &self.targets[3])]);
+            acc = 1 - acc;
+        }
+        let (buf, row) = self.out.as_ref().unwrap();
+        enc.copy_texture_to_buffer(
+            self.output[acc].as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(*row), rows_per_image: None },
+            },
+            self.output[acc].size(),
+        );
+        self.queue.submit([enc.finish()]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        buf.map_async(wgpu::MapMode::Read, .., move |r| drop(tx.send(r)));
+        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("graphics driver error: {e}"))?;
+        rx.recv().map_err(|e| e.to_string())?.map_err(|e| format!("graphics driver error: {e}"))?;
+        let mut data = Vec::with_capacity((size.0 * size.1 * 4) as usize);
+        {
+            let view = buf.get_mapped_range(..).map_err(|e| format!("graphics driver error: {e}"))?;
+            for line in view.chunks(*row as usize) {
+                data.extend_from_slice(&line[..size.0 as usize * 4]);
+            }
+        }
+        buf.unmap();
+        let tick = self.tick;
+        self.uploads.retain(|_, u| u.used + 30 > tick);
+        Ok((Frame { width: size.0, height: size.1, data }, errors))
+    }
+}
+
+/// Largest even size with the canvas' shape whose short edge is at most `short`.
+pub fn fit_size(p: &Project, short: u32) -> (u32, u32) {
+    let k = short as f64 / p.width.min(p.height) as f64;
+    let even = |v: u32| ((v as f64 * k / 2.0).round() as u32 * 2).max(2);
+    (even(p.width), even(p.height))
+}
