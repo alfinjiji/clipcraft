@@ -20,12 +20,12 @@ platform documentation, and general editing conventions (timeline, trim handles,
 
 | Area | Works today | Not built yet |
 | --- | --- | --- |
-| Timeline | Multi-track, trim, split, move, snap, duplicate, freeze, reverse, speed curves, undo, autosave | Templates, proxies |
-| Picture | Scale, move, rotate, crop, flip, blend, 5 masks, key colour, 8 filters, 9 adjustments, blur, 11 effects, 10 transitions, 8 entrance and exit animations, keyframes | Stabilisation, background removal, auto reframe |
-| Text | 8 styles, fonts, outline, shadow, backing, SRT and VTT import, SRT export, 12 shape stickers | Transcription, text to speech, emoji and animated stickers |
-| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over recording, beat markers, noise removal, natural pitch at any speed | Sound preview before adding, sound effects |
-| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps | HDR; it is not tone mapped |
-| Projects | Atomic saves with a backup, reopen, relink moved media, delete | Recently deleted, settings screen |
+| Timeline | Multi-track, trim, split, move, snap, duplicate, freeze, reverse, speed curves, undo, autosave, templates, light copies of videos above 1080p | |
+| Picture | Scale, move, rotate, crop, flip, blend, 5 masks, key colour, people cut-out, person in view, steadying, 8 filters, 9 adjustments, blur, 11 effects, 10 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes, HDR input | Following objects, face retouching |
+| Text | 8 styles, fonts, outline, shadow, backing, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, reading aloud | Captions in Hindi, Malayalam and others the small speech model writes badly |
+| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over, beat markers, noise removal, natural pitch, 13 sound effects, listening before adding | A music library |
+| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps | HDR output |
+| Projects | Atomic saves with a backup, reopen, relink, recently deleted for 30 days, settings and storage | |
 | Platforms | Linux; Android 10 and newer, run so far only in an emulator | Windows, macOS, iOS, web |
 
 The design shows some of the unbuilt items. The app must not show a control before it works.
@@ -54,8 +54,8 @@ engine/  Rust: model, edits and undo, media (FFmpeg), GPU compositor (wgpu),
 | One JSON file per project, written atomically with a backup | Simple to inspect and recover |
 | Preview frames are copied through memory for now | Works on every driver. Sharing GPU memory is the next speed step |
 
-System FFmpeg on Debian and Ubuntu is a GPL build that includes x264. That is fine for
-personal use; distributing the app would need a licence review.
+The Ubuntu package links to the system's FFmpeg, a GPL build that includes x264, and does not
+contain it. The APK contains an LGPL build without it.
 
 ## 4. Order of work
 
@@ -63,10 +63,9 @@ personal use; distributing the app would need a licence review.
 2. **Android:** build, preview, file chooser and gallery done. Next: tests on the owner's
    phone, then decoding with the phone's hardware. Today only encoding uses it.
 3. **Measure** on real hardware and fix what misses section 5: GPU-side colour conversion,
-   hardware decoding, shared textures, proxies for 4K.
-4. **Creator tools:** voice-over, speed curves, natural pitch, beat markers and noise
-   removal done. Next: emoji, recently deleted, settings, sound preview.
-5. **On-device AI:** transcription, background removal, stabilisation.
+   hardware decoding, shared textures.
+4. **Creator tools:** done, see section 2.
+5. **On-device AI:** done with small models: people (MediaPipe) and speech (Whisper base).
 6. Windows, macOS, iOS, then web with a declared subset.
 
 ## 5. Performance budgets
@@ -98,6 +97,7 @@ In place:
 - The Android app asks for one permission, the microphone, and only when a voice-over is first
   recorded. It is left out of cloud backups.
 - Effects flash at most twice a second.
+- The models are fixed files checked by hash, built into the engine; none is downloaded by the app.
 - Damaged media and project files are run through the parsers with the `corrupt` example.
 
 To do: run FFmpeg in a separate low-privilege process.

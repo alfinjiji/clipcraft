@@ -9,12 +9,44 @@ use tiny_skia as sk;
 
 pub struct Raster {
     fonts: FontSystem,
+    /// The colour emoji font; phone makers name theirs differently.
+    emoji: String,
     glyphs: SwashCache,
     cache: HashMap<String, (u64, Arc<Image>)>,
     tick: u64,
 }
 
 const MAX_SIDE: usize = 4096;
+
+/// Splits text where emoji begin and end. Plain fonts also draw some emoji, without colour.
+fn emoji_runs(text: &str) -> Vec<(&str, bool)> {
+    let shown_as_emoji = |c: char| {
+        matches!(c as u32,
+            0x1F000..=0x1FAFF | 0x231A..=0x231B | 0x23E9..=0x23EC | 0x23F0 | 0x23F3 | 0x25FD..=0x25FE | 0x2614..=0x2615
+            | 0x2648..=0x2653 | 0x267F | 0x2693 | 0x26A1 | 0x26AA..=0x26AB | 0x26BD..=0x26BE | 0x26C4..=0x26C5 | 0x26CE
+            | 0x26D4 | 0x26EA | 0x26F2..=0x26F3 | 0x26F5 | 0x26FA | 0x26FD | 0x2705 | 0x270A..=0x270B | 0x2728 | 0x274C
+            | 0x274E | 0x2753..=0x2755 | 0x2757 | 0x2795..=0x2797 | 0x27B0 | 0x27BF | 0x2B1B..=0x2B1C | 0x2B50 | 0x2B55)
+    };
+    const JOIN: char = '\u{200D}';
+    const COLOUR: char = '\u{FE0F}';
+    let mut out = vec![];
+    let (mut from, mut inside, mut before) = (0, false, ' ');
+    let mut rest = text.char_indices().peekable();
+    while let Some((i, c)) = rest.next() {
+        let next = rest.peek().map_or(' ', |n| n.1);
+        let part = matches!(c, JOIN | COLOUR | '\u{20E3}') && inside;
+        let emoji = part || shown_as_emoji(c) || next == COLOUR || (before == JOIN && inside);
+        if emoji != inside {
+            if i > from {
+                out.push((&text[from..i], inside));
+            }
+            (from, inside) = (i, emoji);
+        }
+        before = c;
+    }
+    out.push((&text[from..], inside));
+    out
+}
 
 fn font_db() -> cosmic_text::fontdb::Database {
     let mut db = cosmic_text::fontdb::Database::new();
@@ -45,8 +77,12 @@ pub fn font_families() -> Vec<String> {
 
 impl Default for Raster {
     fn default() -> Self {
+        let db = font_db();
+        let named = |f: &cosmic_text::fontdb::FaceInfo| f.families.iter().find(|n| n.0.contains("Color Emoji")).map(|n| n.0.clone());
+        let emoji = db.faces().find_map(named).unwrap_or_else(|| "Noto Color Emoji".into());
         Raster {
-            fonts: FontSystem::new_with_locale_and_db("en-US".into(), font_db()),
+            emoji,
+            fonts: FontSystem::new_with_locale_and_db("en-US".into(), db),
             glyphs: SwashCache::new(),
             cache: HashMap::new(),
             tick: 0,
@@ -93,7 +129,9 @@ impl Raster {
             "right" => Align::Right,
             _ => Align::Center,
         };
-        buf.set_text(&s.text, &attrs, Shaping::Advanced, Some(align));
+        let colour = Attrs::new().family(Family::Name(&self.emoji));
+        let parts = emoji_runs(&s.text).into_iter().map(|(t, e)| (t, if e { colour.clone() } else { attrs.clone() }));
+        buf.set_rich_text(parts, &attrs, Shaping::Advanced, Some(align));
         buf.shape_until_scroll(&mut self.fonts, false);
         let (mut x0, mut x1, mut y1) = (f32::MAX, 0f32, px * 1.2);
         for run in buf.layout_runs() {
@@ -332,4 +370,24 @@ fn draw_shape(name: &str, color: [f32; 4], side: u32) -> Image {
         fill(&mut p, &path, color);
     }
     Image::new(side, side, 0, p.data().to_vec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn emoji_are_found_and_keep_their_colour() {
+        assert_eq!(emoji_runs("Hi 👩\u{200D}🚀! ❤\u{FE0F}1 ❤"), [("Hi ", false), ("👩\u{200D}🚀", true), ("! ", false), ("❤\u{FE0F}", true), ("1 ❤", false)]);
+        assert_eq!(emoji_runs(""), [("", false)]);
+        let mut r = Raster::default();
+        if r.fonts.db().faces().any(|f| f.families.iter().any(|(n, _)| *n == r.emoji)) {
+            for x in ["😀", "😂", "⭐", "❤\u{FE0F}"] {
+                let s = TextStyle { text: x.into(), ..Default::default() };
+                let i = r.text(&s, 1000.0, 1000.0);
+                let bright = i.data.chunks_exact(4).filter(|p| p[3] > 200 && p[0].abs_diff(p[2]) > 60).count();
+                assert!(bright > 100, "{x} has no colour");
+            }
+        }
+    }
 }

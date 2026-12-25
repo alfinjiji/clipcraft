@@ -367,7 +367,7 @@ class _HomeState extends State<Home> {
                   const Center(child: Ico('media', size: 28, color: C.quiet)),
                 Positioned(
                   left: 6,
-                  bottom: 6,
+                  top: 6,
                   child: badge('${t['places']} · ${short(t['duration'])}'),
                 ),
               ],

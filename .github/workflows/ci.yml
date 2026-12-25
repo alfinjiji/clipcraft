@@ -10,18 +10,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - name: Install system packages
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev \
-            libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev \
-            libswscale-dev libswresample-dev ffmpeg mesa-vulkan-drivers
-      - name: Install Flutter and Rust
-        run: |
-          git clone --depth 1 -b 3.50.4 https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-          rustup toolchain install 1.97.0 --profile minimal
-          rustup default 1.97.0
+      - uses: ./.github/actions/tools
+        with:
+          system: linux
       - name: Engine tests
         working-directory: engine
         run: cargo test --locked
@@ -40,19 +31,11 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: ./.github/actions/tools
         with:
-          distribution: temurin
-          java-version: 21
-      - name: Install Flutter, Rust and the NDK
-        run: |
-          git clone --depth 1 -b 3.50.4 https://github.com/flutter/flutter "$RUNNER_TEMP/flutter"
-          echo "$RUNNER_TEMP/flutter/bin" >> "$GITHUB_PATH"
-          rustup toolchain install 1.97.0 --profile minimal --target aarch64-linux-android
-          rustup default 1.97.0
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+          system: android
       - name: Build engine
-        run: ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" engine/android.sh arm64-v8a
+        run: engine/android.sh arm64-v8a
       - name: Build app
         working-directory: app
         run: |

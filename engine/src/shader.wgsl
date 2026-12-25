@@ -27,13 +27,25 @@ struct Layer {
 
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 
+// The mask is much coarser than the picture; averaging neighbours hides its steps.
+fn person(uv: vec2f) -> f32 {
+  let d = 0.75 / vec2f(textureDimensions(people));
+  var sum = 0.0;
+  for (var y = -1; y <= 1; y++) {
+    for (var x = -1; x <= 1; x++) {
+      sum += textureSampleLevel(people, smp, uv + d * vec2f(f32(x), f32(y)), 0.0).r;
+    }
+  }
+  return sum / 9.0;
+}
+
 fn fetch(uv_in: vec2f) -> vec4f {
   var uv = clamp(uv_in, u.crop.xy, 1.0 - u.crop.zw);
   uv = select(uv, 1.0 - uv, u.flip.xy > vec2f(0.5));
   let q = (uv - 0.5) * vec2f(u.canvas.w, 1.0);
   uv = vec2f(u.look.x * q.x - u.look.y * q.y + u.look.z, u.look.y * q.x + u.look.x * q.y + u.look.w)
     / vec2f(u.canvas.w, 1.0) + 0.5;
-  let there = select(1.0, smoothstep(0.3, 0.7, textureSampleLevel(people, smp, uv, 0.0).r), u.key.w > 0.5);
+  let there = select(1.0, smoothstep(0.4, 0.75, person(uv)), u.key.w > 0.5);
   let turns = i32(u.rot.z);
   if (turns == 1) { uv = vec2f(uv.y, 1.0 - uv.x); }
   if (turns == 2) { uv = 1.0 - uv; }

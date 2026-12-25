@@ -1,4 +1,4 @@
-whisper.cpp, Whisper tiny model
+whisper.cpp, Whisper base model
 Whisper model: Copyright (c) 2022 OpenAI, MIT License.
 MIT License
 

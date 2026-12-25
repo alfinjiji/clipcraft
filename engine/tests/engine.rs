@@ -348,6 +348,40 @@ fn bad_input_is_refused_and_leaves_the_project_alone() {
     assert_eq!(app.call(json!({ "cmd": "state" })), before);
 }
 
+/// Needs the speech model (`models/fetch.sh`) and a voice (`espeak-ng`); CI has both.
+#[test]
+fn speech_becomes_captions_at_the_right_time() {
+    if !clipcraft_engine::speech::available() {
+        assert!(std::env::var_os("CI").is_none(), "the speech model is missing");
+        return eprintln!("skipped: no speech model");
+    }
+    let app = App::new();
+    let wav = app.1.join("talk.wav");
+    let said = "Good morning everyone. Today we are going to walk along the river. Afterwards we will have lunch in the village.";
+    assert!(Command::new("espeak-ng").args(["-v", "en-us", "-s", "150", "-w"]).arg(&wav).arg(said).status().unwrap().success());
+    app.call(json!({ "cmd": "create", "name": "t", "width": 640, "height": 360, "fps": 30 }));
+    app.call(json!({ "cmd": "import", "paths": [&wav] }));
+    let a = app.wait("imported", 1).remove(0)["asset"].clone();
+    let clip = app.edit(json!({ "asset": a, "at": 5 * FLICKS }), "add_media")["select"].clone();
+    app.call(json!({ "cmd": "transcribe", "clip": clip, "language": "en" }));
+    let e = app.wait("speech", 1).remove(0);
+    let lines = e["lines"].as_array().unwrap_or_else(|| panic!("{e}"));
+    let text = lines.iter().map(|l| l["text"].as_str().unwrap()).collect::<Vec<_>>().join(" ").to_lowercase();
+    for word in ["morning", "river", "lunch", "village"] {
+        assert!(text.contains(word), "{text}");
+    }
+    assert!(lines.len() >= 3 && lines.iter().all(|l| l["text"].as_str().unwrap().len() < 60), "{lines:?}");
+    // Nothing before the speech starts, and the last words come at its end.
+    let end = project(&app.call(json!({ "cmd": "state" }))).duration();
+    let at = |l: &Value, k: &str| l[k].as_i64().unwrap();
+    assert!(at(&lines[0], "start") >= FLICKS * 49 / 10 && at(lines.last().unwrap(), "end") <= end);
+    let lunch = lines.iter().find(|l| l["text"].as_str().unwrap().contains("lunch")).unwrap();
+    assert!(at(lunch, "start") > (5 * FLICKS + end) / 2, "{lines:?}");
+    app.edit(json!({ "items": lines }), "add_captions");
+    assert!(app.raw(json!({ "cmd": "transcribe", "language": "ml" })).get("ok").is_some());
+    assert!(app.wait("speech", 1)[0]["error"].as_str().unwrap().contains("language"));
+}
+
 fn project(state: &Value) -> Project {
     serde_json::from_value(state["project"].clone()).unwrap()
 }
@@ -385,6 +419,11 @@ fn people_are_cut_out_and_followed() {
         // The face is in the middle and the field behind it is gone.
         assert!(close(pixel(&f, 0.5, 0.42), [222, 170, 140], 40), "{:?}", pixel(&f, 0.5, 0.42));
         assert!(close(pixel(&f, 0.05, 0.05), [255, 0, 0], 12), "{:?}", pixel(&f, 0.05, 0.05));
+        if let Some(to) = std::env::var_os("CC_PICTURE") {
+            let (f, _) = r.render(&p, t, (1080, 1920), &mut pool, 0).unwrap();
+            let size = tiny_skia::IntSize::from_wh(f.width, f.height).unwrap();
+            tiny_skia::Pixmap::from_vec(f.data, size).unwrap().save_png(to).unwrap();
+        }
     }
     // A picture without people is refused, and asking for the impossible changes nothing.
     let still = app.import(&["ramp.mp4"]);

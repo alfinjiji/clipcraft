@@ -687,7 +687,7 @@ Copyright Google. Converted to ONNX by engine/models/convert.py.
 
    END OF TERMS AND CONDITIONS
 =====
-Whisper tiny model, whisper.cpp
+Whisper base model, whisper.cpp
 Whisper model: Copyright (c) 2022 OpenAI, MIT License.
 MIT License
 

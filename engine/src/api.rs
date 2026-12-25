@@ -620,6 +620,7 @@ impl Engine {
                         t.clips.iter_mut().for_each(|c| c.transition = None);
                     }
                 }
+                let from = p.tracks.iter().flat_map(|t| &t.clips).filter(|c| matches!(c.content, Content::Media { .. })).map(|c| c.start).min().unwrap_or(0);
                 let job = Arc::new(Transcript::default());
                 inner.transcript = Some(job.clone());
                 let me = self.clone();
@@ -633,7 +634,7 @@ impl Engine {
                         .filter(used)
                         .try_for_each(|a| me.load_audio(a))
                         .and_then(|_| {
-                            let sound = crate::speech::hear(&p, &me.sounds.snapshot(), &job.stop);
+                            let sound = crate::speech::hear(&p, &me.sounds.snapshot(), from, &job.stop);
                             crate::speech::listen(&sound, language.as_deref(), job.stop.clone(), move |x| *heard.progress.lock().unwrap() = x)
                         });
                     let mut inner = me.inner.lock().unwrap();
@@ -642,7 +643,10 @@ impl Engine {
                         return;
                     }
                     me.event(match r {
-                        Ok(lines) => json!({ "type": "speech", "lines": lines }),
+                        Ok(mut lines) => {
+                            lines.iter_mut().for_each(|l| (l.start, l.end) = (l.start + from, l.end + from));
+                            json!({ "type": "speech", "lines": lines })
+                        }
                         Err(e) => json!({ "type": "speech", "error": e }),
                     });
                 });
@@ -706,7 +710,7 @@ impl Engine {
             Command::Options => json!({
                 "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
                 "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "sounds": crate::fx::SOUNDS,
-                "speech": crate::speech::available(), "fonts": crate::raster::font_families(),
+                "speech": if crate::speech::available() { crate::speech::LANGUAGES } else { &[] }, "fonts": crate::raster::font_families(),
                 "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(),
             }),
         })

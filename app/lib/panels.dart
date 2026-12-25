@@ -544,6 +544,8 @@ const languages = {
   'ja': 'Japanese',
   'kn': 'Kannada',
   'ko': 'Korean',
+  'nl': 'Dutch',
+  'pl': 'Polish',
   'ml': 'Malayalam',
   'mr': 'Marathi',
   'pt': 'Portuguese',
@@ -555,20 +557,27 @@ const languages = {
   'ur': 'Urdu',
 };
 
-/// The language last chosen, shared by captions and reading aloud.
-final language = ValueNotifier('');
+/// The languages last chosen for captions and for reading aloud.
+final spoken = ValueNotifier(''), voice = ValueNotifier('');
 
-Widget _language(String label) => ValueListenableBuilder(
-  valueListenable: language,
+Widget _language(
+  String label,
+  ValueNotifier<String> choice, [
+  Iterable<dynamic>? only,
+]) => ValueListenableBuilder(
+  valueListenable: choice,
   builder: (_, now, _) => Pick(
     label,
-    languages.values.toList(),
+    [
+      for (final e in languages.entries)
+        if (e.key == '' || only == null || only.contains(e.key)) e.value,
+    ],
     languages[now]!,
-    (v) => language.value = languages.keys.firstWhere((k) => languages[k] == v),
+    (v) => choice.value = languages.keys.firstWhere((k) => languages[k] == v),
   ),
 );
 
-String? get _chosen => language.value.isEmpty ? null : language.value;
+String? _code(ValueNotifier<String> v) => v.value.isEmpty ? null : v.value;
 
 class CaptionsPanel extends StatelessWidget {
   const CaptionsPanel(this.s, {super.key});
@@ -597,9 +606,11 @@ class CaptionsPanel extends StatelessWidget {
           one ? 'Write captions for this clip' : 'Write captions from speech',
           icon: 'mic',
           primary: true,
-          onTap: s.isEmpty ? null : () => s.transcribe(one ? c : null, _chosen),
+          onTap: s.isEmpty
+              ? null
+              : () => s.transcribe(one ? c : null, _code(spoken)),
         ),
-        _language('Spoken language'),
+        _language('Spoken language', spoken, s.options['speech']),
         const Empty(
           'Made on this device. Works best with clear speech; check names and numbers afterwards.',
         ),
@@ -654,11 +665,11 @@ class CaptionsPanel extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = track;
     return column([
-      if (s.options['speech'] == true) _write(),
+      if ((s.options['speech'] as List).isNotEmpty) _write(),
       Btn(
         'Add a caption here',
         icon: 'plus',
-        primary: s.options['speech'] != true,
+        primary: (s.options['speech'] as List).isEmpty,
         onTap: () => s.edit('add_text', {
           'at': s.playhead.value,
           'style': {...captionStyle, 'text': 'Caption'},
@@ -752,7 +763,15 @@ class _StickerPanelState extends State<StickerPanel> {
             onTap: () => _add('add_text', {
               'style': {'text': x, 'size': 0.3, 'bold': false},
             }),
-            child: Center(child: Text(x, style: const TextStyle(fontSize: 26))),
+            child: Center(
+              child: Text(
+                x,
+                style: const TextStyle(
+                  fontSize: 26,
+                  fontFamily: 'Noto Color Emoji',
+                ),
+              ),
+            ),
           ),
       ])
     else
@@ -1560,10 +1579,10 @@ class Section extends StatelessWidget {
           icon: 'vol',
           onTap: busy || (t['text'] as String).trim().isEmpty
               ? null
-              : () => s.readAloud(c, _chosen),
+              : () => s.readAloud(c, _code(voice)),
         ),
       ),
-      _language('Voice'),
+      _language('Voice', voice),
       Pick(
         'Font',
         (s.options['fonts'] as List).cast(),

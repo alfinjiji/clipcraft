@@ -8,13 +8,17 @@ Scope and status: `docs/flutter/PLAN.md`.
 - `engine/`: Rust. `model` and `edit` are pure and hold all editing rules. `media`, `render`,
   `player`,
   `record` and `export` own native resources. `sound` prepares cleaned and stretched sound
-  ahead of playback. `api` and `ffi` are the only boundary.
+  ahead of playback, `study` finds people and measures camera motion, `speech` writes captions,
+  `proxy` makes light copies for the preview. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
   `Session.edit`. The interface never decides editing rules.
 - `app/lib/platform.dart`: everything that differs between phone and desktop.
 - `app/linux/runner/preview.cc`, `app/android/app/src/main/cpp/preview.cpp`: show engine
   frames as a Flutter texture.
 - `engine/android.sh`: builds FFmpeg and the engine for Android.
+- `engine/models/`: the models; `fetch.sh` downloads the speech model, which is not in git.
+- `packaging/`, `.github/workflows/release.yml`: every merge to `main` is released. Start commit
+  subjects with `feat:` or `fix:`; they set the version and are the release notes.
 
 ## Rules
 
@@ -25,12 +29,14 @@ Scope and status: `docs/flutter/PLAN.md`.
 - Kotlin called by name from C++ needs `@Keep`; release builds strip it otherwise.
 - No network access. No control in the interface before it works.
 - A new filter, effect, transition or shape goes in the list in `model.rs`, then the shader or
-  raster code, then regenerate its picture with the `looks` example.
+  raster code, then regenerate its picture with the `looks` example. Same for a new template.
+- Exports never use light copies. After changing dependencies run `engine/licences.py`.
 
 ## Checks
 
 ```sh
-cd engine && cargo test                 # needs ffmpeg tools and a Vulkan device
+engine/models/fetch.sh                  # once
+cd engine && cargo test                 # needs ffmpeg tools, espeak-ng and a Vulkan device
 cd engine && CC_SOUND=1 cargo test voice     # recording; needs a speaker and a microphone hearing something
 cd engine && cargo build --release --lib
 cd engine && cargo run --example corrupt -- 60 tests/media/ramp.mp4 tests/media/tone.mp3   # after parser changes

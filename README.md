@@ -1,37 +1,75 @@
 # ClipCraft
 
-A private, offline video editor for Linux and Android. Flutter interface, Rust engine.
+A private, offline video editor for Android and Linux. No account, no uploads, no watermark:
+everything, including the speech and people recognition, runs on your own device.
+Flutter interface, Rust engine.
 
-## Build on Ubuntu or Debian
+**[Download the latest version](https://github.com/alfinjiji/clipcraft/releases/latest)**, then
+[install it on Android](#install-on-android) or [on Ubuntu](#install-on-ubuntu).
 
-Install Flutter 3.50 and Rust 1.97 or newer, then:
+![The editor on a desktop](docs/editor.png)
+
+## What it does
+
+- **Edit:** several tracks of video, photos, sound, text and stickers. Trim, split, snap,
+  duplicate, freeze, reverse, speed curves, keyframes, undo, autosave.
+- **Start fast:** 8 templates to fill with your own files, and templates of your own.
+- **Picture:** crop, masks, blend modes, filters, adjustments, effects, transitions, entrance,
+  exit and continuous movement. HDR video is converted to look right.
+- **People:** cut them out of the background, or keep them in view when a wide video becomes a
+  tall one. Shaky footage can be steadied.
+- **Text:** styles and fonts, colour emoji, captions written from speech, SRT and VTT files,
+  reading aloud with the device's own voices.
+- **Sound:** voice-over, 13 sound effects, noise removal, beat marks, fades, natural pitch at any
+  speed, listening before adding.
+- **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second.
+
+Captions can be written from speech in Chinese, Dutch, English, French, German, Indonesian, Italian,
+Japanese, Korean, Polish, Portuguese, Russian, Spanish and Turkish. Names and numbers need a check.
+
+## Install on Android
+
+For Android 10 or newer on a 64-bit phone.
+
+1. On the phone, open the [latest release](https://github.com/alfinjiji/clipcraft/releases/latest)
+   and download `clipcraft_<version>.apk`.
+2. Open the file. The first time, Android asks to allow your browser or file app to install
+   apps: allow it, then go back and tap **Install**.
+3. If Play Protect says it does not know the developer, choose **More details**, then
+   **Install anyway**. The app is not in the Play Store.
+
+From a computer with USB debugging on: `adb install -r clipcraft_<version>.apk`.
+
+**Update:** install the newer file over the old one; projects stay. This needs both to be signed
+with the same key. If the release says its APK has a temporary key, Android refuses the update, and
+the old app has to be uninstalled first, **which deletes its projects**. [Signing](#signing) ends that.
+
+**Remove:** uninstall it like any app. Its projects go with it; exported videos stay in the gallery.
+
+## Install on Ubuntu
+
+For Ubuntu 24.04 on a 64-bit PC (x86_64). The package uses that version's FFmpeg libraries, so
+other releases of Ubuntu or Debian may refuse it; [build it](#build) there instead.
 
 ```sh
-sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev \
-  libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev \
-  libswscale-dev libswresample-dev ffmpeg mesa-vulkan-drivers
-cd app
-flutter build linux --release
-./build/linux/x64/release/bundle/clipcraft
+cd ~/Downloads
+base=https://github.com/alfinjiji/clipcraft/releases/latest/download
+curl -fLO "$base/SHA256SUMS"
+deb=$(grep -o 'clipcraft_.*_amd64.deb' SHA256SUMS)
+curl -fLO "$base/$deb"
+sha256sum --check --ignore-missing SHA256SUMS
+sudo apt install "./$deb"
 ```
 
-You can also pass files: `clipcraft one.mp4 two.mp4 song.mp3`.
+Start **ClipCraft** from the app grid, or type `clipcraft`. You can also pass files:
+`clipcraft one.mp4 two.mp4 song.mp3`.
 
-## Build for Android 10 or newer
+**Update:** run the same commands again; projects stay.
 
-With `ANDROID_HOME` set and NDK 28.2 installed:
+**Remove:** `sudo apt remove clipcraft`. Projects stay in `~/.local/share/clipcraft` until you
+delete that folder.
 
-```sh
-rustup target add aarch64-linux-android
-engine/android.sh arm64-v8a
-cd app && flutter build apk --release --target-platform android-arm64
-```
-
-Each push also builds this file; see the `clipcraft-android` artifact of the CI run. It is
-signed with the building machine's debug key, so an app from another machine must be
-uninstalled first, which deletes its projects.
-
-## Shortcuts
+## Shortcuts on the desktop
 
 Space plays. S splits. Delete removes. Arrows step a frame, with Shift ten. Ctrl+Z and
 Ctrl+Shift+Z undo and redo. Ctrl+D duplicates. Ctrl+E exports. Ctrl+wheel zooms the timeline.
@@ -39,4 +77,64 @@ Ctrl+Shift+Z undo and redo. Ctrl+D duplicates. Ctrl+E exports. Ctrl+wheel zooms 
 Projects are in `~/.local/share/clipcraft`; previews and waveforms, which can be deleted, are
 in `~/.cache/clipcraft`.
 
-Fonts: Inter and Space Grotesk (SIL OFL), Roboto (see `engine/assets`).
+## Build
+
+### On Ubuntu or Debian
+
+Install Flutter 3.50 and Rust 1.97 or newer. `engine/models/fetch.sh` downloads the speech model
+(57 MB); without it everything builds except automatic captions. Then:
+
+```sh
+sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev \
+  libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev \
+  libswscale-dev libswresample-dev ffmpeg mesa-vulkan-drivers \
+  fonts-noto-color-emoji espeak-ng
+engine/models/fetch.sh
+cd app
+flutter build linux --release
+./build/linux/x64/release/bundle/clipcraft
+```
+
+You can also pass files: `clipcraft one.mp4 two.mp4 song.mp3`.
+
+### For Android
+
+With `ANDROID_HOME` set and NDK 28.2, cmake and ninja installed:
+
+```sh
+rustup target add aarch64-linux-android
+engine/android.sh arm64-v8a
+cd app && flutter build apk --release --target-platform android-arm64
+```
+
+## Releases
+
+Every merge to `main` becomes a version by itself. When CI has passed on `main`,
+`.github/workflows/release.yml` builds the APK and the `.deb`, installs and starts the package
+once, then makes the tag `v<version>` and a release with both files and `SHA256SUMS`.
+
+The version follows the commit messages since the last tag: `feat: …` raises the middle number,
+`feat!: …` the first, anything else the last. `packaging/next-version.sh` shows the next one.
+**Actions → Release → Run workflow** builds the files without releasing them.
+
+### Signing
+
+Android only updates an app signed with the same key as before. Without a key of its own, each
+release is signed with a temporary one. To make a lasting key, run this once on your own computer
+(it needs a Java JDK, and the GitHub CLI signed in):
+
+```sh
+packaging/make-key.sh
+```
+
+It creates `~/clipcraft-key.jks` with its password beside it, and stores both as the repository
+secrets `CLIPCRAFT_KEYSTORE_BASE64` and `CLIPCRAFT_KEYSTORE_PASSWORD`. **Keep a copy of both files
+somewhere safe**, never in the repository: without them no later version can update the app. The
+first version signed with the new key needs one last uninstall of an older app.
+
+## Parts made by others
+
+FFmpeg (LGPL 2.1; the APK contains version 6.1.7 unchanged, built by `engine/android.sh`), the
+MediaPipe selfie segmenter (Apache 2.0), OpenAI's Whisper through whisper.cpp (MIT), the fonts
+Inter, Space Grotesk (SIL OFL) and Roboto, and Rust and Flutter packages. The app lists every
+licence under **Settings → Licences**. The Ubuntu package uses the system's own FFmpeg.

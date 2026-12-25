@@ -39,10 +39,21 @@ android {
         }
     }
 
+    // The key of published versions: see "Signing" in README.md.
+    val key = System.getenv("CLIPCRAFT_KEYSTORE")
+    if (!key.isNullOrEmpty()) {
+        signingConfigs.create("release") {
+            storeFile = file(key)
+            storePassword = System.getenv("CLIPCRAFT_KEYSTORE_PASSWORD")
+            keyAlias = "clipcraft"
+            keyPassword = System.getenv("CLIPCRAFT_KEYSTORE_PASSWORD")
+        }
+    }
+
     buildTypes {
         release {
-            // Personal builds are signed with this machine's debug key.
-            signingConfig = signingConfigs.getByName("debug")
+            // Without that key, this machine's debug key.
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
 }
