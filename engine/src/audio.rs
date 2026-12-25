@@ -29,6 +29,35 @@ fn gain(c: &Clip, t: Time, (from, to, lead, tail): (Time, Time, Time, Time)) -> 
     g
 }
 
+/// Sound this long before a block settles the equaliser, so results do not depend on where
+/// blocks begin. Its slowest part forgets everything within a fraction of it.
+const SETTLE: usize = 1024;
+
+/// Splits sound into bass, middle and treble and sets how loud each is.
+struct Tone {
+    gain: [f32; 3],
+    low: [f32; 2],
+    high: [f32; 2],
+}
+impl Tone {
+    fn new(eq: [f32; 3]) -> Option<Tone> {
+        // 15 dB either way.
+        eq.iter().any(|v| *v != 0.0).then(|| Tone { gain: eq.map(|v| 10f32.powf(v * 0.75)), low: [0.0; 2], high: [0.0; 2] })
+    }
+    fn run(&mut self, part: &mut [f32]) {
+        const LOW: f32 = 0.032; // about 250 Hz
+        const HIGH: f32 = 0.408; // about 4 kHz
+        let [bass, middle, treble] = self.gain;
+        for s in part.chunks_exact_mut(2) {
+            for (ch, v) in s.iter_mut().enumerate() {
+                self.low[ch] += (*v - self.low[ch]) * LOW;
+                self.high[ch] += (*v - self.high[ch]) * HIGH;
+                *v = self.low[ch] * bass + (self.high[ch] - self.low[ch]) * middle + (*v - self.high[ch]) * treble;
+            }
+        }
+    }
+}
+
 /// Adds nothing outside clips: `out` is interleaved stereo, overwritten.
 pub fn mix(p: &Project, sounds: &Bank, first: i64, out: &mut [f32]) {
     out.fill(0.0);
@@ -45,37 +74,33 @@ pub fn mix(p: &Project, sounds: &Bank, first: i64, out: &mut [f32]) {
             let src = pcm.samples();
             let step = if *reversed { -*speed } else { *speed };
             let table = stretched(c).then(|| sounds.warp.get(&warp_key(c)));
-            for b in (0..frames).step_by(BLOCK) {
-                let n = BLOCK.min(frames - b);
-                let t = t0 + b as i64 * SAMPLE;
+            let mut tone = Tone::new(c.props.eq);
+            let before = if tone.is_some() { SETTLE } else { 0 };
+            for b in (0..frames + before).step_by(BLOCK) {
+                let n = BLOCK.min(frames + before - b);
+                let t = t0 + (b as i64 - before as i64) * SAMPLE;
                 let (g0, g1) = (gain(c, t, range), gain(c, t + n as i64 * SAMPLE, range));
-                if g0 == 0.0 && g1 == 0.0 {
+                if g0 == 0.0 && g1 == 0.0 && tone.is_none() {
                     continue;
                 }
+                let mut part = [0f32; BLOCK * 2];
+                let part = &mut part[..n * 2];
                 let slope = (g1 - g0) / n as f32;
                 if let Some(table) = table {
-                    grains(c, src, table, (t - c.start) / SAMPLE, &mut out[b * 2..(b + n) * 2], g0, slope);
+                    grains(c, src, table, (t - c.start) / SAMPLE, part);
+                } else {
+                    plain(c, src, t, n, step, curve.is_empty(), part);
+                }
+                if let Some(tone) = &mut tone {
+                    tone.run(part);
+                }
+                if b < before {
                     continue;
                 }
-                let origin = c.source_time(t) as f64 / SAMPLE as f64;
-                let step = if curve.is_empty() {
-                    step
-                } else {
-                    (c.source_time(t + n as i64 * SAMPLE) as f64 / SAMPLE as f64 - origin) / n as f64
-                };
-                for k in 0..n {
-                    let pos = origin + k as f64 * step;
-                    let base = pos.floor();
-                    if base < 0.0 || base as usize >= src.len() {
-                        continue;
-                    }
-                    let (j, f) = (base as usize, (pos - base) as f32);
-                    let a = src[j];
-                    let z = *src.get(j + 1).unwrap_or(&a);
-                    let g = (g0 + slope * k as f32) / 32768.0;
-                    for ch in 0..2 {
-                        out[(b + k) * 2 + ch] += (a[ch] as f32 + (z[ch] as f32 - a[ch] as f32) * f) * g;
-                    }
+                for (k, (o, s)) in out[(b - before) * 2..].chunks_exact_mut(2).zip(part.chunks_exact(2)).enumerate() {
+                    let g = g0 + slope * k as f32;
+                    o[0] += s[0] * g;
+                    o[1] += s[1] * g;
                 }
             }
         }
@@ -83,8 +108,27 @@ pub fn mix(p: &Project, sounds: &Bank, first: i64, out: &mut [f32]) {
     out.iter_mut().for_each(|s| *s = limit(*s));
 }
 
+/// Reads the source at the clip's speed.
+fn plain(c: &Clip, src: &[[i16; 2]], t: Time, n: usize, step: f64, steady: bool, part: &mut [f32]) {
+    let origin = c.source_time(t) as f64 / SAMPLE as f64;
+    let step = if steady { step } else { (c.source_time(t + n as i64 * SAMPLE) as f64 / SAMPLE as f64 - origin) / n as f64 };
+    for (k, o) in part.chunks_exact_mut(2).enumerate() {
+        let pos = origin + k as f64 * step;
+        let base = pos.floor();
+        if base < 0.0 || base as usize >= src.len() {
+            continue;
+        }
+        let (j, f) = (base as usize, (pos - base) as f32);
+        let a = src[j];
+        let z = *src.get(j + 1).unwrap_or(&a);
+        for ch in 0..2 {
+            o[ch] = (a[ch] as f32 + (z[ch] as f32 - a[ch] as f32) * f) / 32768.0;
+        }
+    }
+}
+
 /// Overlaps short pieces played at normal pitch, spaced to follow the clip's speed.
-fn grains(c: &Clip, src: &[[i16; 2]], table: Option<&std::sync::Arc<Vec<i16>>>, rel: i64, out: &mut [f32], g0: f32, slope: f32) {
+fn grains(c: &Clip, src: &[[i16; 2]], table: Option<&std::sync::Arc<Vec<i16>>>, rel: i64, out: &mut [f32]) {
     let dir = if matches!(&c.content, Content::Media { reversed: true, .. }) { -1 } else { 1 };
     let mut now: Option<(i64, i64, i64)> = None;
     for (i, o) in out.chunks_exact_mut(2).enumerate() {
@@ -100,9 +144,8 @@ fn grains(c: &Clip, src: &[[i16; 2]], table: Option<&std::sync::Arc<Vec<i16>>>, 
         let w = 0.5 - 0.5 * (at as f32 / HOP as f32 * std::f32::consts::PI).cos();
         let get = |i: i64| usize::try_from(i).ok().and_then(|i| src.get(i)).copied().unwrap_or([0; 2]);
         let (x, y) = (get(a + dir * at), get(b + dir * (at - HOP)));
-        let g = (g0 + slope * i as f32) / 32768.0;
         for ch in 0..2 {
-            o[ch] += (x[ch] as f32 * (1.0 - w) + y[ch] as f32 * w) * g;
+            o[ch] = (x[ch] as f32 * (1.0 - w) + y[ch] as f32 * w) / 32768.0;
         }
     }
 }
@@ -141,6 +184,37 @@ mod tests {
     }
     fn go(e: &mut Editor, v: serde_json::Value) -> String {
         e.apply(serde_json::from_value::<Edit>(v).unwrap(), "").unwrap().unwrap_or_default()
+    }
+
+    #[test]
+    fn the_equaliser_changes_its_part_and_does_not_depend_on_blocks() {
+        let level = |s: &[f32]| (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
+        for (hz, eq, up) in [(60.0, [1.0, 0.0, 0.0], true), (60.0, [0.0, 0.0, 1.0], false), (1000.0, [0.0, 1.0, 0.0], true), (12_000.0, [0.0, 0.0, 1.0], true), (12_000.0, [1.0, 0.0, 0.0], false)] {
+            let tone = (0..RATE * 2).map(|i| [((i as f32 / RATE as f32 * hz * std::f32::consts::TAU).sin() * 3000.0) as i16; 2]).collect();
+            let (mut e, c, s) = with(&format!("eq{hz}{}", eq[0]), tone);
+            let whole = |e: &Editor| {
+                let mut v = vec![0.0; RATE as usize * 2];
+                mix(&e.project, &s, RATE as i64 * 3 / 2, &mut v);
+                v
+            };
+            let flat = level(&whole(&e));
+            go(&mut e, json!({"op":"props","clip":c,"patch":{"eq":eq}}));
+            let v = whole(&e);
+            let k = level(&v) / flat;
+            assert!(if up { k > 2.5 && k < 6.0 } else { (0.8..1.35).contains(&k) }, "{hz} {eq:?}: {k}");
+            // The same in odd pieces.
+            let mut pieces = vec![0.0; v.len()];
+            let mut at = 0;
+            for n in [2, 130, 998, 4000].into_iter().cycle() {
+                let to = (at + n).min(v.len());
+                mix(&e.project, &s, RATE as i64 * 3 / 2 + at as i64 / 2, &mut pieces[at..to]);
+                at = to;
+                if at == v.len() {
+                    break;
+                }
+            }
+            assert!(v.iter().zip(&pieces).all(|(a, b)| (a - b).abs() < 1e-4));
+        }
     }
 
     #[test]

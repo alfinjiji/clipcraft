@@ -6,6 +6,7 @@ import 'package:clipcraft/engine.dart';
 import 'package:clipcraft/main.dart';
 import 'package:clipcraft/panels.dart';
 import 'package:clipcraft/session.dart';
+import 'package:clipcraft/timeline.dart';
 import 'package:clipcraft/ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -422,6 +423,202 @@ void main() {
     await t.drag(dialOf('Blurred picture behind').last, const Offset(40, 0));
     await pump(t);
     expect(s.project!['backdrop'], greaterThan(0));
+  });
+
+  testWidgets('desktop: copies, curves, shots, pauses and music', (t) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    Future<void> press(LogicalKeyboardKey k, {bool shift = false}) async {
+      await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      if (shift) await t.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await t.sendKeyEvent(k);
+      if (shift) await t.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await pump(t);
+    }
+
+    List<Clip> main() => s.tracks.first.clips;
+    s.selected = main().first.id;
+    s.edit('props', {
+      'clip': main().first.id,
+      'patch': {'filter': 'noir'},
+    });
+    await press(LogicalKeyboardKey.keyC);
+    s.selected = main().last.id;
+    await press(LogicalKeyboardKey.keyV, shift: true);
+    expect(s.clip!.props['filter'], 'noir');
+    await press(LogicalKeyboardKey.keyV);
+    expect(main().length, 3);
+    s.undo();
+    await tapOn(t, tip('Copy and paste'));
+    await tapOn(t, find.text('Paste (Ctrl+V)'));
+    expect(main().length, 3);
+    s.undo();
+
+    // A curve is dragged as one step and straightened again.
+    await tapOn(t, find.text('Filters'));
+    await tapOn(t, find.text('Adjust'));
+    s.selected = main().first.id;
+    await pump(t);
+    final curve = find.bySemanticsLabel(RegExp('^All curve'));
+    await t.ensureVisible(curve);
+    await pump(t);
+    await t.dragFrom(t.getCenter(curve), const Offset(0, -40));
+    await pump(t);
+    List now() => (s.clip!.props['curves'] as List)[0] as List;
+    expect(now()[2], greaterThan(0.6));
+    expect(now()[1], 0.25);
+    s.undo();
+    await pump(t);
+    expect(now()[2], 0.5);
+
+    await tapOn(t, find.text('Speed'));
+    await tapOn(t, find.text('Split at every new shot'));
+    await until(t, () => !s.findingKeys.value);
+    expect(main().length, 2);
+    await tapOn(t, find.text('Sound').last);
+    await tapOn(t, find.text('Cut out pauses in speech'));
+    await until(t, () => !s.findingKeys.value);
+    expect(main().length, 2);
+    await tapOn(t, find.text('Even out the whole track'));
+    await until(t, () => !s.findingKeys.value);
+    final volumes = [for (final c in main()) c.prop('volume')];
+    expect(volumes[0], closeTo(volumes[1], 0.02));
+    expect(volumes[0], isNot(1));
+
+    s.replace(main().first, '${dir.path}/two.mp4');
+    await until(t, () => s.assetOf(main().first)!.name.startsWith('two'));
+    expect(main().first.props['filter'], 'noir');
+
+    await tapOn(t, find.text('Audio'));
+    await tapOn(t, find.text('Music'));
+    s.seek(0);
+    await tapOn(t, tip('Add Neon'));
+    await until(t, () => !s.composing.value);
+    expect(s.tracks.last.kind, 'audio');
+    expect(s.tracks.last.clips.single.start, 0);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('desktop: several clips, markers, looks and the equaliser', (
+    t,
+  ) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    Future<void> press(LogicalKeyboardKey k, {bool ctrl = true}) async {
+      if (ctrl) await t.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await t.sendKeyEvent(k);
+      if (ctrl) await t.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await pump(t);
+    }
+
+    s.edit('add_text', {
+      'at': 0,
+      'style': {'text': 'one'},
+    });
+    await press(LogicalKeyboardKey.keyA);
+    expect(s.selection.length, 3);
+    expect(find.text('3 clips'), findsOne);
+    await press(LogicalKeyboardKey.keyC);
+    s.seek(s.duration);
+    await press(LogicalKeyboardKey.keyV);
+    expect(s.clips.length, 6);
+    expect(s.selection.length, 3);
+    expect(s.tracks.first.clips.length, 4);
+    await tapOn(t, find.text('Delete'));
+    expect(s.clips.length, 3);
+    expect(s.selected, isNull);
+
+    // Control and a click adds to the selection; dragging one moves both.
+    s.edit('add_text', {
+      'at': 0,
+      'style': {'text': 'two'},
+    });
+    final texts = [
+      for (final c in s.clips)
+        if (c.text != null) c.id,
+    ];
+    s.selected = texts.first;
+    s.toggle(texts.last);
+    await pump(t);
+    final lanes = t.getRect(find.byType(Timeline));
+    final at = lanes.topLeft + const Offset(112 + 10 + 60, 26 + 4 + 15);
+    final g = await t.startGesture(at);
+    for (var i = 0; i < 6; i++) {
+      await g.moveBy(const Offset(10, 0));
+      await t.pump();
+    }
+    await g.up();
+    await pump(t);
+    final starts = {for (final id in texts) s.find(id)!.start};
+    expect(starts.length, 1);
+    expect(starts.first, greaterThan(flicks ~/ 2));
+    s.undo();
+
+    s.selected = null;
+    s.seek(flicks);
+    await press(LogicalKeyboardKey.keyM, ctrl: false);
+    s.seek(2 * flicks);
+    await press(LogicalKeyboardKey.keyM, ctrl: false);
+    expect(s.markers, [flicks, 2 * flicks]);
+    await press(LogicalKeyboardKey.arrowUp, ctrl: false);
+    expect(s.playhead.value, flicks);
+    await press(LogicalKeyboardKey.keyM, ctrl: false);
+    expect(s.markers, [2 * flicks]);
+
+    final first = s.tracks.first.clips.first;
+    s.selected = first.id;
+    s.addLook('Mine', 'LUT_1D_SIZE 2\n1 1 1\n0 0 0', first);
+    await tapOn(t, find.text('Filters'));
+    expect(s.clip!.props['lut'], isNotEmpty);
+    expect(find.text('Mine'), findsOne);
+    await tapOn(t, tip('Delete Mine from the app'));
+    expect(s.clip!.props['lut'], '');
+    expect(find.text('Mine'), findsNothing);
+
+    await tapOn(t, find.text('Sound').last);
+    await t.ensureVisible(dialOf('Bass'));
+    await t.drag(dialOf('Bass'), const Offset(40, 0));
+    await pump(t);
+    expect((s.clip!.props['eq'] as List).first, greaterThan(0));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: copy and paste, and text that bends and glows', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Text'));
+    await tapOn(t, find.text('Neon'));
+    await tapOn(t, tip('Done'));
+    expect(s.clip!.text!['glow'], greaterThan(0));
+    await tapOn(t, find.text('Copy'));
+    await tapOn(t, find.text('Paste'));
+    expect(s.clips.where((c) => c.text != null).length, 2);
+    await tapOn(t, find.text('Select more'));
+    s.toggle(s.tracks.first.clips.first.id);
+    await pump(t);
+    await tapOn(t, find.text('Delete'));
+    expect(s.clips.length, 2);
+    expect(s.picking.value, isFalse);
+    s.undo();
+    s.selected = s.clips.last.id;
+    await pump(t);
+    await tapOn(t, find.text('Text').last);
+    await t.ensureVisible(dialOf('Bend'));
+    await t.drag(dialOf('Bend'), const Offset(40, 0));
+    await pump(t);
+    expect(s.clip!.text!['bend'], greaterThan(0));
+    await tapOn(t, find.text('Fade to a second colour'));
+    await t.ensureVisible(find.text('Second colour'));
+    expect((s.clip!.text!['color2'] as List)[3], 1);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('every export format offers what it needs', (t) async {

@@ -857,3 +857,143 @@ fn every_look_changes_the_picture() {
     }
     assert!(same.is_empty(), "no visible change: {same:?}");
 }
+
+#[test]
+fn shots_pauses_loudness_and_music_from_the_commands() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "s", "width": 320, "height": 180, "fps": 30 }));
+    std::fs::create_dir_all(&app.1).unwrap();
+    let film = app.1.join("shots.mp4");
+    // Three moving shots of 1, 1.5 and 1 seconds; a tone is heard in the first and the last.
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=30:d=1", "-f", "lavfi", "-i", "mandelbrot=s=320x180:r=30", "-f", "lavfi", "-i"])
+        .args(["life=s=320x180:r=30:mold=10:ratio=0.3:seed=4:death_color=#204060:life_color=#ffcc88", "-f", "lavfi", "-i", "sine=f=500:r=48000:d=3.5"])
+        .args(["-filter_complex", "[1]trim=0:1.5,setpts=PTS-STARTPTS[b];[2]trim=0:1,setpts=PTS-STARTPTS[c];[0][b][c]concat=n=3[v];[3]volume='if(between(t,1,2.5),0,1)':eval=frame[a]"])
+        .args(["-map", "[v]", "-map", "[a]", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+        .arg(&film)
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    app.call(json!({ "cmd": "import", "paths": [film] }));
+    let a = app.wait("imported", 1).remove(0)["asset"].clone();
+    let add = || app.edit(json!({ "asset": a, "at": 0 }), "add_media")["select"].clone();
+    let near = |v: &Value, want: f64| assert!((seconds(v.as_i64().unwrap()) - want).abs() < 0.05, "{v} is not {want}");
+    let clip = add();
+    for (reverse, want) in [(false, [1.0, 2.5]), (true, [1.0, 2.5])] {
+        if reverse {
+            app.edit(json!({ "clip": clip }), "reverse");
+        }
+        app.call(json!({ "cmd": "find_scenes", "clip": clip }));
+        let e = app.wait("found", 1).remove(0);
+        let times = e["times"].as_array().unwrap_or_else(|| panic!("{e}"));
+        assert_eq!(times.len(), 2, "{e}");
+        times.iter().zip(want).for_each(|(t, w)| near(t, w));
+        if reverse {
+            assert_eq!(app.edit(json!({ "clip": clip, "times": times }), "split_many")["project"]["tracks"][0]["clips"].as_array().unwrap().len(), 3);
+            app.call(json!({ "cmd": "undo" }));
+        }
+    }
+    app.call(json!({ "cmd": "find_pauses", "clip": clip, "least": FLICKS / 2 }));
+    let e = app.wait("found", 1).remove(0);
+    let spans = e["spans"].as_array().unwrap();
+    assert_eq!(spans.len(), 1, "{e}");
+    assert!((seconds(spans[0][0].as_i64().unwrap()) - 1.12).abs() < 0.08 && (seconds(spans[0][1].as_i64().unwrap()) - 2.38).abs() < 0.08, "{e}");
+    let s = app.edit(json!({ "clip": clip, "spans": spans }), "cut_out");
+    assert!((seconds(s["duration"].as_i64().unwrap()) - 2.25).abs() < 0.15, "{}", s["duration"]);
+
+    // Both halves are as loud as each other afterwards, and a still has nothing to find.
+    app.call(json!({ "cmd": "match_level", "clip": clip, "all": true }));
+    let e = app.wait("found", 1).remove(0);
+    let v: Vec<f64> = e["volumes"].as_object().unwrap().values().map(|v| v.as_f64().unwrap()).collect();
+    assert!(v.len() == 2 && (v[0] / v[1] - 1.0).abs() < 0.25, "{e}");
+    assert!(app.raw(json!({ "cmd": "find_scenes", "clip": "nope" })).get("error").is_some());
+
+    // A search is worth nothing once its clip has changed.
+    app.call(json!({ "cmd": "find_scenes", "clip": clip }));
+    app.edit(json!({ "clip": clip, "patch": { "x": 0.1 } }), "props");
+    let e = app.wait("found", 1).remove(0);
+    assert!(e["error"].is_string() || e["times"].is_array(), "{e}");
+
+    app.call(json!({ "cmd": "add_music", "music": "tiptoe", "length": 12 * FLICKS, "at": 0 }));
+    let e = app.wait("ready", 1).remove(0);
+    let s = app.edit(json!({ "asset": e["asset"], "at": 0 }), "add_media");
+    let p = project(&s);
+    let m = p.clip(s["select"].as_str().unwrap()).unwrap();
+    assert!((seconds(m.duration) - 12.0).abs() < 0.04);
+    assert!(app.raw(json!({ "cmd": "add_music", "music": "../é", "length": 1, "at": 0 })).get("error").is_some());
+}
+
+#[test]
+fn curves_change_the_picture_as_drawn() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "s", "width": 256, "height": 64, "fps": 30 }));
+    let file = app.1.join("grey.png");
+    std::fs::create_dir_all(&app.1).unwrap();
+    let ok = std::process::Command::new("ffmpeg")
+        .args(["-v", "error", "-f", "lavfi", "-i", "color=s=256x64:d=1,format=rgb24,geq=r='X':g='X':b='X'", "-frames:v", "1"])
+        .arg(&file)
+        .status()
+        .unwrap();
+    assert!(ok.success());
+    app.call(json!({ "cmd": "import", "paths": [file] }));
+    let a = app.wait("imported", 1).remove(0)["asset"].clone();
+    let clip = app.edit(json!({ "asset": a, "at": 0 }), "add_media")["select"].clone();
+    let straight = json!([0.0, 0.25, 0.5, 0.75, 1.0]);
+    let mut r = Renderer::new().unwrap();
+    let mut pool = FramePool::new((256, 64));
+    let mut row = |curves: Value| -> Vec<[u8; 3]> {
+        let p = project(&app.edit(json!({ "clip": clip, "patch": { "curves": curves } }), "props"));
+        let (f, e) = r.render(&p, 0, (256, 64), &mut pool, 0).unwrap();
+        assert!(e.is_empty(), "{e:?}");
+        (0..256).map(|x| { let i = (32 * f.width as usize + x) * 4; [f.data[i], f.data[i + 1], f.data[i + 2]] }).collect()
+    };
+    let plain = row(json!([straight, straight, straight, straight]));
+    assert!(plain.iter().enumerate().all(|(x, p)| p.iter().all(|v| v.abs_diff(x as u8) <= 2)), "{plain:?}");
+    // Points are met, all rises stay rises, and one colour leaves the others alone.
+    let bright = row(json!([[0.1, 0.5, 0.7, 0.85, 1.0], straight, straight, straight]));
+    for (x, want) in [(0, 26), (64, 128), (128, 179), (191, 217), (255, 255)] {
+        assert!(bright[x][0].abs_diff(want) <= 3, "{x}: {:?}", bright[x]);
+    }
+    assert!(bright.windows(2).all(|w| w[1][0].saturating_add(1) >= w[0][0]));
+    let red = row(json!([straight, [0.0, 0.1, 0.2, 0.6, 1.0], straight, straight]));
+    assert!(red[128][0].abs_diff(51) <= 3 && red[128][1].abs_diff(128) <= 2 && red[128][2].abs_diff(128) <= 2, "{:?}", red[128]);
+}
+
+#[test]
+fn looks_from_files_are_drawn_kept_and_deleted() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "s", "width": 64, "height": 64, "fps": 30 }));
+    let file = app.1.join("flat.png");
+    std::fs::create_dir_all(&app.1).unwrap();
+    let ok = std::process::Command::new("ffmpeg").args(["-v", "error", "-f", "lavfi", "-i", "color=c=0x30a0f0:s=64x64", "-frames:v", "1"]).arg(&file).status().unwrap();
+    assert!(ok.success());
+    app.call(json!({ "cmd": "import", "paths": [file] }));
+    let a = app.wait("imported", 1).remove(0)["asset"].clone();
+    let clip = app.edit(json!({ "asset": a, "at": 0 }), "add_media")["select"].clone();
+    // Red becomes blue, blue becomes red.
+    let mut text = String::from("LUT_3D_SIZE 2\n");
+    for i in 0..8 {
+        text += &format!("{} {} {}\n", i >> 2 & 1, i >> 1 & 1, i & 1);
+    }
+    let id = app.call(json!({ "cmd": "add_look", "name": "Swap", "text": text }));
+    assert_eq!(app.call(json!({ "cmd": "looks" })), json!([{ "id": id, "name": "Swap" }]));
+    let mut r = Renderer::new().unwrap();
+    let mut pool = FramePool::new((64, 64));
+    let mut colour = |amount: f32| -> [u8; 3] {
+        let p = project(&app.edit(json!({ "clip": clip, "patch": { "lut": id, "lut_amount": amount } }), "props"));
+        let (f, e) = r.render(&p, 0, (64, 64), &mut pool, 0).unwrap();
+        assert!(e.is_empty(), "{e:?}");
+        let i = (32 * 64 + 32) * 4;
+        [f.data[i], f.data[i + 1], f.data[i + 2]]
+    };
+    let near = |a: [u8; 3], b: [u8; 3]| assert!(a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 3), "{a:?} is not {b:?}");
+    near(colour(1.0), [0xf0, 0xa0, 0x30]);
+    near(colour(0.5), [0x90, 0xa0, 0x90]);
+    near(colour(0.0), [0x30, 0xa0, 0xf0]);
+    app.call(json!({ "cmd": "delete_look", "id": id }));
+    near(colour(1.0), [0x30, 0xa0, 0xf0]);
+    for bad in ["../x", "", "0"] {
+        assert!(app.raw(json!({ "cmd": "delete_look", "id": bad })).get("error").is_some());
+    }
+    assert!(app.raw(json!({ "cmd": "edit", "edit": { "op": "props", "clip": clip, "patch": { "lut": "../../x" } } })).get("error").is_some());
+}

@@ -42,6 +42,9 @@ pub struct Project {
     pub assets: BTreeMap<String, Asset>,
     /// Bottom-most first. `tracks[0]` is always the main track.
     pub tracks: Vec<Track>,
+    /// Moments the user wants to find again, in order.
+    #[serde(default)]
+    pub markers: Vec<Time>,
 }
 
 fn black() -> [f32; 3] {
@@ -147,6 +150,12 @@ pub struct TextStyle {
     pub reveal: String,
     /// The part of the clip in which they do.
     pub reveal_by: f32,
+    /// The colour at the foot of the text; transparent leaves it plain.
+    pub color2: [f32; 4],
+    pub glow: f32,
+    pub glow_color: [f32; 4],
+    /// Bends the line into an arc: 1 is a half circle upwards, -1 downwards.
+    pub bend: f32,
     /// The word being said, for "highlight".
     pub reveal_color: [f32; 4],
 }
@@ -170,6 +179,10 @@ impl Default for TextStyle {
             reveal: "none".into(),
             reveal_by: 1.0,
             reveal_color: [0.84, 0.93, 0.31, 1.0],
+            color2: [0.0; 4],
+            glow: 0.0,
+            glow_color: [0.35, 0.6, 1.0, 1.0],
+            bend: 0.0,
         }
     }
 }
@@ -199,6 +212,8 @@ pub struct Props {
     pub volume: f32,
     /// Removes steady background noise from speech.
     pub denoise: bool,
+    /// Bass, middle and treble: 1 is much louder, -1 much quieter.
+    pub eq: [f32; 3],
     /// Changes how the sound is heard; one of `VOICES`.
     pub voice: String,
     /// Keeps voices natural when the speed changes.
@@ -220,8 +235,13 @@ pub struct Props {
     pub smooth: f32,
     /// Hue, saturation and lightness of the reds, yellows, greens, cyans, blues and magentas.
     pub mixer: [[f32; 3]; 6],
+    /// Brightness that 0, 1/4, 1/2, 3/4 and 1 become, for all light, red, green and blue.
+    pub curves: [[f32; 5]; 4],
     pub filter: String,
     pub filter_amount: f32,
+    /// A look from a file, by id; empty is none.
+    pub lut: String,
+    pub lut_amount: f32,
 
     pub effect: String,
     pub effect_amount: f32,
@@ -271,6 +291,7 @@ impl Default for Props {
             blend: "normal".into(),
             volume: 1.0,
             denoise: false,
+            eq: [0.0; 3],
             voice: "none".into(),
             keep_pitch: true,
             fade_in: 0,
@@ -287,8 +308,11 @@ impl Default for Props {
             sharpen: 0.0,
             smooth: 0.0,
             mixer: [[0.0; 3]; 6],
+            curves: [STRAIGHT; 4],
             filter: "none".into(),
             filter_amount: 1.0,
+            lut: String::new(),
+            lut_amount: 1.0,
             effect: "none".into(),
             effect_amount: 0.5,
             blur: 0.0,
@@ -312,6 +336,9 @@ impl Default for Props {
         }
     }
 }
+
+/// Colour curves that change nothing.
+pub const STRAIGHT: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 pub const BLENDS: &[&str] =
     &["normal", "multiply", "screen", "overlay", "add", "darken", "lighten", "difference"];
@@ -364,6 +391,7 @@ impl Props {
             ("sharpen", self.sharpen, 0.0, 1.0),
             ("smooth", self.smooth, 0.0, 1.0),
             ("filter_amount", self.filter_amount, 0.0, 1.0),
+            ("look strength", self.lut_amount, 0.0, 1.0),
             ("effect_amount", self.effect_amount, 0.0, 1.0),
             ("blur", self.blur, 0.0, 1.0),
             ("mask_size", self.mask_size, 0.0, 2.0),
@@ -382,6 +410,15 @@ impl Props {
         }
         for v in self.mixer.iter().flatten() {
             check("colour mixer", *v, -1.0, 1.0)?;
+        }
+        for v in self.eq {
+            check("equaliser", v, -1.0, 1.0)?;
+        }
+        if !self.lut.is_empty() && !valid_id(&self.lut) {
+            return Err("unknown look".into());
+        }
+        for v in self.curves.iter().flatten() {
+            check("colour curve", *v, 0.0, 1.0)?;
         }
         if self.crop[0] + self.crop[2] > 0.98 || self.crop[1] + self.crop[3] > 0.98 {
             return Err("crop leaves nothing visible".into());
@@ -674,6 +711,7 @@ impl Project {
             backdrop: 0.0,
             assets: BTreeMap::new(),
             tracks: vec![Track::new(TrackKind::Main)],
+            markers: vec![],
         }
     }
 
@@ -726,6 +764,10 @@ impl Project {
             check("background", c, 0.0, 1.0)?;
         }
         check("backdrop", self.backdrop, 0.0, 1.0)?;
+        let m = &self.markers;
+        if m.len() > 1_000 || m.windows(2).any(|w| w[1] <= w[0]) || m.iter().any(|t| !(0..=MAX_TIME).contains(t)) {
+            return Err("invalid markers".into());
+        }
         if self.tracks.first().map(|t| t.kind) != Some(TrackKind::Main)
             || self.tracks.iter().skip(1).any(|t| t.kind == TrackKind::Main)
             || self.tracks.len() > MAX_TRACKS
@@ -787,6 +829,11 @@ impl Project {
                 check("letter spacing", s.spacing, -0.2, 2.0)?;
                 check("line spacing", s.leading, 0.5, 4.0)?;
                 check("reveal time", s.reveal_by, 0.05, 1.0)?;
+                check("glow", s.glow, 0.0, 1.0)?;
+                check("bend", s.bend, -1.0, 1.0)?;
+                for v in s.color2.iter().chain(&s.glow_color) {
+                    check("colour", *v, 0.0, 1.0)?;
+                }
                 if !REVEALS.contains(&s.reveal.as_str()) {
                     return Err("unknown way to show text".into());
                 }

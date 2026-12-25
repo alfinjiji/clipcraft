@@ -46,6 +46,7 @@ struct LayerUniform {
     more: [f32; 4],
     place: [f32; 4],
     mixer: [[f32; 4]; 6],
+    curves: [[f32; 4]; 5],
 }
 
 /// What one track shows at an instant.
@@ -206,10 +207,13 @@ impl Draw<'_> {
             brightness: own.brightness - 0.12,
             contrast: own.contrast,
             saturation: own.saturation,
+            curves: own.curves,
             temperature: own.temperature,
             tint: own.tint,
             filter: own.filter.clone(),
             filter_amount: own.filter_amount,
+            lut: own.lut.clone(),
+            lut_amount: own.lut_amount,
             ..Default::default()
         };
         let props = Props { brightness: props.brightness.max(-1.0), ..props };
@@ -275,7 +279,7 @@ impl Renderer {
         };
         let layout2 = bgl(&[tex(2)]);
         let layout4 = bgl(&[tex(2), tex(3), tex(4)]);
-        let layout_layer = bgl(&[tex(2), tex(5)]);
+        let layout_layer = bgl(&[tex(2), tex(5), tex(6)]);
         let pipe = |entry: &str, l: &wgpu::BindGroupLayout| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
@@ -450,6 +454,12 @@ impl Renderer {
             Some(m) => self.upload(&format!("{} people", d.clip.id), m)?,
             None => view.clone(),
         };
+        // A look whose file was deleted changes nothing.
+        let look = if p.lut.is_empty() { None } else { crate::lut::get(&p.lut) };
+        let table = match &look {
+            Some(l) => self.upload(&format!("{} look", p.lut), l)?,
+            None => view.clone(),
+        };
         let (sin, cos) = p.rotation.to_radians().sin_cos();
         let u = LayerUniform {
             canvas: [w, h, seconds(t - d.clip.start) as f32, d.look.0],
@@ -463,15 +473,19 @@ impl Renderer {
             mask: [index(MASKS, &p.mask), p.mask_size, p.mask_feather, p.mask_invert as u8 as f32],
             key: [p.chroma_color[0], p.chroma_color[1], p.chroma_color[2], d.people.is_some() as u8 as f32],
             look: d.look.1,
-            more: [p.sharpen, p.smooth, p.mixer.iter().flatten().any(|v| *v != 0.0) as u8 as f32, 0.0],
+            more: [p.sharpen, p.smooth, p.mixer.iter().flatten().any(|v| *v != 0.0) as u8 as f32, (p.curves != [STRAIGHT; 4]) as u8 as f32],
             place: {
                 let (sin, cos) = p.mask_rotation.to_radians().sin_cos();
                 [p.mask_x, p.mask_y, cos, sin]
             },
-            mixer: p.mixer.map(|m| [m[0], m[1], m[2], 0.0]),
+            mixer: std::array::from_fn(|i| {
+                let ([a, b, c], strength) = (p.mixer[i], if look.is_some() { p.lut_amount } else { 0.0 });
+                [a, b, c, if i == 0 { strength } else { 0.0 }]
+            }),
+            curves: std::array::from_fn(|i| [p.curves[1][i], p.curves[2][i], p.curves[3][i], p.curves[0][i]]),
         };
         let blur = p.blur * w.min(h) * 0.12;
-        self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people)]);
+        self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people), (6, &table)]);
         if blur > 0.3 {
             let s = blur / 16.0;
             self.pass(enc, &self.blur, 4, bytemuck::bytes_of(&[s / w, 0.0, 0.0, 0.0]), &[(2, &self.targets[target])]);
@@ -495,7 +509,11 @@ impl Renderer {
         }
         let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
-            layout: [&self.layout2, &self.layout_layer, &self.layout4][tex.len() - 1],
+            layout: match tex {
+                [_] => &self.layout2,
+                [_, (5, _), ..] => &self.layout_layer,
+                _ => &self.layout4,
+            },
             entries: &entries,
         });
         let mut rp = self.begin(enc, target, wgpu::Color::TRANSPARENT);
