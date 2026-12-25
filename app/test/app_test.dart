@@ -624,6 +624,135 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('desktop: several cameras, switched with keys', (t) async {
+    String film(String color, double from) {
+      const sound =
+          'anoisesrc=d=8:seed=5,volume=\'if(gt(sin(t*t*2),0),1,0.03)\':eval=frame';
+      final to = '${dir.path}/$color.mp4';
+      final r = Process.runSync('ffmpeg', [
+        '-v', 'error', '-y', '-f', 'lavfi', '-i', //
+        'color=$color:s=320x180:r=30:d=${8 - from}',
+        '-f', 'lavfi', '-i', '$sound,atrim=start=$from,asetpts=PTS-STARTPTS',
+        '-pix_fmt', 'yuv420p', '-shortest', to, //
+      ]);
+      expect(r.exitCode, 0, reason: '${r.stderr}');
+      return to;
+    }
+
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    s.import([film('red', 0), film('green', 1)], addToTimeline: true);
+    await until(t, () => s.tracks.first.clips.length == 2);
+    s.selected = s.tracks.first.clips.first.id;
+    s.toggle(s.tracks.first.clips.last.id);
+    await pump(t);
+    await tapOn(t, find.text('Use as several cameras'));
+    await until(t, () => !s.findingKeys.value);
+    final all = s.tracks.first.clips;
+    expect(all.length, 1);
+    expect(all.first.cameras.length, 2);
+    expect(s.tracks.last.kind, 'audio');
+    expect(find.text('Cameras'), findsOne);
+
+    s.seek(timeOf(3));
+    await pump(t);
+    await t.sendKeyEvent(LogicalKeyboardKey.digit2);
+    await pump(t);
+    expect(s.tracks.first.clips.length, 2);
+    expect(s.tracks.first.clips.last.media!['asset'], all.first.cameras[1]);
+    await tapOn(t, find.textContaining('1. ').last);
+    expect(s.tracks.first.clips.last.media!['asset'], all.first.cameras[0]);
+    // There is no third one.
+    await t.sendKeyEvent(LogicalKeyboardKey.digit3);
+    await pump(t);
+    expect(s.tracks.first.clips.length, 2);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('desktop: clips become one, and come apart again', (t) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.edit('add_text', {
+      'at': 0,
+      'style': {'text': 'Hello'},
+    });
+    await pump(t);
+    final before = [for (final c in s.clips) c.id];
+    s.selectAll();
+    await pump(t);
+    await tapOn(t, find.text('Combine into one clip'));
+    expect(s.clips.length, 1);
+    expect(s.clip!.isFilm, isTrue);
+    expect(find.text('Combined clip'), findsOne);
+    for (final tab in ['Sound', 'Motion', 'Crop', 'Mask', 'Picture']) {
+      await tapOn(t, find.text(tab).last);
+      expect(t.takeException(), isNull, reason: tab);
+    }
+    s.seek(timeOf(1));
+    s.splitHere();
+    expect(s.clips.length, 2);
+    s.run('undo');
+    s.poll();
+    s.selected = s.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Picture'));
+    await tapOn(t, find.text('Take it apart'));
+    expect([for (final c in s.clips) c.id], before);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: make-up, and a text to read out that moves', (t) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Filters'));
+    await tapOn(t, find.text('Face'));
+    await t.ensureVisible(dialOf('Lipstick'));
+    await t.drag(dialOf('Lipstick'), const Offset(60, 0));
+    await pump(t);
+    expect((s.clip!.props['makeup'] as List)[0], greaterThan(0));
+    await tapOn(t, find.bySemanticsLabel(RegExp('Colour ')));
+    expect(s.clip!.props['makeup_colors'][0], isNot([0.72, 0.1, 0.2]));
+    await tapOn(t, find.text('Reset'));
+    expect(s.clip!.props['makeup'], everyElement(0));
+
+    s.edit('script', {'text': 'One two three four five. ' * 30});
+    await t.pumpWidget(
+      MaterialApp(home: Scaffold(body: Prompter(s.project!['script']))),
+    );
+    double top() => t.getTopLeft(find.textContaining('One two')).dy;
+    final before = top();
+    await t.pump(const Duration(seconds: 1));
+    await t.pump(const Duration(seconds: 5));
+    final slow = before - top();
+    expect(slow, greaterThan(20));
+    for (var i = 0; i < 13; i++) {
+      await t.tap(find.text('Faster'));
+    }
+    await t.pump();
+    final then = top();
+    await t.pump(const Duration(seconds: 5));
+    expect(then - top(), greaterThan(slow * 1.4));
+    // The same beside the microphone's level, on a phone held sideways.
+    t.view.physicalSize = const Size(740, 360);
+    await t.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) =>
+              Btn('Go', onTap: () => showRecorder(context, s)),
+        ),
+      ),
+    );
+    await t.tap(find.text('Go'));
+    await t.pump(const Duration(seconds: 1));
+    expect(find.text('Recording'), findsOne);
+    expect(find.byType(Prompter), findsOne);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('desktop: faces, turning, languages and HDR', (t) async {
     await start(t, const Size(1440, 900));
     await tapOn(t, find.text('Start empty'));

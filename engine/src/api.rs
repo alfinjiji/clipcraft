@@ -69,6 +69,9 @@ enum Command {
     FindScenes { clip: String },
     /// Works out volumes that make a clip, or all on its track, equally loud.
     MatchLevel { clip: String, #[serde(default)] all: bool },
+    /// Finds out by their sound how several videos of one moment lie to each other; answers
+    /// with an `aligned` event that has everything the `cameras` edit wants.
+    LineUp { clips: Vec<String> },
     StopFinding,
     /// Plays a sound file of the project, a sound effect or music, on its own.
     TryOut { #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String>, #[serde(default)] music: Option<String> },
@@ -418,6 +421,11 @@ impl Engine {
                 let mut p = (*inner.editor.as_ref().ok_or(none)?.project).clone();
                 p.id = new_id();
                 p.name = name.trim().into();
+                p.script.clear();
+                if p.every_clip().any(|c| matches!(c.0.content, Content::Film { .. })) {
+                    return Err("take combined clips apart before saving a template".into());
+                }
+                p.tracks.iter_mut().flat_map(|t| &mut t.clips).for_each(|c| c.angles.clear());
                 p.validate()?;
                 if p.name.is_empty() || crate::template::slots(&p).is_empty() {
                     return Err("a template needs a name and at least one video or photo".into());
@@ -738,6 +746,68 @@ impl Engine {
                 });
                 Value::Null
             }
+            Command::LineUp { clips } => {
+                if inner.finding.is_some() {
+                    return Err("wait for the current search to finish".into());
+                }
+                let p = inner.editor.as_ref().ok_or(none)?.project.clone();
+                let mut list = vec![];
+                for id in clips.iter().take(ANGLES + 1) {
+                    let (ti, _) = p.find(id).ok_or("that clip no longer exists")?;
+                    let c = p.clip(id).ok_or("that clip no longer exists")?;
+                    let a = match &c.content {
+                        Content::Media { asset, frozen: false, .. } => p.assets.get(asset).filter(|a| a.kind == AssetKind::Video && a.has_audio),
+                        _ => None,
+                    };
+                    let a = a.filter(|_| p.tracks[ti].kind != TrackKind::Audio).ok_or("choose only videos with sound")?.clone();
+                    if !Path::new(&a.path).is_file() {
+                        return Err(format!("\"{}\" is missing", a.name));
+                    }
+                    if list.iter().any(|(_, _, b): &(usize, Clip, Asset)| b.id == a.id) {
+                        return Err("choose each video only once".into());
+                    }
+                    list.push((ti, c.clone(), a));
+                }
+                if !(2..=ANGLES).contains(&list.len()) {
+                    return Err(format!("choose 2 to {ANGLES} videos of the same moment"));
+                }
+                // The one on the main track stays; the others become its cameras.
+                list.sort_by_key(|(ti, c, _)| (*ti, c.start));
+                let halt = Arc::new(AtomicBool::new(false));
+                inner.finding = Some(halt.clone());
+                let me = self.clone();
+                in_background(move || {
+                    let gone = || halt.load(SeqCst) || me.open_project().is_none_or(|n| n.id != p.id);
+                    let work = || -> Result<Vec<Angle>, String> {
+                        list.iter().try_for_each(|(_, _, a)| if gone() { Ok(()) } else { me.load_audio(a) })?;
+                        let bank = me.sounds.snapshot();
+                        let sound = |a: &Asset| bank.pcm.get(&a.id).cloned().ok_or_else(|| format!("\"{}\" cannot be heard", a.name));
+                        let first = sound(&list[0].2)?;
+                        let mut out = vec![Angle { asset: list[0].2.id.clone(), shift: 0 }];
+                        for (_, _, a) in &list[1..] {
+                            let shift = crate::align::shift(first.samples(), sound(a)?.samples(), &gone);
+                            if gone() {
+                                return Ok(vec![]);
+                            }
+                            let shift = shift.ok_or_else(|| format!("\"{}\" and \"{}\" did not hear the same", list[0].2.name, a.name))?;
+                            out.push(Angle { asset: a.id.clone(), shift });
+                        }
+                        Ok(out)
+                    };
+                    let r = work();
+                    let stopped = gone();
+                    let mut inner = me.inner.lock().unwrap();
+                    inner.finding.take_if(|f| Arc::ptr_eq(f, &halt));
+                    drop(inner);
+                    let ids: Vec<&String> = list.iter().map(|l| &l.1.id).collect();
+                    me.event(match r {
+                        _ if stopped => json!({ "type": "aligned" }),
+                        Ok(angles) => json!({ "type": "aligned", "clip": ids[0], "angles": angles, "remove": ids[1..] }),
+                        Err(e) => json!({ "type": "aligned", "error": e }),
+                    });
+                });
+                Value::Null
+            }
             Command::StopFinding => {
                 if let Some(f) = &inner.finding {
                     f.store(true, SeqCst);
@@ -866,12 +936,12 @@ impl Engine {
                         t.clips.iter_mut().for_each(|c| c.transition = None);
                     }
                 }
-                let from = p.tracks.iter().flat_map(|t| &t.clips).filter(|c| matches!(c.content, Content::Media { .. })).map(|c| c.start).min().unwrap_or(0);
+                let from = p.tracks.iter().flat_map(|t| &t.clips).filter(|c| matches!(c.content, Content::Media { .. } | Content::Film { .. })).map(|c| c.start).min().unwrap_or(0);
                 let job = Arc::new(Transcript::default());
                 inner.transcript = Some(job.clone());
                 let me = self.clone();
                 in_background(move || {
-                    let used = |a: &&Asset| p.tracks.iter().flat_map(|t| &t.clips).any(|c| matches!(&c.content, Content::Media { asset, .. } if *asset == a.id));
+                    let used = |a: &&Asset| p.every_clip().any(|c| matches!(&c.0.content, Content::Media { asset, .. } if *asset == a.id));
                     let heard = job.clone();
                     let r = p
                         .assets

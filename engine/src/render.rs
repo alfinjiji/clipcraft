@@ -54,6 +54,7 @@ struct LayerUniform {
     curves: [[f32; 4]; 5],
     warps: [crate::face::Warp; crate::face::WARPS],
     corners: [[f32; 4]; CORNERS / 2],
+    makeup: [[f32; 4]; 3],
 }
 
 /// What one track shows at an instant.
@@ -227,6 +228,8 @@ pub struct Painter {
     raster: Raster,
     uploads: HashMap<String, Upload>,
     targets: Vec<wgpu::TextureView>,
+    /// The same again for joined clips, made when there are some.
+    inner: Vec<wgpu::TextureView>,
     out: Option<(wgpu::Buffer, u32)>,
     output: Vec<wgpu::Texture>,
     size: (u32, u32),
@@ -238,19 +241,25 @@ pub struct Painter {
 struct Draw<'a> {
     clip: &'a Clip,
     props: Props,
-    source: Source,
+    source: Source<'a>,
     people: Option<Image>,
+    /// Where make-up goes.
+    makeup: Option<Image>,
     warps: Vec<crate::face::Warp>,
     /// Shape of the picture, and the steadied view of it.
     look: (f32, [f32; 4]),
     /// Only decoration: nothing to take hold of.
     behind: bool,
 }
-enum Source {
+/// What one track shows: a clip, the one it replaces, how, and whether a soft copy goes behind.
+type Planned<'a> = (Draw<'a>, Option<Draw<'a>>, Option<(&'a str, f32)>, bool);
+enum Source<'a> {
     Failed(String),
     Pending(Pending, f32, f32),
     /// The film so far.
     Under,
+    /// Joined clips, and the moment in them.
+    Film(Vec<Planned<'a>>, Time),
     Ready(Arc<Image>, f32, f32),
 }
 
@@ -282,7 +291,7 @@ impl Draw<'_> {
             ..Default::default()
         };
         let props = Props { brightness: props.brightness.max(-1.0), ..props };
-        Some(Draw { clip: self.clip, props, source: Source::Ready(img.clone(), *bw, *bh), people: None, warps: self.warps.clone(), look: self.look, behind: true })
+        Some(Draw { clip: self.clip, props, source: Source::Ready(img.clone(), *bw, *bh), people: None, makeup: None, warps: self.warps.clone(), look: self.look, behind: true })
     }
 }
 
@@ -351,7 +360,7 @@ impl Renderer {
         };
         let layout2 = bgl(&[tex(2)]);
         let layout4 = bgl(&[tex(2), tex(3), tex(4)]);
-        let layout_layer = bgl(&[tex(2), tex(5), tex(6), tex(7), tex(8)]);
+        let layout_layer = bgl(&[tex(2), tex(5), tex(6), tex(7), tex(8), tex(9)]);
         let pipe = |entry: &str, l: &wgpu::BindGroupLayout| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
@@ -396,6 +405,7 @@ impl Renderer {
             raster: Raster::default(),
             uploads: HashMap::new(),
             targets: vec![],
+            inner: vec![],
             output: vec![],
             out: None,
             size: (0, 0),
@@ -416,6 +426,7 @@ impl Painter {
             self.output = (0..5)
                 .map(|_| self.texture(w, h, self.hlg.is_some(), wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC))
                 .collect();
+            self.inner.clear();
             self.targets = self.output.iter().map(|t| t.create_view(&Default::default())).collect();
             let row = (w * if self.hlg.is_some() { 8 } else { 4 }).next_multiple_of(256);
             let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -468,12 +479,12 @@ impl Painter {
         Ok(u.view.clone())
     }
 
-    fn prepare<'a>(&mut self, p: &Project, clip: &'a Clip, t: Time, pool: &mut FramePool, step: Time) -> Draw<'a> {
+    fn prepare<'a>(&mut self, p: &'a Project, clip: &'a Clip, t: Time, pool: &mut FramePool, step: Time) -> Draw<'a> {
         let mut props = animated(clip, t);
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         // Rasterize text a little larger than shown so scaled titles stay crisp.
         let k = 1.5f32.powi(props.scale.max(0.01).log(1.5).ceil() as i32).clamp(1.0, 5.0);
-        let mut people = None;
+        let (mut people, mut makeup) = (None, None);
         let mut warps = vec![];
         let mut look = (1.0, [1.0, 0.0, 0.0, 0.0]);
         let source = match &clip.content {
@@ -492,7 +503,11 @@ impl Painter {
                     people = pool.studies.mask(&a.id, st);
                 }
                 if crate::study::wants_faces(clip) {
-                    warps = pool.studies.faces(&a.id, st).iter().flat_map(|f| f.warps(&props.face)).collect();
+                    let faces = pool.studies.faces(&a.id, st);
+                    warps = faces.iter().flat_map(|f| f.warps(&props.face)).collect();
+                    if props.makeup != [0.0; 4] {
+                        makeup = crate::face::places(&faces, look.0);
+                    }
                 }
                 if crate::study::wants_steady(p, clip) {
                     look.1 = pool.studies.steady(clip, st).unwrap_or(look.1);
@@ -516,22 +531,37 @@ impl Painter {
                 look.0 = w / h;
                 Source::Under
             }
+            Content::Film { tracks, .. } => {
+                look.0 = w / h;
+                let end = tracks.iter().flat_map(|t| &t.clips).map(Clip::end).max().unwrap_or(1);
+                let inner = clip.source_time(t).clamp(0, end - 1);
+                Source::Film(self.plan(p, tracks, inner, pool, step), inner)
+            }
             Content::Shape { shape, color } => {
                 let side = w.min(h);
                 let px = (side * props.scale).max(8.0).log2().ceil().exp2();
                 Source::Ready(self.raster.shape(shape, *color, px as u32), side, side)
             }
         };
-        Draw { clip, props, source, people, warps, look, behind: false }
+        Draw { clip, props, source, people, makeup, warps, look, behind: false }
     }
 
     /// Draws one clip into `target` (2 or 3). The film so far is in target `film`.
-    fn draw(&mut self, enc: &mut wgpu::CommandEncoder, d: Draw, t: Time, target: usize, film: usize) -> Res<()> {
+    #[allow(clippy::too_many_arguments)]
+    fn draw(&mut self, enc: &mut wgpu::CommandEncoder, p: &Project, d: Draw, t: Time, target: usize, film: usize, errors: &mut Vec<String>) -> Res<()> {
         let (w, h) = (self.size.0 as f32, self.size.1 as f32);
         let mut between: Option<Between> = None;
+        let (mut under, mut joined) = (false, None);
         let (img, bw, bh) = match d.source {
             Source::Failed(e) => return Err(e),
-            Source::Under => (None, w, h),
+            Source::Under => {
+                under = true;
+                (None, w, h)
+            }
+            Source::Film(plan, at) => {
+                joined = Some(self.film(enc, p, plan, at, errors));
+                (None, w, h)
+            }
             Source::Ready(i, w, h) => (Some(i), w, h),
             Source::Pending(p, w, h) => {
                 let (i, b) = p.wait()?;
@@ -548,7 +578,7 @@ impl Painter {
         };
         let (cx, cy) = (w * (0.5 + p.x), h * (0.5 + p.y));
         let (rw, rh) = (bw * p.scale, bh * p.scale);
-        if img.is_none() {
+        if under {
             // What can be taken hold of is the mask.
             let (mx, my) = match p.mask.as_str() {
                 "none" => (0.0, 0.0),
@@ -567,6 +597,7 @@ impl Painter {
         }
         let view = match &img {
             Some(i) => self.upload(&d.clip.id, i)?,
+            None if joined.is_some() => joined.unwrap(),
             // Soften it before the mask cuts it out, so that nothing sharp shows at the edge.
             None if blur > 0.3 => {
                 soften(self, enc, film, target, 4);
@@ -581,6 +612,10 @@ impl Painter {
         let people = match &d.people {
             Some(m) => self.upload(&format!("{} people", d.clip.id), m)?,
             None => view.clone(),
+        };
+        let makeup = match &d.makeup {
+            Some(m) => Some(self.upload(&format!("{} makeup", d.clip.id), m)?),
+            None => None,
         };
         // A look whose file was deleted changes nothing.
         let look = if p.lut.is_empty() { None } else { crate::lut::get(&p.lut) };
@@ -608,7 +643,7 @@ impl Painter {
             },
             mixer: std::array::from_fn(|i| {
                 let ([a, b, c], strength) = (p.mixer[i], if look.is_some() { p.lut_amount } else { 0.0 });
-                [a, b, c, [strength, d.warps.len() as f32, between.as_ref().map_or(0.0, |b| b.at), p.mask_points.len() as f32, 0.0, 0.0][i]]
+                [a, b, c, [strength, d.warps.len() as f32, between.as_ref().map_or(0.0, |b| b.at), p.mask_points.len() as f32, makeup.is_some() as u8 as f32, p.makeup[3]][i]]
             }),
             curves: std::array::from_fn(|i| [p.curves[1][i], p.curves[2][i], p.curves[3][i], p.curves[0][i]]),
             warps: std::array::from_fn(|i| d.warps.get(i).copied().unwrap_or_default()),
@@ -617,9 +652,13 @@ impl Painter {
                 let (a, b) = (c(i * 2), c(i * 2 + 1));
                 [a[0], a[1], b[0], b[1]]
             }),
+            makeup: std::array::from_fn(|i| {
+                let [r, g, b] = p.makeup_colors[i];
+                [r, g, b, p.makeup[i]]
+            }),
         };
-        self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people), (6, &table), (7, &later), (8, &flow)]);
-        if blur > 0.3 && img.is_some() {
+        self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &[(2, &view), (5, &people), (6, &table), (7, &later), (8, &flow), (9, makeup.as_ref().unwrap_or(&view))]);
+        if blur > 0.3 && !under {
             soften(self, enc, target, 4, target);
         }
         Ok(())
@@ -669,6 +708,93 @@ impl Painter {
         })
     }
 
+    /// Asks for everything `tracks` show at `t`.
+    fn plan<'a>(&mut self, p: &'a Project, tracks: &'a [Track], t: Time, pool: &mut FramePool, step: Time) -> Vec<Planned<'a>> {
+        let mut plan = vec![];
+        for track in tracks.iter().filter(|t| !t.hidden && t.kind != TrackKind::Audio) {
+            let Some(s) = shown_at(track, t) else { continue };
+            let incoming = self.prepare(p, s.clip, t, pool, step);
+            let outgoing = s.outgoing.map(|c| self.prepare(p, c, t, pool, step));
+            plan.push((incoming, outgoing, s.transition, p.backdrop > 0.0 && track.kind == TrackKind::Main));
+        }
+        if step != 0 {
+            let soon = t + FLICKS;
+            for c in tracks.iter().filter(|t| !t.hidden).flat_map(|t| &t.clips) {
+                let from = c.start - c.transition.as_ref().map_or(0, |t| t.duration / 2);
+                if from <= t || from > soon {
+                    continue;
+                }
+                // The first pictures of joined clips are those at the moment it begins.
+                let first = |c: &Clip, at: Time| match &c.content {
+                    Content::Media { asset, .. } => {
+                        let a = &p.assets[asset];
+                        Some((c.id.clone(), a, c.source_time(at).clamp(0, (a.duration - 1).max(0))))
+                    }
+                    _ => None,
+                };
+                if let Content::Film { tracks, from: inner } = &c.content {
+                    let all = tracks.iter().filter(|t| !t.hidden && t.kind != TrackKind::Audio).flat_map(|t| &t.clips);
+                    for (id, a, at) in all.filter(|c| (c.start..c.end()).contains(inner)).filter_map(|c| first(c, *inner)) {
+                        pool.warm(&id, a, at);
+                    }
+                } else if let Some((id, a, at)) = first(c, from) {
+                    pool.warm(&id, a, at);
+                }
+            }
+        }
+        plan
+    }
+
+    /// Puts what was planned on top of target 0; answers with the target that has it all.
+    fn compose(&mut self, enc: &mut wgpu::CommandEncoder, p: &Project, plan: Vec<Planned>, t: Time, errors: &mut Vec<String>) -> usize {
+        let mut acc = 0;
+        let mut layers = vec![];
+        for (mut incoming, mut outgoing, transition, backdrop) in plan {
+            if backdrop && let Some(b) = incoming.backdrop(p.backdrop, self.size) {
+                let old = outgoing.as_mut().and_then(|o| o.backdrop(p.backdrop, self.size));
+                let mix = old.is_some().then(|| ("dissolve", transition.map_or(1.0, |t| t.1)));
+                layers.push((b, old, mix));
+            }
+            layers.push((incoming, outgoing, transition));
+        }
+        for (incoming, outgoing, transition) in layers {
+            let blend = index(BLENDS, &incoming.props.blend);
+            let mut clear = |s: &Self, target| drop(s.begin(enc, target, wgpu::Color::TRANSPARENT));
+            clear(self, 2);
+            clear(self, 3);
+            if let Err(e) = self.draw(enc, p, incoming, t, 2, acc, errors) {
+                errors.push(e);
+            }
+            let (kind, progress) = transition.map_or((-1.0, 0.0), |(k, p)| (index(TRANSITIONS, k), p));
+            if let Some(o) = outgoing
+                && let Err(e) = self.draw(enc, p, o, t, 3, acc, errors)
+            {
+                errors.push(e);
+            }
+            let u = [kind, progress, blend, self.size.0 as f32 / self.size.1 as f32];
+            self.pass(enc, &self.comp, 1 - acc, bytemuck::bytes_of(&u), &[(2, &self.targets[2]), (3, &self.targets[acc]), (4, &self.targets[3])]);
+            acc = 1 - acc;
+        }
+        acc
+    }
+
+    /// Draws joined clips by themselves, on nothing.
+    fn film(&mut self, enc: &mut wgpu::CommandEncoder, p: &Project, plan: Vec<Planned>, t: Time, errors: &mut Vec<String>) -> wgpu::TextureView {
+        if self.inner.is_empty() {
+            let (w, h) = self.size;
+            self.inner = (0..5).map(|_| self.texture(w, h, self.hlg.is_some(), wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default())).collect();
+        }
+        std::mem::swap(&mut self.targets, &mut self.inner);
+        // Only the whole can be taken hold of.
+        let known = self.bounds.len();
+        drop(self.begin(enc, 0, wgpu::Color::TRANSPARENT));
+        let at = self.compose(enc, p, plan, t, errors);
+        self.bounds.truncate(known);
+        let view = self.targets[at].clone();
+        std::mem::swap(&mut self.targets, &mut self.inner);
+        view
+    }
+
     /// Renders the project at `t`. `step` is the distance to the expected next frame
     /// (0 when scrubbing). Clips that cannot be read are skipped and reported.
     pub fn render(&mut self, p: &Project, t: Time, size: (u32, u32), pool: &mut FramePool, step: Time) -> Res<(Frame, Vec<String>)> {
@@ -678,58 +804,12 @@ impl Painter {
         self.tick += 1;
         self.bounds.clear();
         let mut errors = vec![];
-        let mut plan = vec![];
-        for track in p.tracks.iter().filter(|t| !t.hidden && t.kind != TrackKind::Audio) {
-            let Some(s) = shown_at(track, t) else { continue };
-            let incoming = self.prepare(p, s.clip, t, pool, step);
-            let outgoing = s.outgoing.map(|c| self.prepare(p, c, t, pool, step));
-            plan.push((incoming, outgoing, s.transition, p.backdrop > 0.0 && track.kind == TrackKind::Main));
-        }
-        if step != 0 {
-            let soon = t + FLICKS;
-            for c in p.tracks.iter().filter(|t| !t.hidden).flat_map(|t| &t.clips) {
-                let from = c.start - c.transition.as_ref().map_or(0, |t| t.duration / 2);
-                if from > t && from <= soon
-                    && let Content::Media { asset, .. } = &c.content
-                {
-                    let a = &p.assets[asset];
-                    pool.warm(&c.id, a, c.source_time(from).clamp(0, (a.duration - 1).max(0)));
-                }
-            }
-        }
-
+        let plan = self.plan(p, &p.tracks, t, pool, step);
         let _turn = Turn::take(self.software);
         let mut enc = self.device.create_command_encoder(&Default::default());
         let bg = p.background;
         drop(self.begin(&mut enc, 0, wgpu::Color { r: bg[0] as f64, g: bg[1] as f64, b: bg[2] as f64, a: 1.0 }));
-        let mut acc = 0;
-        let mut layers = vec![];
-        for (mut incoming, mut outgoing, transition, backdrop) in plan {
-            if backdrop && let Some(b) = incoming.backdrop(p.backdrop, size) {
-                let old = outgoing.as_mut().and_then(|o| o.backdrop(p.backdrop, size));
-                let mix = old.is_some().then(|| ("dissolve", transition.map_or(1.0, |t| t.1)));
-                layers.push((b, old, mix));
-            }
-            layers.push((incoming, outgoing, transition));
-        }
-        for (incoming, outgoing, transition) in layers {
-            let blend = index(BLENDS, &incoming.props.blend);
-            let mut clear = |s: &Self, target| drop(s.begin(&mut enc, target, wgpu::Color::TRANSPARENT));
-            clear(self, 2);
-            clear(self, 3);
-            if let Err(e) = self.draw(&mut enc, incoming, t, 2, acc) {
-                errors.push(e);
-            }
-            let (kind, progress) = transition.map_or((-1.0, 0.0), |(k, p)| (index(TRANSITIONS, k), p));
-            if let Some(o) = outgoing
-                && let Err(e) = self.draw(&mut enc, o, t, 3, acc)
-            {
-                errors.push(e);
-            }
-            let u = [kind, progress, blend, size.0 as f32 / size.1 as f32];
-            self.pass(&mut enc, &self.comp, 1 - acc, bytemuck::bytes_of(&u), &[(2, &self.targets[2]), (3, &self.targets[acc]), (4, &self.targets[3])]);
-            acc = 1 - acc;
-        }
+        let mut acc = self.compose(&mut enc, p, plan, t, &mut errors);
         if let Some(hlg) = &self.hlg {
             self.pass(&mut enc, hlg, 1 - acc, &[0; 16], &[(2, &self.targets[acc])]);
             acc = 1 - acc;

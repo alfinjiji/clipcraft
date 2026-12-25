@@ -16,9 +16,12 @@ Flutter interface, Rust engine.
   duplicate, freeze, reverse, speed curves, keyframes with a choice of easing or a curve you draw, undo, autosave.
   Select several clips to move, copy or delete them together, join them so that they stay
   together, and set markers. Copy only a
-  clip's look, and replace a file while keeping its edits.
+  clip's look, and replace a file while keeping its edits. Combine clips into one, to
+  place, trim and animate them together, and take them apart again.
 - **Cut faster:** take the pauses out of speech, cut a clip by tapping its words, mark every “um”
   at once, split a film at every new shot, and end clips on the beat of the music.
+- **Several cameras:** select videos of the same moment, and they are lined up by their sound. Then
+  switch between them, also while playing.
 - **Start fast:** 8 templates to fill with your own files, and templates of your own.
 - **Picture:** crop, masks to move and turn or to draw by hand, blend modes, 16 filters, 29 effects, 26 transitions, slow
   motion with the moments between frames worked out,
@@ -30,15 +33,16 @@ Flutter interface, Rust engine.
 - **Follow:** text, stickers and overlays can stay on a thing that moves in the video, grow and turn
   with it, and find it again after it was hidden.
 - **People:** cut them out of the background, or keep them in view when a wide video becomes a
-  tall one. Make faces slimmer, eyes bigger, noses smaller, or add a smile. Shaky footage can be
-  steadied.
+  tall one. Make faces slimmer, eyes bigger, noses smaller, or add a smile. Add lipstick, blush
+  and eye shadow in any colour, and whiten teeth. Shaky footage can be steadied.
 - **Text:** styles and fonts, letter and line spacing, two-colour fills, glow, text on an arc, text that types itself, comes word by word
   or lights up each word, colour emoji, captions written from speech, SRT and VTT files,
   reading aloud with the device's own voices.
 - **Music:** 8 tunes composed on the device to the length of your film, free to use anywhere.
-- **Sound:** voice-over, 6 voice changers, music that lowers itself under speech, clips made
+- **Sound:** voice-over with your text moving past to read out, 6 voice changers, music that lowers itself under speech, clips made
   equally loud, 13 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed,
   listening before adding.
+- **Film:** on Android, film with the phone's own camera straight into a project.
 - **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second, or in HDR (HLG, ten bits)
   on devices that can make it, which Windows cannot. Also a GIF, only the
   sound (M4A), or one picture (PNG). Everything or a part, with your own bit rate if you like,
@@ -139,7 +143,7 @@ On a Mac, use Cmd in place of Ctrl.
 Space plays. S splits. Delete removes. Arrows step a frame, with Shift ten. Ctrl+Z and
 Ctrl+Shift+Z undo and redo. Ctrl+D duplicates. Ctrl+C and Ctrl+V copy and paste a clip;
 Ctrl+Shift+V pastes only its look. Ctrl+A selects everything; Ctrl or Shift with a click adds
-one clip. Ctrl+G joins the selected clips, with Shift it parts them. M sets or removes a marker, and the up and down arrows jump between markers. Ctrl+E exports. Ctrl+wheel zooms the timeline.
+one clip. Ctrl+G joins the selected clips, with Shift it parts them. M sets or removes a marker, and the up and down arrows jump between markers. In a clip with several cameras, 1 to 9 switch between them. Ctrl+E exports. Ctrl+wheel zooms the timeline.
 
 On Linux projects are in `~/.local/share/clipcraft`; previews and waveforms, which can be deleted,
 are in `~/.cache/clipcraft`.

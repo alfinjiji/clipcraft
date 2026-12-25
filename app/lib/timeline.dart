@@ -329,7 +329,8 @@ class _TimelineState extends State<Timeline> {
   /// Track under the pointer when it can hold the clip, null for a new or free one.
   String? _rowFor(Clip c, Track from) {
     final y = _down.dy + _moved.dy + v.y;
-    final picture = c.media != null && s.assetOf(c)?.kind != 'audio';
+    final picture =
+        c.isFilm || c.media != null && s.assetOf(c)?.kind != 'audio';
     bool fits(Track t) =>
         !t.locked &&
         (t.kind == from.kind ||
@@ -716,6 +717,8 @@ class _LanesPainter extends CustomPainter {
             ? title(c.shape!['shape'])
             : c.isLayer
             ? layerName(c)
+            : c.isFilm
+            ? 'Combined clip'
             : asset?.name ?? '');
     label = label.replaceAll('\n', ' ');
     if (missing) label = 'Missing: $label';

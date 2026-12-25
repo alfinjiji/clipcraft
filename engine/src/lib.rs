@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "android")]
 pub mod android;
+pub mod align;
 pub mod api;
 pub mod audio;
 pub mod edit;

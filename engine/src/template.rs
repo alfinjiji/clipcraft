@@ -48,6 +48,7 @@ pub fn fill(t: &Project, files: &[Asset], name: &str) -> Result<Project, String>
             let Some(a) = find(asset) else { return true };
             (*asset, *source_in) = (a.id.clone(), 0);
             c.beats.clear();
+            c.angles.clear();
             if a.kind == AssetKind::Image {
                 (*speed, *reversed, *frozen) = (1.0, false, false);
                 curve.clear();

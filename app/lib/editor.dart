@@ -120,6 +120,12 @@ class _EditorPageState extends State<EditorPage>
           s.selected = null;
           setState(() => _full = false);
         },
+        _ when s.filmedAt(s.playhead.value) != null => switch (int.tryParse(
+          k.keyLabel,
+        )) {
+          final int n when n > 0 => () => s.showCamera(n - 1),
+          _ => null,
+        },
         _ => null,
       };
     }
@@ -484,6 +490,8 @@ class _EditorPageState extends State<EditorPage>
       ? title(c.shape!['shape'])
       : c.isLayer
       ? 'Layer'
+      : c.isFilm
+      ? 'Combined clip'
       : s.assetOf(c)?.name ?? 'Clip';
 
   Widget _inspector() {
@@ -779,6 +787,11 @@ class _EditorPageState extends State<EditorPage>
                 item('x', 'Part', s.part)
               else if (s.several)
                 item('link', 'Join', s.join),
+              if (s.several && !s.selection.every((c) => isSound(s, c)))
+                item('copy', 'Combine', s.combine),
+              if (s.several &&
+                  s.selection.every((c) => c.media != null && hasSound(s, c)))
+                item('media', 'Cameras', s.joinCameras),
               item('trash', 'Delete', s.deleteSelected),
             ]
           : [
@@ -803,6 +816,7 @@ class _EditorPageState extends State<EditorPage>
                   () => s.edit('reverse', {'clip': c.id}),
                 ),
               ],
+              if (c.isFilm) item('many', 'Take apart', () => s.takeApart(c)),
               item('copy', 'Duplicate', _duplicate),
               item('copy', 'Copy', s.copy),
               if (s.copied.value.isNotEmpty) ...[
@@ -828,6 +842,7 @@ class _EditorPageState extends State<EditorPage>
     'style' => c.text != null ? 'text' : 'adjust',
     'sound' => 'vol',
     'speed' => 'speed',
+    'cameras' => 'media',
     'motion' => 'anim',
     'crop' => 'crop',
     'mask' => 'mask',

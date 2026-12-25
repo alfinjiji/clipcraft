@@ -873,7 +873,7 @@ impl Sounds {
         // Playback and export may both ask; they must not write the same file at once.
         static ONE: Mutex<()> = Mutex::new(());
         let _turn = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let clips = || p.tracks.iter().flat_map(|t| &t.clips);
+        let clips = || p.every_clip().map(|c| c.0);
         let keys: std::collections::HashSet<u64> = clips().filter(|c| stretched(c)).map(warp_key).collect();
         self.0.lock().unwrap().warp.retain(|k, _| keys.contains(k));
         let mut changed = false;

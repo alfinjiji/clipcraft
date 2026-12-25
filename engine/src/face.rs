@@ -2,14 +2,30 @@
 //! The shader moves the picture around these places; `warps` says where and how far.
 
 use crate::media::Image;
+use std::ops::Range;
 use std::sync::{Arc, OnceLock};
+use tiny_skia::{FillRule, Mask, Path, PathBuilder, Transform};
 use tract_onnx::prelude::*;
 
 type Res<T> = Result<T, String>;
 type P = (f32, f32);
 
 /// Places kept of each face, by their number in the network's 478 points.
-const KEPT: [usize; 19] = [468, 473, 33, 133, 263, 362, 1, 129, 358, 61, 291, 152, 10, 132, 172, 150, 361, 397, 379];
+const KEPT: [usize; 95] = [
+    468, 473, 33, 133, 263, 362, 1, 129, 358, 61, 291, 152, 10, 132, 172, 150, 361, 397, 379,
+    // Cheeks.
+    50, 280,
+    // Around the lips, outside and inside.
+    61, 146, 91, 181, 84, 17, 314, 405, 321, 375, 291, 409, 270, 269, 267, 0, 37, 39, 40, 185,
+    78, 95, 88, 178, 87, 14, 317, 402, 318, 324, 308, 415, 310, 311, 312, 13, 82, 81, 80, 191,
+    // Upper eyelids: along the lashes, then back above the crease.
+    33, 246, 161, 160, 159, 158, 157, 173, 133, 190, 56, 28, 27, 29, 30, 247, 130,
+    263, 466, 388, 387, 386, 385, 384, 398, 362, 414, 286, 258, 257, 259, 260, 467, 359,
+];
+const CHEEKS: [usize; 2] = [19, 20];
+const LIPS: Range<usize> = 21..41;
+const MOUTH: Range<usize> = 41..61;
+const LIDS: [Range<usize>; 2] = [61..78, 78..95];
 const EYE_L: usize = 0;
 const EYE_R: usize = 1;
 const NOSE: usize = 6;
@@ -88,6 +104,101 @@ impl Face {
             }
         }
         out
+    }
+}
+
+/// Where make-up goes, for a picture of this shape: lips, cheeks, eyelids and teeth in the
+/// four channels, 255 the most.
+pub fn places(faces: &[Face], aspect: f32) -> Option<Image> {
+    const LONG: f32 = 1024.0;
+    if faces.is_empty() || !(0.01..=100.0).contains(&aspect) {
+        return None;
+    }
+    let (w, h) = if aspect > 1.0 { (LONG, (LONG / aspect).round().max(16.0)) } else { ((LONG * aspect).round().max(16.0), LONG) };
+    let (wide, high) = (w as usize, h as usize);
+    let at = |p: P| (p.0 * h + w / 2.0, p.1 * h + h / 2.0);
+    let mut data = vec![0u8; wide * high * 4];
+    for f in faces {
+        let p = f.0.map(at);
+        let s = far(p[EYE_L], p[EYE_R]);
+        // Too small to see, or nonsense.
+        if !(4.0..LONG).contains(&s) || p.iter().any(|q| q.0.abs() > LONG * 8.0 || q.1.abs() > LONG * 8.0) {
+            continue;
+        }
+        let ring = |b: &mut PathBuilder, r: &Range<usize>| {
+            for (i, q) in p[r.clone()].iter().enumerate() {
+                if i == 0 { b.move_to(q.0, q.1) } else { b.line_to(q.0, q.1) }
+            }
+            b.close();
+        };
+        let shape = |list: &[Range<usize>]| {
+            let mut b = PathBuilder::new();
+            list.iter().for_each(|r| ring(&mut b, r));
+            b.finish()
+        };
+        paint(&mut data, (wide, high), 0, shape(&[LIPS, MOUTH]), s * 0.03);
+        paint(&mut data, (wide, high), 2, shape(&LIDS), s * 0.07);
+        paint(&mut data, (wide, high), 3, shape(&[MOUTH]), s * 0.02);
+        // From the side the far cheek is hidden.
+        let across = |a: usize, b: usize| ((far(p[a], p[b]) / s - 0.2) / 0.2).clamp(0.0, 1.0);
+        for (c, seen) in CHEEKS.into_iter().zip([across(EYE_L, NOSE), across(EYE_R, NOSE)]) {
+            let (x, y) = p[c];
+            let r = s * 0.42;
+            for j in (y - r).max(0.0) as usize..(y + r).clamp(0.0, h) as usize {
+                for i in (x - r).max(0.0) as usize..(x + r).clamp(0.0, w) as usize {
+                    let d = far((i as f32 + 0.5, j as f32 + 0.5), (x, y)) / r;
+                    let v = &mut data[(j * wide + i) * 4 + 1];
+                    *v = (*v).max(((1.0 - d * d).max(0.0).powi(2) * seen * 255.0) as u8);
+                }
+            }
+        }
+    }
+    Some(Image::new(w as u32, h as u32, 0, data))
+}
+
+/// Fills a shape in one channel, with a soft edge.
+fn paint(data: &mut [u8], (w, h): (usize, usize), channel: usize, path: Option<Path>, soft: f32) {
+    let Some(path) = path else { return };
+    let r = (soft.round() as usize).clamp(1, 24);
+    let b = path.bounds();
+    let edge = 2.0 * r as f32 + 1.0;
+    let (x0, y0) = ((b.left() - edge).floor() as i32, (b.top() - edge).floor() as i32);
+    let (bw, bh) = ((b.width() + edge * 2.0).ceil() as u32 + 1, (b.height() + edge * 2.0).ceil() as u32 + 1);
+    if bw > 2048 || bh > 2048 {
+        return;
+    }
+    let Some(mut mask) = Mask::new(bw, bh) else { return };
+    mask.fill_path(&path, FillRule::EvenOdd, true, Transform::from_translate(-x0 as f32, -y0 as f32));
+    let (bw, bh) = (bw as usize, bh as usize);
+    let mut a = mask.data().to_vec();
+    let mut b = vec![0u8; a.len()];
+    // Along the rows, then along the columns, twice each.
+    for (next, line, count, step) in [(1, bw, bh, bw), (bw, bh, bw, 1), (1, bw, bh, bw), (bw, bh, bw, 1)] {
+        for l in 0..count {
+            let from = l * step;
+            let mut sum = 0u32;
+            for i in 0..line + r {
+                if i < line {
+                    sum += a[from + i * next] as u32;
+                }
+                if i > 2 * r {
+                    sum -= a[from + (i - 2 * r - 1) * next] as u32;
+                }
+                if i >= r {
+                    b[from + (i - r) * next] = (sum / (2 * r as u32 + 1)) as u8;
+                }
+            }
+        }
+        std::mem::swap(&mut a, &mut b);
+    }
+    for j in 0..bh {
+        for i in 0..bw {
+            let (x, y) = (x0 + i as i32, y0 + j as i32);
+            if (0..w as i32).contains(&x) && (0..h as i32).contains(&y) {
+                let v = &mut data[(y as usize * w + x as usize) * 4 + channel];
+                *v = (*v).max(a[j * bw + i]);
+            }
+        }
     }
 }
 
@@ -267,7 +378,7 @@ mod tests {
     use super::*;
 
     fn face() -> Face {
-        let mut p = [(0.0, 0.0); 19];
+        let mut p = [(0.0, 0.0); KEPT.len()];
         for (i, q) in [(EYE_L, (-0.05, 0.0)), (EYE_R, (0.05, 0.0)), (NOSE, (0.0, 0.05)), (WING_L, (-0.02, 0.05)), (WING_R, (0.02, 0.05)), (MOUTH_L, (-0.03, 0.09)), (MOUTH_R, (0.03, 0.09)), (CHIN, (0.0, 0.15))] {
             p[i] = q;
         }
@@ -284,7 +395,29 @@ mod tests {
         assert_eq!(Face::unpack(&Face::pack(&f)), f);
         assert!(Face::unpack(&[0xff; 500]).is_empty());
         assert_eq!(Face::unpack(&Face::pack(&[face(); 9])).len(), MOST);
-        assert!(Face([(0.0, 0.0); 19]).warps(&[1.0; 5]).is_empty());
+        assert!(Face([(0.0, 0.0); KEPT.len()]).warps(&[1.0; 5]).is_empty());
+    }
+
+    #[test]
+    fn make_up_stays_inside_the_picture() {
+        assert!(places(&[], 1.5).is_none());
+        let mut f = face();
+        for (i, k) in LIPS.enumerate() {
+            let t = i as f32 / 20.0 * std::f32::consts::TAU;
+            f.0[k] = (t.cos() * 0.03, 0.09 + t.sin() * 0.015);
+            f.0[MOUTH.start + i] = (t.cos() * 0.02, 0.09 + t.sin() * 0.005);
+        }
+        (f.0[CHEEKS[0]], f.0[CHEEKS[1]]) = ((-0.05, 0.06), (0.05, 0.06));
+        let img = places(&[f], 16.0 / 9.0).unwrap();
+        assert_eq!((img.width, img.height), (1024, 576));
+        let at = |x: f32, y: f32, c: usize| img.data[(((y + 0.5) * 576.0) as usize * 1024 + (x * 576.0 + 512.0) as usize) * 4 + c];
+        assert!(at(0.0, 0.1, 0) > 150 && at(0.0, 0.09, 0) < 90 && at(0.0, 0.09, 3) > 200 && at(0.0, 0.13, 0) == 0, "{:?}", [at(0.0, 0.1, 0), at(0.0, 0.09, 0), at(0.0, 0.09, 3)]);
+        assert!(at(-0.05, 0.06, 1) > 230 && at(0.05, 0.06, 1) > 230 && at(0.0, -0.1, 1) == 0);
+        // Half outside, far outside, and nonsense.
+        for (x, k) in [(0.88, 1.0), (30.0, 1.0), (0.0, 80.0), (0.0, 0.0)] {
+            let g = Face(f.0.map(|p| (p.0 * k + x, p.1 * k)));
+            places(&[g, f], 16.0 / 9.0).unwrap();
+        }
     }
 
     #[test]

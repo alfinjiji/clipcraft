@@ -29,10 +29,11 @@ struct Layer {
   look: vec4f,    // steadied view: a, b, x, y in picture heights
   more: vec4f,    // sharpen, smooth skin, 1 = colours are mixed, 1 = curves
   place: vec4f,   // mask centre x, y, cos, sin
-  mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta; w: strength of the look, number of warps, way to the next frame, number of corners
+  mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta; w: strength of the look, number of warps, way to the next frame, number of corners, 1 = make-up, whiter teeth
   curves: array<vec4f, 5>, // what 0, 1/4, 1/2, 3/4, 1 become, for red, green, blue and all light
   warps: array<vec4f, 78>, // in pairs: centre, reach, growth; shift. In picture heights
   corners: array<vec4f, 16>, // of a drawn mask, two in each
+  makeup: array<vec4f, 3>, // colour and strength on lips, cheeks and eyelids
 }
 @group(0) @binding(0) var<uniform> u: Layer;
 @group(0) @binding(1) var smp: sampler;
@@ -41,6 +42,7 @@ struct Layer {
 @group(0) @binding(6) var table: texture_2d<f32>;
 @group(0) @binding(7) var later: texture_2d<f32>;
 @group(0) @binding(8) var flow: texture_2d<f32>; // right, left, down, up
+@group(0) @binding(9) var places: texture_2d<f32>; // of make-up: lips, cheeks, eyelids, teeth
 
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 
@@ -78,6 +80,19 @@ fn moment(uv: vec2f) -> vec4f {
   return mix(textureSampleLevel(src, smp, uv - d * f, 0.0), textureSampleLevel(later, smp, uv + d * (1.0 - f), 0.0), f);
 }
 
+// Make-up colours the skin but keeps its light and shade.
+fn made_up(s: vec4f, uv: vec2f) -> vec4f {
+  let m = textureSampleLevel(places, smp, uv, 0.0) * vec4f(u.makeup[0].w, u.makeup[1].w, u.makeup[2].w, u.mixer[5].w);
+  let light = beyond(s.rgb);
+  var c = s.rgb / light;
+  let l = dot(c, LUMA);
+  c = mix(c, u.makeup[0].rgb * (0.3 + 1.2 * l) + 0.25 * smoothstep(0.6, 1.0, l), m.x * 0.85);
+  c = mix(c, c * (0.35 + 0.75 * u.makeup[1].rgb), m.y * 0.8);
+  c = mix(c, c * (0.15 + u.makeup[2].rgb), m.z * 0.8);
+  c = mix(c, min(vec3f(l) * vec3f(1.12, 1.12, 1.1) + 0.06, vec3f(1.0)), m.w * smoothstep(0.3, 0.5, l) * 0.8);
+  return vec4f(c * light, s.a);
+}
+
 fn fetch(uv_in: vec2f) -> vec4f {
   var uv = clamp(uv_in, u.crop.xy, 1.0 - u.crop.zw);
   uv = select(uv, 1.0 - uv, u.flip.xy > vec2f(0.5));
@@ -85,11 +100,14 @@ fn fetch(uv_in: vec2f) -> vec4f {
   let seen = vec2f(u.look.x * q.x - u.look.y * q.y + u.look.z, u.look.y * q.x + u.look.x * q.y + u.look.w);
   uv = reshaped(seen) / vec2f(u.canvas.w, 1.0) + 0.5;
   let there = select(1.0, smoothstep(0.4, 0.75, person(uv)), u.key.w > 0.5);
+  let upright = uv;
   let turns = i32(u.rot.z);
   if (turns == 1) { uv = vec2f(uv.y, 1.0 - uv.x); }
   if (turns == 2) { uv = 1.0 - uv; }
   if (turns == 3) { uv = vec2f(1.0 - uv.y, uv.x); }
-  return moment(uv) * there;
+  var s = moment(uv);
+  if (u.mixer[4].w > 0.5) { s = made_up(s, upright); }
+  return s * there;
 }
 
 fn hash(p: vec2f) -> f32 {
@@ -671,14 +689,17 @@ fn blend(b0: vec3f, s: vec3f) -> vec3f {
 }
 
 @fragment fn fs_comp(in: Vs) -> @location(0) vec4f {
-  let under = textureSampleLevel(base, smp, in.uv, 0.0).rgb;
+  // Joined clips are put on nothing, everything else on a full background.
+  let film = textureSampleLevel(base, smp, in.uv, 0.0);
+  let under = film.rgb / max(film.a, 0.0001);
   var top = vec4f(0.0);
   if (m.a.x < -0.5) { top = textureSampleLevel(src, smp, in.uv, 0.0); } else { top = transition(in.uv); }
-  if (i32(m.a.z) == 0) { return vec4f(top.rgb + under * (1.0 - top.a), 1.0); }
+  let full = top.a + film.a * (1.0 - top.a);
+  if (i32(m.a.z) == 0) { return vec4f(top.rgb + film.rgb * (1.0 - top.a), full); }
   let s = top.rgb / max(top.a, 0.0001);
   let a = beyond(under);
   let b = beyond(s);
-  return vec4f(mix(under, blend(under / a, s / b) * max(a, b), top.a), 1.0);
+  return vec4f(mix(film.rgb, mix(s, blend(under / a, s / b) * max(a, b), film.a), top.a), full);
 }
 
 // BT.2020 colours in hybrid log-gamma, for a display of 1000 nits with white at 203.

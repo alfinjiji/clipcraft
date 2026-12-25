@@ -42,6 +42,9 @@ pub struct Project {
     pub assets: BTreeMap<String, Asset>,
     /// Bottom-most first. `tracks[0]` is always the main track.
     pub tracks: Vec<Track>,
+    /// What is read out while recording.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub script: String,
     /// Moments the user wants to find again, in order.
     #[serde(default)]
     pub markers: Vec<Time>,
@@ -131,6 +134,13 @@ pub enum Content {
     /// Changes everything beneath it: its looks, effects and blur apply to the film so far.
     /// Its place, size and turn move the mask, not the picture.
     Layer,
+    /// Clips joined into one, on tracks of their own that begin at 0. `from` is where in them
+    /// this clip begins. They hold no such clips themselves.
+    Film {
+        tracks: Vec<Track>,
+        #[serde(default)]
+        from: Time,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -220,6 +230,10 @@ pub struct Props {
     pub denoise: bool,
     /// Reshapes faces: slimmer, bigger eyes, smaller nose, shorter chin, smile; 0 leaves them.
     pub face: [f32; 5],
+    /// Lipstick, blush, eye shadow and whiter teeth, 0..1 each.
+    pub makeup: [f32; 4],
+    /// Colours of the first three.
+    pub makeup_colors: [[f32; 3]; 3],
     /// Bass, middle and treble: 1 is much louder, -1 much quieter.
     pub eq: [f32; 3],
     /// Changes how the sound is heard; one of `VOICES`.
@@ -304,6 +318,8 @@ impl Default for Props {
             volume: 1.0,
             denoise: false,
             face: [0.0; 5],
+            makeup: [0.0; 4],
+            makeup_colors: [[0.72, 0.1, 0.2], [0.95, 0.45, 0.45], [0.45, 0.3, 0.5]],
             eq: [0.0; 3],
             voice: "none".into(),
             keep_pitch: true,
@@ -434,6 +450,9 @@ impl Props {
         }
         for v in self.face {
             check("face", v, -1.0, 1.0)?;
+        }
+        for v in self.makeup.iter().chain(self.makeup_colors.iter().flatten()) {
+            check("make-up", *v, 0.0, 1.0)?;
         }
         for v in self.eq {
             check("equaliser", v, -1.0, 1.0)?;
@@ -635,10 +654,22 @@ pub struct Clip {
     /// Beat markers in source time, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beats: Vec<Time>,
+    /// The cameras this moment was filmed with, if there are several. The clip shows one of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub angles: Vec<Angle>,
     /// Clips with the same one are selected and moved together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
 }
+
+/// One of several cameras. The same moment has the same source time less `shift` in all.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Angle {
+    pub asset: String,
+    pub shift: Time,
+}
+/// Cameras one moment can have.
+pub const ANGLES: usize = 9;
 
 /// Multiplier at `x`; the ends extend outwards unchanged.
 pub fn curve_at(curve: &[[f64; 2]], x: f64) -> f64 {
@@ -708,6 +739,7 @@ impl Clip {
     /// Source time for timeline time `t`. May lie outside the clip during transitions.
     pub fn source_time(&self, t: Time) -> Time {
         match &self.content {
+            Content::Film { from, .. } => from + t - self.start,
             Content::Media { source_in, frozen: true, .. } => *source_in,
             Content::Media { source_in, reversed, .. } => {
                 let offset = self.source_offset(t - self.start);
@@ -796,6 +828,7 @@ pub fn sample_keys(keys: &[Key], t: Time) -> Option<f32> {
 impl Project {
     pub fn new(name: &str, width: u32, height: u32, fps: u32) -> Self {
         Project {
+            script: String::new(),
             version: VERSION,
             id: new_id(),
             name: name.into(),
@@ -819,6 +852,17 @@ impl Project {
     pub fn snap(&self, t: Time) -> Time {
         let f = self.frame();
         (t + f / 2).div_euclid(f) * f
+    }
+    /// All clips, also those joined into one, each with whether it can be seen and heard.
+    pub fn every_clip(&self) -> impl Iterator<Item = (&Clip, bool, bool)> {
+        self.tracks.iter().flat_map(|t| {
+            let (seen, heard) = (!t.hidden && t.kind != TrackKind::Audio, !t.muted);
+            t.clips.iter().flat_map(move |c| {
+                let inner: &[Track] = if let Content::Film { tracks, .. } = &c.content { tracks } else { &[] };
+                let inner = inner.iter().flat_map(move |t| t.clips.iter().map(move |c| (c, seen && !t.hidden && t.kind != TrackKind::Audio, heard && !t.muted)));
+                std::iter::once((c, seen, heard)).chain(inner)
+            })
+        })
     }
     pub fn duration(&self) -> Time {
         self.tracks.iter().flat_map(|t| &t.clips).map(Clip::end).max().unwrap_or(0)
@@ -865,6 +909,9 @@ impl Project {
         if m.len() > 1_000 || m.windows(2).any(|w| w[1] <= w[0]) || m.iter().any(|t| !(0..=MAX_TIME).contains(t)) {
             return Err("invalid markers".into());
         }
+        if self.script.len() > 100_000 {
+            return Err("the script is too long".into());
+        }
         if self.cover.is_some_and(|t| !(0..=MAX_TIME).contains(&t)) {
             return Err("invalid cover".into());
         }
@@ -874,11 +921,27 @@ impl Project {
         {
             return Err("invalid track layout".into());
         }
-        if self.tracks.iter().map(|t| t.clips.len()).sum::<usize>() > MAX_CLIPS {
+        if self.every_clip().count() > MAX_CLIPS {
             return Err("too many clips".into());
         }
         let mut ids = std::collections::HashSet::new();
-        for t in &self.tracks {
+        self.validate_tracks(&self.tracks, &mut ids)?;
+        for c in self.tracks.iter().flat_map(|t| &t.clips) {
+            let Content::Film { tracks, from } = &c.content else { continue };
+            let end = tracks.iter().flat_map(|t| &t.clips).map(Clip::end).max().unwrap_or(0);
+            if tracks.is_empty() || tracks.len() > MAX_TRACKS || !(0..=MAX_TIME).contains(from) || from + c.duration > end {
+                return Err("invalid combined clips".into());
+            }
+            if tracks.iter().flat_map(|t| &t.clips).any(|c| matches!(c.content, Content::Film { .. })) {
+                return Err("combined clips cannot hold others; take those apart first".into());
+            }
+            self.validate_tracks(tracks, &mut ids)?;
+        }
+        Ok(())
+    }
+
+    fn validate_tracks<'a>(&self, tracks: &'a [Track], ids: &mut std::collections::HashSet<&'a String>) -> Result<(), String> {
+        for t in tracks {
             let mut end = 0;
             for c in &t.clips {
                 if !ids.insert(&c.id) {
@@ -941,7 +1004,7 @@ impl Project {
                     check("colour", *v, 0.0, 1.0)?;
                 }
             }
-            Content::Layer => {}
+            Content::Layer | Content::Film { .. } => {}
             Content::Shape { shape, color } => {
                 if !SHAPES.contains(&shape.as_str()) {
                     return Err("unknown shape".into());
@@ -953,6 +1016,11 @@ impl Project {
         }
         if c.group.as_ref().is_some_and(|g| !valid_id(g)) {
             return Err("invalid group".into());
+        }
+        let known = |a: &Angle| self.assets.get(&a.asset).is_some_and(|a| a.kind == AssetKind::Video) && (-MAX_TIME..=MAX_TIME).contains(&a.shift);
+        let twice = |i: usize| c.angles[..i].iter().any(|a| a.asset == c.angles[i].asset);
+        if c.angles.len() > ANGLES || !c.angles.iter().all(known) || (0..c.angles.len()).any(twice) {
+            return Err("invalid cameras".into());
         }
         if c.beats.len() > 20_000 || c.beats.windows(2).any(|w| w[1] <= w[0]) {
             return Err("invalid beat markers".into());

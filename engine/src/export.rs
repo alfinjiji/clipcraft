@@ -74,7 +74,7 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings,
     if s.codec == "gif" && (s.short > 720 || to - from > 60 * FLICKS) {
         return Err("a GIF can be at most 720 pixels high or wide and a minute long; choose a video format instead".into());
     }
-    for c in p.tracks.iter().filter(|t| !(t.hidden && t.muted)).flat_map(|t| &t.clips) {
+    for c in p.every_clip().filter(|c| c.1 || c.2).map(|c| c.0) {
         if let Content::Media { asset, .. } = &c.content
             && !Path::new(&p.assets[asset].path).is_file()
         {

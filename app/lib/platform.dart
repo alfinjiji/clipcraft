@@ -71,6 +71,10 @@ Future<void> keepAwake(bool on) async {
 Future<bool> allowMicrophone() async =>
     !Platform.isAndroid || (await _ask<bool>('microphone') ?? false);
 
+/// Opens the phone's camera. Answers with the video, or null if none was made.
+Future<List<String>> film() async =>
+    (await _ask<List<Object?>>('film'))?.cast<String>() ?? [];
+
 const videoTypes = [
   'mp4',
   'mov',
