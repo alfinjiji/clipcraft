@@ -351,7 +351,7 @@ fn whole_journey() {
     let shown = |more_than: u64| {
         let began = Instant::now();
         while app.0.player.shared.shown.load(std::sync::atomic::Ordering::SeqCst) <= more_than {
-            assert!(began.elapsed() < Duration::from_secs(20), "no frames are drawn");
+            assert!(began.elapsed() < Duration::from_secs(20), "not more than {more_than} frames are drawn: {}", app.raw(json!({ "cmd": "poll" })));
             std::thread::sleep(Duration::from_millis(5));
         }
     };
@@ -443,6 +443,16 @@ fn speech_becomes_captions_at_the_right_time() {
     let lunch = lines.iter().find(|l| l["text"].as_str().unwrap().contains("lunch")).unwrap();
     assert!(at(lunch, "start") > (5 * FLICKS + end) / 2, "{lines:?}");
     app.edit(json!({ "items": lines }), "add_captions");
+    // Word by word, to cut the clip by its text.
+    app.call(json!({ "cmd": "transcribe", "clip": clip, "language": "en", "words": true }));
+    let e = app.wait("words", 1).remove(0);
+    let words = e["lines"].as_array().unwrap_or_else(|| panic!("{e}"));
+    assert!(e["clip"] == clip && (17..24).contains(&words.len()), "{words:?}");
+    assert!(words.iter().all(|w| !w["text"].as_str().unwrap().contains(' ')), "{words:?}");
+    assert!(words.windows(2).all(|w| at(&w[0], "end") <= at(&w[1], "start") + FLICKS / 5), "{words:?}");
+    let river = words.iter().find(|w| w["text"].as_str().unwrap().contains("river")).unwrap();
+    let part = (at(river, "start") - 5 * FLICKS) as f64 / (end - 5 * FLICKS) as f64;
+    assert!((0.3..0.62).contains(&part), "{part}");
     // Stopping is quick, and nothing arrives afterwards.
     app.call(json!({ "cmd": "transcribe", "language": "en" }));
     std::thread::sleep(Duration::from_millis(300));
@@ -682,9 +692,9 @@ fn hdr_and_large_videos() {
     // Previews use the copy even when the original is gone; exports never do.
     a.path = "/nowhere.mp4".into();
     let mut pool = FramePool::new((640, 360));
-    assert!(pool.request("c", &a, 0, 0).wait().is_err());
+    assert!(pool.request("c", &a, 0, 0, false).wait().is_err());
     pool.proxies = Some(dir.clone());
-    assert!(pool.request("c", &a, 0, 0).wait().is_ok());
+    assert!(pool.request("c", &a, 0, 0, false).wait().is_ok());
     drop((y, pool));
     let _ = std::fs::remove_dir_all(dir); // Windows refuses while a thread is still letting go.
 }
@@ -772,7 +782,10 @@ fn every_look_changes_the_picture() {
             let p = with(&|c| match kind {
                 "filter" => c.props.filter = x.to_string(),
                 "effect" => c.props.effect = x.to_string(),
-                _ => c.props.mask = x.to_string(),
+                _ => {
+                    c.props.mask = x.to_string();
+                    c.props.mask_points = vec![[-0.6, -0.8], [0.7, -0.5], [0.0, 0.0], [0.5, 0.8]];
+                }
             });
             // Moving effects rest at some instants, so look at two.
             let seen = differs(&draw(format!("{kind} {x}"), &p, t1), &plain)
@@ -1093,4 +1106,227 @@ fn hdr_exports_keep_bright_light() {
     }
     assert!((light(&to, 400, 100) - 1.0).abs() < 0.06 && light(&to, 560, 100) > 4.5, "{} {}", light(&to, 400, 100), light(&to, 560, 100));
     assert!((light(&to, 560, 288) - 1.0).abs() < 0.06, "the white square {}", light(&to, 560, 288));
+}
+
+#[test]
+fn slow_motion_shows_the_moments_between_frames() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "s", "width": 640, "height": 360, "fps": 30 }));
+    let a = app.import(&["kite.mp4"]);
+    let id = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].as_str().unwrap().to_string();
+    let mut p = project(&app.edit(json!({ "clip": id, "speed": 0.25 }), "speed"));
+    let mut r = Renderer::new().unwrap();
+    // The middle and size of the kite's red corner.
+    let red = |f: &Frame| {
+        let (mut x, mut y, mut n) = (0.0, 0.0, 0.0);
+        for (i, c) in f.data.chunks(4).enumerate() {
+            if c[0] > 190 && c[1] < 80 && c[2] < 80 {
+                (x, y, n) = (x + (i % 640) as f32, y + (i / 640) as f32, n + 1.0);
+            }
+        }
+        assert!(n > 100.0, "the corner is gone: {n}");
+        (x / n, y / n, n)
+    };
+    for flowing in [false, true] {
+        p.tracks[0].clips[0].props.flowing = flowing;
+        let mut pool = FramePool::new((640, 360));
+        let mut at = |t: Time| {
+            let (f, e) = r.render(&p, t, (640, 360), &mut pool, FLICKS / 30).unwrap();
+            assert!(e.is_empty(), "{e:?}");
+            red(&f)
+        };
+        for i in [2i64, 40, 41, 90, 12] {
+            let step = |k: i64| (i * 4 + k) * FLICKS / 30;
+            let (from, half, to) = (at(step(0)), at(step(2)), at(step(4)));
+            let off = (half.0 - (from.0 + to.0) / 2.0).hypot(half.1 - (from.1 + to.1) / 2.0);
+            let far = (from.0 - to.0).hypot(from.1 - to.1);
+            if flowing {
+                assert!(off < 1.0 && off < far * 0.25 && (half.2 / from.2 - 1.0).abs() < 0.2, "frame {i}: {off} pixels off, size {} was {}", half.2, from.2);
+            } else {
+                assert!(off > far * 0.4, "frame {i} already moves: {off} of {far}");
+            }
+        }
+    }
+}
+
+#[test]
+fn layers_change_only_what_is_beneath_and_inside() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "l", "width": 1280, "height": 720, "fps": 30 }));
+    let a = app.import(&["green.mp4", "bars.mp4"]);
+    app.edit(json!({ "asset": a[0], "at": 0 }), "add_media");
+    let under = app.edit(json!({ "at": 0, "shape": "square", "color": [1, 0, 0, 1], "props": { "x": -0.3, "scale": 0.3 } }), "add_shape");
+    let layer = app.edit(json!({ "at": 0, "props": { "effect": "invert", "effect_amount": 1.0 } }), "add_layer")["select"].clone();
+    let over = app.edit(json!({ "at": 0, "shape": "square", "color": [1, 0, 0, 1], "props": { "x": 0.3, "scale": 0.3 } }), "add_shape");
+    assert!(project(&under).tracks.len() < project(&over).tracks.len());
+    let mut r = Renderer::new().unwrap();
+    let mut pool = FramePool::new((640, 360));
+    let mut draw = |s: &Value| {
+        let (f, e) = r.render(&project(s), FLICKS, (640, 360), &mut pool, 0).unwrap();
+        assert!(e.is_empty(), "{e:?}");
+        (f, r.bounds.clone())
+    };
+    let (f, b) = draw(&over);
+    assert!(close(pixel(&f, 0.2, 0.5), [0, 255, 255], 6), "beneath: {:?}", pixel(&f, 0.2, 0.5));
+    assert!(close(pixel(&f, 0.8, 0.5), [255, 0, 0], 6), "above: {:?}", pixel(&f, 0.8, 0.5));
+    assert!(close(pixel(&f, 0.5, 0.1), [223, 63, 191], 12), "film: {:?}", pixel(&f, 0.5, 0.1));
+    assert_eq!(b.len(), 3, "a layer over everything cannot be taken hold of");
+
+    // With a mask only that part changes, and moving the clip moves the part, not the film.
+    let s = app.edit(json!({ "clip": layer, "patch": { "mask": "rectangle", "mask_size": 0.3, "mask_feather": 0.0, "x": -0.3 } }), "props");
+    let (f, b) = draw(&s);
+    assert!(close(pixel(&f, 0.2, 0.5), [0, 255, 255], 6) && close(pixel(&f, 0.5, 0.1), [32, 192, 64], 8), "{:?}", pixel(&f, 0.5, 0.1));
+    let b = b.iter().find(|b| b.id == layer.as_str().unwrap()).unwrap();
+    assert!((b.x - 0.2).abs() < 1e-4 && (b.w - 0.3).abs() < 1e-4 && (b.h - 0.3).abs() < 1e-4, "{b:?}");
+    // Blurred, the square's side is soft inside the mask and sharp outside it.
+    let s = app.edit(json!({ "clip": layer, "patch": { "effect": "none", "blur": 1.0, "mask_size": 0.2 } }), "props");
+    let (f, _) = draw(&s);
+    let (inner, outer) = (pixel(&f, 0.275, 0.5), pixel(&f, 0.293, 0.5));
+    assert!((60..240).contains(&inner[0]) && (60..240).contains(&outer[0]) && inner[0] > outer[0], "not soft: {inner:?} {outer:?}");
+    assert!(close(pixel(&f, 0.275, 0.62), [255, 0, 0], 6) && close(pixel(&f, 0.293, 0.62), [32, 192, 64], 8));
+    // It works in every export too: the same renderer, in HDR.
+    let mut deep = Renderer::with(true).unwrap();
+    let (_, e) = deep.render(&project(&s), FLICKS, (640, 360), &mut FramePool::new((640, 360)), 0).unwrap();
+    assert!(e.is_empty(), "{e:?}");
+}
+
+#[test]
+fn a_drawn_mask_keeps_what_is_inside_its_corners() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "m", "width": 1280, "height": 720, "fps": 30 }));
+    let a = app.import(&["green.mp4"]);
+    let id = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].clone();
+    // An arrow head pointing right, with a notch on its left.
+    let points = json!([[-0.8, -0.8], [0.8, 0.0], [-0.8, 0.8], [-0.2, 0.0]]);
+    let s = app.edit(json!({ "clip": id, "patch": { "mask": "drawn", "mask_points": points, "mask_feather": 0.0 } }), "props");
+    let mut r = Renderer::new().unwrap();
+    let mut pool = FramePool::new((640, 360));
+    let mut there = |s: &Value, x: f32, y: f32| {
+        let f = r.render(&project(s), FLICKS, (640, 360), &mut pool, 0).unwrap().0;
+        pixel(&f, x, y)[1] > 100
+    };
+    for (x, y, inside) in [(0.6, 0.5, true), (0.2, 0.5, false), (0.2, 0.2, true), (0.2, 0.8, true), (0.95, 0.5, false), (0.7, 0.2, false)] {
+        assert_eq!(there(&s, x, y), inside, "{x} {y}");
+    }
+    let s = app.edit(json!({ "clip": id, "patch": { "mask_x": 0.4, "mask_size": 0.25, "mask_rotation": 180 } }), "props");
+    for (x, y, inside) in [(0.6, 0.5, true), (0.86, 0.5, false), (0.2, 0.2, false), (0.85, 0.35, true)] {
+        assert_eq!(there(&s, x, y), inside, "moved: {x} {y}");
+    }
+}
+
+#[test]
+fn a_part_of_the_film_can_be_exported() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "p", "width": 320, "height": 180, "fps": 30 }));
+    let a = app.import(&["ramp.mp4", "tone.mp3"]);
+    app.edit(json!({ "asset": a[0], "at": 0 }), "add_media");
+    let tone = app.edit(json!({ "asset": a[1], "at": 0 }), "add_media")["select"].clone();
+    app.edit(json!({ "clip": tone, "start": 2 * FLICKS }), "trim");
+    let export = |name: &str, more: Value| {
+        let out = app.1.join(name);
+        let mut s = json!({ "path": out, "short": 180, "fps": 30, "quality": "best", "codec": "h264", "part": [FLICKS, 3 * FLICKS] });
+        s.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        app.call(json!({ "cmd": "export", "settings": s }));
+        app.wait("exported", 1);
+        out
+    };
+    let out = export("part.mp4", json!({}));
+    assert!(ffprobe(&out, "stream=nb_read_frames", "v").contains("=60"));
+    // The first picture is the one at a second, and the tone starts a second later.
+    let mut d = clipcraft_engine::media::VideoDecoder::open(out.to_str().unwrap(), 320, 180).unwrap();
+    let grey = d.frame_at(0).unwrap().data[4 * (320 * 90 + 160)] as f32;
+    let want = (20.0 + 30.0 * 1.7 - 16.0) * 255.0 / 219.0;
+    assert!((grey - want).abs() < 6.0, "{grey}, not {want}");
+    for (name, more) in [("part.m4a", json!({ "codec": "sound" })), ("part.mp4", json!({}))] {
+        let sound = if name == "part.mp4" { out.clone() } else { export(name, more) };
+        let raw = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(&sound).args(["-f", "s16le", "-ac", "1", "-ar", "48000", "-"]).output().unwrap().stdout;
+        let pcm: Vec<i32> = raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]) as i32).collect();
+        let first = pcm.iter().position(|v| v.abs() > 1000).unwrap() as f32 / 48000.0;
+        assert!((first - 1.0).abs() < 0.05 && (pcm.len() as f32 / 48000.0 - 2.0).abs() < 0.06, "{name}: tone at {first}, {} samples", pcm.len());
+    }
+    // An own bit rate is kept to.
+    let size = |m: f64| std::fs::metadata(export("rate.mp4", json!({ "megabits": m }))).unwrap().len();
+    let small = size(0.2);
+    assert!(small < 150_000, "{small}");
+    let bad = json!({ "cmd": "export", "settings": { "path": app.1.join("x.mp4"), "short": 180, "fps": 30, "quality": "best", "codec": "h264", "megabits": 9000 } });
+    app.call(bad);
+    assert!(app.wait("export_failed", 1)[0]["error"].as_str().unwrap().contains("megabits"));
+}
+
+#[test]
+fn a_project_moves_to_another_computer_in_one_file() {
+    let (here, there) = (App::new(), App::new());
+    here.call(json!({ "cmd": "create", "name": "Trip", "width": 1280, "height": 720, "fps": 30 }));
+    let a = here.import(&["bars.mp4", "still.png"]);
+    let s = here.edit(json!({ "asset": a[0], "at": 0 }), "add_media");
+    let cube = "LUT_3D_SIZE 2\n0 0 0\n0 0 1\n0 1 0\n0 1 1\n1 0 0\n1 0 1\n1 1 0\n1 1 1\n";
+    let look = here.call(json!({ "cmd": "add_look", "name": "Swap", "text": cube }));
+    let s = here.edit(json!({ "clip": s["select"], "patch": { "lut": look } }), "props");
+    let file = here.1.join("Trip.clipcraft");
+    here.call(json!({ "cmd": "pack", "path": file }));
+    let e = here.wait("packed", 1).remove(0);
+    assert!(e.get("error").is_none(), "{e}");
+
+    there.call(json!({ "cmd": "unpack", "path": file }));
+    let e = there.wait("made", 1).remove(0);
+    let new = there.call(json!({ "cmd": "open", "id": e["project"] }));
+    assert_eq!(new["project"]["tracks"], s["project"]["tracks"]);
+    assert_ne!(new["project"]["id"], s["project"]["id"]);
+    for a in project(&new).assets.values() {
+        assert!(Path::new(&a.path).starts_with(&there.1), "{}", a.path);
+    }
+    assert!(there.call(json!({ "cmd": "looks" })).as_array().unwrap().iter().any(|l| l["id"] == look));
+    let f = Renderer::new().unwrap().render(&project(&new), FLICKS, (320, 180), &mut FramePool::new((320, 180)), 0).unwrap();
+    assert!(f.1.is_empty(), "{:?}", f.1);
+    // A file that is something else.
+    there.call(json!({ "cmd": "unpack", "path": media().join("tone.mp3") }));
+    assert!(there.wait("made", 1)[0]["error"].as_str().unwrap().contains("not a ClipCraft"));
+}
+
+#[test]
+fn a_cover_an_own_curve_and_exports_of_closed_projects() {
+    let app = App::new();
+    let id = app.call(json!({ "cmd": "create", "name": "c", "width": 640, "height": 360, "fps": 30 }))["project"]["id"].clone();
+    let a = app.import(&["bars.mp4"]);
+    let clip = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].clone();
+    // Opacity along a curve that shoots past 1 on its way.
+    app.edit(json!({ "clip": clip, "prop": "opacity", "at": 0, "value": 0.0 }), "key");
+    app.edit(json!({ "clip": clip, "prop": "opacity", "at": FLICKS, "value": 1.0 }), "key");
+    let own = app.edit(json!({ "clip": clip, "at": 0, "ease": { "own": [0.2, 1.0, 0.4, 1.8] } }), "ease");
+    let p = project(&own);
+    let c = &p.tracks[0].clips[0];
+    let at = |i: i64| c.props_at(FLICKS * i / 10).opacity;
+    assert!(at(0) == 0.0 && at(2) > 0.4 && at(7) == 1.0 && at(10) == 1.0, "{:?}", (0..=10).map(at).collect::<Vec<_>>());
+    p.validate().unwrap();
+    let bad = json!({ "cmd": "edit", "edit": { "op": "ease", "clip": clip, "at": 0, "ease": { "own": [1.4, 0.0, 0.5, 1.0] } } });
+    assert!(app.raw(bad).get("error").is_some());
+
+    let began = Instant::now();
+    while app.0.player.shared.shown.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(began.elapsed() < Duration::from_secs(20));
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert_eq!(app.call(json!({ "cmd": "scopes" }))["levels"].as_array().unwrap().len(), 3);
+
+    app.edit(json!({ "at": 2 * FLICKS }), "cover");
+    let export = |to: &Path, project: &Value| json!({ "cmd": "export", "project": project, "settings": { "path": to, "short": 180, "fps": 30, "quality": "small", "codec": "h264" } });
+    let to = app.1.join("covered.mp4");
+    assert!(app.raw(export(&to, &id)).get("error").is_some(), "open projects are exported as they are on screen");
+    app.call(json!({ "cmd": "close" }));
+    app.call(export(&to, &id));
+    app.wait("exported", 1);
+    let v = ffprobe(&to, "stream=codec_name,width,height:stream_disposition=attached_pic", "v");
+    for x in ["codec_name=h264", "codec_name=png", "width=320", "attached_pic=1"] {
+        assert!(v.contains(x), "{x} missing in {v}");
+    }
+    // The picture in the file is that moment; the first frame is black.
+    let png = app.1.join("cover.png");
+    assert!(Command::new("ffmpeg").args(["-v", "error", "-y", "-i"]).arg(&to).args(["-map", "0:v:1", "-c", "copy", "-f", "image2pipe"]).arg(&png).status().unwrap().success());
+    let light = |p: &Path| tiny_skia::Pixmap::load_png(p).unwrap().data().iter().map(|v| *v as u64).sum::<u64>();
+    assert!(light(&png) > 320 * 180 * 255 * 13 / 10, "{}", light(&png));
+    // Its own files can be used again, and the cover is not taken for the film.
+    let again = clipcraft_engine::media::probe(to.to_str().unwrap()).unwrap();
+    assert!(again.has_audio == ffprobe(&to, "stream=codec_name", "a").contains("aac") && again.width == 320 && again.duration > 2 * FLICKS, "{again:?}");
+    let list = app.call(json!({ "cmd": "projects" }));
+    assert!(light(Path::new(list[0]["cover"].as_str().unwrap())) > 0);
 }

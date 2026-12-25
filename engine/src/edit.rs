@@ -13,6 +13,14 @@ pub enum Edit {
     AddText { at: Time, #[serde(default)] style: TextStyle, #[serde(default)] duration: Option<Time>, #[serde(default)] props: Option<Value> },
     AddCaptions { items: Vec<Caption>, #[serde(default)] style: TextStyle },
     AddShape { at: Time, shape: String, color: [f32; 4], #[serde(default)] props: Option<Value> },
+    /// Something to give the film beneath it looks and effects.
+    AddLayer { at: Time, #[serde(default)] props: Option<Value> },
+    /// Joins clips so that they are selected and moved together, or parts them.
+    Group { clips: Vec<String> },
+    Ungroup { clips: Vec<String> },
+    /// Shortens the clips of the main track so that each ends on one of these times: the
+    /// one `every` further than where it starts, or the last it reaches.
+    ToBeat { beats: Vec<Time>, every: usize },
     /// Fills the canvas and keeps a moving subject in view. Points are time from the
     /// clip's start and the subject's place in the picture, 0..1.
     Follow { clip: String, points: Vec<(Time, f32, f32)> },
@@ -47,6 +55,8 @@ pub enum Edit {
     Background { color: [f32; 3] },
     Backdrop { amount: f32 },
     Rename { name: String },
+    /// The moment that stands for the whole film; None leaves it to the app.
+    Cover { #[serde(default)] at: Option<Time> },
     /// Takes these stretches of the timeline out of a clip and closes the gaps.
     CutOut { clip: String, spans: Vec<(Time, Time)> },
     SplitMany { clip: String, times: Vec<Time> },
@@ -154,7 +164,7 @@ fn kind_for(p: &Project, c: &Content) -> TrackKind {
             _ => TrackKind::Overlay,
         },
         Content::Text(_) => TrackKind::Text,
-        Content::Shape { .. } => TrackKind::Overlay,
+        Content::Shape { .. } | Content::Layer => TrackKind::Overlay,
     }
 }
 
@@ -172,6 +182,7 @@ pub fn clip(content: Content, start: Time, duration: Time) -> Clip {
         keys: Default::default(),
         transition: None,
         beats: vec![],
+        group: None,
     }
 }
 
@@ -316,6 +327,21 @@ fn split_at(p: &mut Project, ti: usize, ci: usize, at: Time) -> Result<String, S
     Ok(id)
 }
 
+/// Takes away the end of a clip.
+fn shorten(c: &mut Clip, to: Time) {
+    let (old, before) = (c.duration, c.clone());
+    if to >= old {
+        return;
+    }
+    if let Content::Media { source_in, reversed, curve, frozen: false, .. } = &mut c.content {
+        if *reversed {
+            *source_in += (before.source_offset(old) - before.source_offset(to)).round() as Time;
+        }
+        *curve = curve_window(curve, 0.0, to as f64 / old as f64);
+    }
+    c.duration = to;
+}
+
 /// Holds still while the subject stays near, then moves smoothly to where it went, the
 /// way a person would pan.
 fn pan(path: &[(Time, f32)]) -> Vec<Key> {
@@ -363,7 +389,7 @@ fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time
 const LOOK: &[&str] = &[
     "opacity", "blend", "brightness", "contrast", "saturation", "temperature", "tint", "highlights", "shadows", "vignette", "grain",
     "sharpen", "smooth", "face", "mixer", "curves", "filter", "filter_amount", "lut", "lut_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
-    "mask_feather", "mask_invert", "mask_x", "mask_y", "mask_rotation", "chroma", "chroma_color", "chroma_range", "anim_in",
+    "mask_feather", "mask_invert", "mask_x", "mask_y", "mask_rotation", "mask_points", "chroma", "chroma_color", "chroma_range", "anim_in",
     "anim_in_time", "anim_out", "anim_out_time", "anim_loop",
 ];
 
@@ -412,6 +438,50 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
                 c.props = patched(&c.props, patch)?;
             }
             select = Some(place(p, c, None));
+        }
+        Edit::AddLayer { at, props } => {
+            let mut c = clip(Content::Layer, at, p.snap(DEFAULT_STILL));
+            if let Some(patch) = props {
+                c.props = patched(&c.props, patch)?;
+            }
+            select = Some(place(p, c, None));
+        }
+        Edit::Group { clips } => {
+            if clips.len() < 2 {
+                return Err("select at least two clips to join them".into());
+            }
+            let id = new_id();
+            for c in &clips {
+                let (ti, ci) = locate(p, c)?;
+                p.tracks[ti].clips[ci].group = Some(id.clone());
+            }
+        }
+        Edit::Ungroup { clips } => {
+            for c in &clips {
+                let (ti, ci) = locate(p, c)?;
+                p.tracks[ti].clips[ci].group = None;
+            }
+        }
+        Edit::ToBeat { mut beats, every } => {
+            if p.tracks[0].locked {
+                return Err("the track is locked".into());
+            }
+            beats.iter_mut().for_each(|t| *t = p.snap(*t));
+            beats.sort_unstable();
+            beats.dedup();
+            if beats.is_empty() || beats.len() > 100_000 || !(1..=64).contains(&every) {
+                return Err("mark the beats of a sound first".into());
+            }
+            let mut at = 0;
+            for c in &mut p.tracks[0].clips {
+                // The first beat after the clip begins, not counting one it begins on.
+                let i = beats.partition_point(|b| *b <= at);
+                let reached = beats[i..].iter().take(every).take_while(|b| **b <= at + c.duration).last();
+                if let Some(b) = reached {
+                    shorten(c, b - at);
+                }
+                at += c.duration;
+            }
         }
         Edit::Move { clip, track, start } => {
             let (ti, ci) = locate(p, &clip)?;
@@ -488,6 +558,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             let (ti, ci) = locate(p, &clip)?;
             let mut c = p.tracks[ti].clips[ci].clone();
             c.id = new_id();
+            c.group = None;
             c.start = c.end();
             c.transition = None;
             if ti == 0 {
@@ -736,6 +807,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
         }
         Edit::Background { color } => p.background = color,
         Edit::Backdrop { amount } => p.backdrop = amount,
+        Edit::Cover { at } => p.cover = at.map(|t| p.snap(t).clamp(0, (p.duration() - p.frame()).max(0))),
         Edit::Rename { name } => {
             let name = name.trim();
             if name.is_empty() {
@@ -823,6 +895,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             }
             c.id = new_id();
             c.start = at.clamp(0, MAX_TIME);
+            c.group = None;
             c.transition = None;
             // Checked before its length is used to find a place.
             p.validate_clip(&c)?;
@@ -1218,5 +1291,60 @@ mod tests {
             while e.undo() {}
             assert!(e.project.tracks[0].clips.is_empty());
         }
+    }
+
+    #[test]
+    fn groups_layers_and_cuts_on_the_beat() {
+        let (mut e, first) = editor();
+        let s = FLICKS;
+        let second = go(&mut e, json!({"op":"add_media","asset":"v","at":99 * s})).unwrap();
+        let layer = go(&mut e, json!({"op":"add_layer","at":s,"props":{"effect":"glitch"}})).unwrap();
+        let t = e.project.find(&layer).unwrap().0;
+        assert_eq!(e.project.tracks[t].kind, TrackKind::Overlay);
+        // A layer only makes sense above the film.
+        let main = e.project.tracks[0].id.clone();
+        assert!(go(&mut e, json!({"op":"move","clip":layer,"track":main,"start":0})).is_err());
+
+        assert!(go(&mut e, json!({"op":"group","clips":[first]})).is_err());
+        go(&mut e, json!({"op":"group","clips":[first, layer]})).unwrap();
+        let group = |e: &Editor, id: &str| e.project.clip(id).unwrap().group.clone();
+        assert!(group(&e, &first).is_some() && group(&e, &first) == group(&e, &layer) && group(&e, &second).is_none());
+        let copy = go(&mut e, json!({"op":"duplicate","clip":layer})).unwrap();
+        assert!(group(&e, &copy).is_none());
+        go(&mut e, json!({"op":"ungroup","clips":[first, layer]})).unwrap();
+        assert!(group(&e, &layer).is_none());
+
+        go(&mut e, json!({"op":"reverse","clip":second})).unwrap();
+        let whole = e.project.clip(&second).unwrap().clone();
+        let beats: Vec<Time> = (0..100).map(|i| i * s / 2 + s / 10).collect();
+        go(&mut e, json!({"op":"to_beat","beats":beats,"every":4})).unwrap();
+        let (x, y) = (e.project.clip(&first).unwrap(), e.project.clip(&second).unwrap());
+        assert_eq!((x.end(), y.start, y.end()), (e.project.snap(s * 16 / 10), x.end(), e.project.snap(s * 36 / 10)));
+        // Backwards, the end taken away is the start of the source.
+        assert_eq!(y.source_time(y.start), whole.source_time(whole.start));
+        let before = e.project.clone();
+        for v in [json!({"op":"to_beat","beats":[],"every":1}), json!({"op":"to_beat","beats":[1],"every":0}), json!({"op":"group","clips":[first, "nope"]})] {
+            assert!(go(&mut e, v).is_err());
+            assert_eq!(e.project, before);
+        }
+        // Beats beyond the clips change nothing.
+        go(&mut e, json!({"op":"to_beat","beats":[MAX_TIME],"every":1})).unwrap();
+        assert_eq!(e.project, before);
+    }
+
+    #[test]
+    fn drawn_masks_and_more_keyframes_are_checked() {
+        let (mut e, id) = editor();
+        let mut set = |v: Value| go(&mut e, json!({"op":"props","clip":id,"patch":v}));
+        assert!(set(json!({"mask":"drawn"})).is_err());
+        assert!(set(json!({"mask":"drawn","mask_points":[[0, 0], [1, 0]]})).is_err());
+        assert!(set(json!({"mask":"drawn","mask_points":vec![[0, 0]; CORNERS + 1]})).is_err());
+        assert!(set(json!({"mask":"drawn","mask_points":[[0, 0], [1, 0], [0, 9]]})).is_err());
+        set(json!({"mask":"drawn","mask_points":[[0, 0], [1, 0], [0, 1]]})).unwrap();
+        for k in KEYFRAMED {
+            go(&mut e, json!({"op":"key","clip":id,"prop":k,"at":0,"value":0.5})).unwrap();
+            assert_eq!(e.project.clip(&id).unwrap().props_at(0).get(k), 0.5, "{k}");
+        }
+        assert!(go(&mut e, json!({"op":"key","clip":id,"prop":"contrast","at":0,"value":5})).is_err());
     }
 }

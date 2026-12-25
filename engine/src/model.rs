@@ -45,6 +45,9 @@ pub struct Project {
     /// Moments the user wants to find again, in order.
     #[serde(default)]
     pub markers: Vec<Time>,
+    /// The moment that stands for the whole film. None: wherever it was last looked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<Time>,
 }
 
 fn black() -> [f32; 3] {
@@ -125,6 +128,9 @@ pub enum Content {
         shape: String,
         color: [f32; 4],
     },
+    /// Changes everything beneath it: its looks, effects and blur apply to the film so far.
+    /// Its place, size and turn move the mask, not the picture.
+    Layer,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -258,6 +264,10 @@ pub struct Props {
     pub mask_y: f32,
     /// Degrees, clockwise.
     pub mask_rotation: f32,
+    /// Corners of the mask "drawn", from the picture's centre, 1 being its edge.
+    pub mask_points: Vec<[f32; 2]>,
+    /// Works out pictures between those of a video, so that slow motion is smooth.
+    pub flowing: bool,
 
     /// Leaves only the people in the picture.
     pub cutout: bool,
@@ -326,6 +336,8 @@ impl Default for Props {
             mask_x: 0.0,
             mask_y: 0.0,
             mask_rotation: 0.0,
+            mask_points: vec![],
+            flowing: false,
             cutout: false,
             stabilise: 0.0,
             chroma: false,
@@ -352,14 +364,17 @@ pub const FILTERS: &[&str] = &[
 pub const EFFECTS: &[&str] = &[
     "none", "pixelate", "rgb_split", "wave", "mirror", "scanlines", "posterize", "invert", "edges",
     "shake", "pulse", "strobe", "glow", "zoom_blur", "fisheye", "kaleidoscope", "glitch", "old_film",
-    "duotone", "dots",
+    "duotone", "dots", "magnify", "hexagons", "light_leak", "video_tape", "snow", "swirl", "ripples",
+    "split_four", "neon_lines", "soft_focus",
 ];
 pub const TRANSITIONS: &[&str] = &[
     "dissolve", "fade_black", "fade_white", "slide_left", "slide_up", "push", "wipe", "iris",
     "zoom", "spin", "slide_right", "slide_down", "wipe_down", "blinds", "clock", "pixelate", "ripple",
-    "squares",
+    "squares", "heart", "diagonal", "doors", "flash", "stripes", "melt", "whip", "glitch",
 ];
-pub const MASKS: &[&str] = &["none", "circle", "rectangle", "split", "heart", "star"];
+pub const MASKS: &[&str] = &["none", "circle", "rectangle", "split", "heart", "star", "drawn"];
+/// Corners a drawn mask can have.
+pub const CORNERS: usize = 32;
 pub const ANIMS: &[&str] =
     &["none", "fade", "slide_left", "slide_right", "slide_up", "slide_down", "zoom", "pop", "spin"];
 pub const LOOPS: &[&str] = &["none", "breathe", "bounce", "float", "wiggle", "swing", "spin"];
@@ -369,7 +384,10 @@ pub const SHAPES: &[&str] = &[
 ];
 pub const VOICES: &[&str] = &["none", "deep", "high", "robot", "telephone", "hall", "echo"];
 pub const REVEALS: &[&str] = &["none", "typewriter", "words", "highlight"];
-pub const KEYFRAMED: &[&str] = &["x", "y", "scale", "rotation", "opacity", "volume", "blur"];
+pub const KEYFRAMED: &[&str] = &[
+    "x", "y", "scale", "rotation", "opacity", "volume", "blur", "mask_x", "mask_y", "mask_size", "mask_rotation",
+    "brightness", "contrast", "saturation", "temperature", "filter_amount", "effect_amount",
+];
 
 impl Props {
     pub fn validate(&self) -> Result<(), String> {
@@ -426,6 +444,12 @@ impl Props {
         for v in self.curves.iter().flatten() {
             check("colour curve", *v, 0.0, 1.0)?;
         }
+        if self.mask_points.len() > CORNERS || (self.mask == "drawn" && self.mask_points.len() < 3) {
+            return Err(format!("a drawn mask needs 3 to {CORNERS} corners"));
+        }
+        for v in self.mask_points.iter().flatten() {
+            check("mask corner", *v, -2.0, 2.0)?;
+        }
         if self.crop[0] + self.crop[2] > 0.98 || self.crop[1] + self.crop[3] > 0.98 {
             return Err("crop leaves nothing visible".into());
         }
@@ -460,6 +484,16 @@ impl Props {
             "opacity" => self.opacity,
             "volume" => self.volume,
             "blur" => self.blur,
+            "mask_x" => self.mask_x,
+            "mask_y" => self.mask_y,
+            "mask_size" => self.mask_size,
+            "mask_rotation" => self.mask_rotation,
+            "brightness" => self.brightness,
+            "contrast" => self.contrast,
+            "saturation" => self.saturation,
+            "temperature" => self.temperature,
+            "filter_amount" => self.filter_amount,
+            "effect_amount" => self.effect_amount,
             _ => 0.0,
         }
     }
@@ -472,6 +506,16 @@ impl Props {
             "opacity" => self.opacity = v,
             "volume" => self.volume = v,
             "blur" => self.blur = v,
+            "mask_x" => self.mask_x = v,
+            "mask_y" => self.mask_y = v,
+            "mask_size" => self.mask_size = v,
+            "mask_rotation" => self.mask_rotation = v,
+            "brightness" => self.brightness = v,
+            "contrast" => self.contrast = v,
+            "saturation" => self.saturation = v,
+            "temperature" => self.temperature = v,
+            "filter_amount" => self.filter_amount = v,
+            "effect_amount" => self.effect_amount = v,
             _ => {}
         }
     }
@@ -504,6 +548,9 @@ pub enum Ease {
     Slowing,
     /// Stays, then jumps.
     Hold,
+    /// Drawn by hand: a Bézier curve from (0, 0) to (1, 1) with these two handles, x and y
+    /// each. It may shoot past the ends.
+    Own([f32; 4]),
 }
 
 impl Ease {
@@ -517,8 +564,47 @@ impl Ease {
             Ease::Speeding => f * f,
             Ease::Slowing => f * (2.0 - f),
             Ease::Hold => 0.0,
+            Ease::Own([x1, y1, x2, y2]) => {
+                let on = |a: f32, b: f32, t: f32| {
+                    let u = 1.0 - t;
+                    3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
+                };
+                // Time only moves forwards along the curve, so halving finds the place.
+                let (mut lo, mut hi) = (0.0, 1.0);
+                for _ in 0..18 {
+                    let mid = (lo + hi) / 2.0;
+                    if on(x1, x2, mid) < f { lo = mid } else { hi = mid }
+                }
+                on(y1, y2, (lo + hi) / 2.0)
+            }
         }
     }
+    fn validate(self) -> Result<(), String> {
+        if let Ease::Own([x1, y1, x2, y2]) = self {
+            for x in [x1, x2] {
+                check("curve", x, 0.0, 1.0)?;
+            }
+            for y in [y1, y2] {
+                check("curve", y, -1.0, 2.0)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Keeps a value that shot past its keyframe where it still means something.
+fn within(name: &str, v: f32) -> f32 {
+    let (lo, hi) = match name {
+        "x" | "y" => (-10.0, 10.0),
+        "scale" => (0.01, 20.0),
+        "rotation" => (-36000.0, 36000.0),
+        "mask_rotation" => (-360.0, 360.0),
+        "volume" => (0.0, 4.0),
+        "mask_size" => (0.0, 2.0),
+        "mask_x" | "mask_y" | "brightness" | "contrast" | "saturation" | "temperature" => (-1.0, 1.0),
+        _ => (0.0, 1.0),
+    };
+    v.clamp(lo, hi)
 }
 
 impl Key {
@@ -549,6 +635,9 @@ pub struct Clip {
     /// Beat markers in source time, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beats: Vec<Time>,
+    /// Clips with the same one are selected and moved together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 /// Multiplier at `x`; the ends extend outwards unchanged.
@@ -661,7 +750,7 @@ impl Clip {
         let mut p = self.props.clone();
         for (name, keys) in &self.keys {
             if let Some(v) = sample_keys(keys, t - self.start) {
-                p.set(name, v);
+                p.set(name, within(name, v));
             }
         }
         p
@@ -677,6 +766,7 @@ impl Clip {
             .keys
             .get("volume")
             .and_then(|k| sample_keys(k, rel))
+            .map(|v| within("volume", v))
             .unwrap_or(self.props.volume);
         if rel < self.props.fade_in {
             g *= rel as f32 / self.props.fade_in as f32;
@@ -718,6 +808,7 @@ impl Project {
             assets: BTreeMap::new(),
             tracks: vec![Track::new(TrackKind::Main)],
             markers: vec![],
+            cover: None,
         }
     }
 
@@ -773,6 +864,9 @@ impl Project {
         let m = &self.markers;
         if m.len() > 1_000 || m.windows(2).any(|w| w[1] <= w[0]) || m.iter().any(|t| !(0..=MAX_TIME).contains(t)) {
             return Err("invalid markers".into());
+        }
+        if self.cover.is_some_and(|t| !(0..=MAX_TIME).contains(&t)) {
+            return Err("invalid cover".into());
         }
         if self.tracks.first().map(|t| t.kind) != Some(TrackKind::Main)
             || self.tracks.iter().skip(1).any(|t| t.kind == TrackKind::Main)
@@ -847,6 +941,7 @@ impl Project {
                     check("colour", *v, 0.0, 1.0)?;
                 }
             }
+            Content::Layer => {}
             Content::Shape { shape, color } => {
                 if !SHAPES.contains(&shape.as_str()) {
                     return Err("unknown shape".into());
@@ -855,6 +950,9 @@ impl Project {
                     check("colour", *v, 0.0, 1.0)?;
                 }
             }
+        }
+        if c.group.as_ref().is_some_and(|g| !valid_id(g)) {
+            return Err("invalid group".into());
         }
         if c.beats.len() > 20_000 || c.beats.windows(2).any(|w| w[1] <= w[0]) {
             return Err("invalid beat markers".into());
@@ -867,6 +965,7 @@ impl Project {
                 return Err("keyframes are out of order".into());
             }
             for k in keys {
+                k.ease.validate()?;
                 let mut p = Props::default();
                 p.set(name, k.v);
                 p.validate()?;

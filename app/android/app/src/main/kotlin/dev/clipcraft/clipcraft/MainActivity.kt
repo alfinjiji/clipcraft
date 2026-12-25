@@ -57,6 +57,11 @@ class MainActivity : FlutterActivity() {
                         type = "application/x-subrip"
                         putExtra(Intent.EXTRA_TITLE, (call.arguments as List<*>)[0] as String)
                     }) { write(it.first(), (call.arguments as List<*>)[1] as ByteArray, result) }
+                    "store" -> choose(result, WRITE, Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        type = "application/octet-stream"
+                        putExtra(Intent.EXTRA_TITLE, (call.arguments as List<*>)[0] as String)
+                    }) { store(it.first(), File((call.arguments as List<*>)[1] as String), result) }
                     "speak" -> {
                         val (text, language, to) = (call.arguments as List<*>).map { it as String? }
                         speak(text!!, language, File(to!!), result)
@@ -209,6 +214,12 @@ class MainActivity : FlutterActivity() {
 
     private fun write(uri: Uri, bytes: ByteArray, result: MethodChannel.Result) = answer(result) {
         contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) } ?: throw IOException("Could not save there")
+        true
+    }
+
+    private fun store(uri: Uri, from: File, result: MethodChannel.Result) = answer(result) {
+        val out = contentResolver.openOutputStream(uri, "wt") ?: throw IOException("Could not save there")
+        out.use { to -> from.inputStream().use { it.copyTo(to, 1 shl 20) } }
         true
     }
 

@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
+import 'dart:ui' show Offset;
 
 import 'package:collection/collection.dart' show lowerBound;
 import 'package:flutter/foundation.dart';
 
+import 'captions.dart';
 import 'engine.dart';
 import 'platform.dart';
 
@@ -14,7 +16,32 @@ double secondsOf(int t) => t / flicks;
 int timeOf(double s) => (s * flicks).round();
 
 /// How a value moves on from a keyframe.
-String easeOf(Map<String, dynamic> key) => key['ease'] ?? 'smooth';
+String easeOf(Map<String, dynamic> key) => switch (key['ease']) {
+  final String name => name,
+  null => 'smooth',
+  _ => 'own',
+};
+
+/// The handles of a curve drawn by hand, x and y each.
+List<double> handlesOf(Map<String, dynamic>? key) => switch (key?['ease']) {
+  {'own': final List v} => [for (final n in v) (n as num).toDouble()],
+  _ => const [0.4, 0, 0.2, 1],
+};
+
+/// The same curve as in the engine: how far a value is at the part [f] of the way.
+double alongCurve(List<double> h, double f) {
+  double on(double a, double b, double t) {
+    final u = 1 - t;
+    return 3 * u * u * t * a + 3 * u * t * t * b + t * t * t;
+  }
+
+  var lo = 0.0, hi = 1.0;
+  for (var i = 0; i < 18; i++) {
+    final mid = (lo + hi) / 2;
+    on(h[0], h[2], mid) < f ? lo = mid : hi = mid;
+  }
+  return on(h[1], h[3], (lo + hi) / 2);
+}
 
 /// Views over the engine's JSON. They hold no state of their own.
 extension type Asset(Map<String, dynamic> j) {
@@ -51,6 +78,12 @@ extension type Clip(Map<String, dynamic> j) {
   Map<String, dynamic>? get text => content['type'] == 'text' ? content : null;
   Map<String, dynamic>? get shape =>
       content['type'] == 'shape' ? content : null;
+
+  /// Whether this changes the film beneath it instead of showing something itself.
+  bool get isLayer => content['type'] == 'layer';
+
+  /// Shared by clips that are selected and moved together.
+  String? get group => j['group'];
   double get speed => (media?['speed'] as num?)?.toDouble() ?? 1;
 
   /// Speed ramp: position in the clip 0..1 and speed. Empty when constant.
@@ -61,7 +94,9 @@ extension type Clip(Map<String, dynamic> j) {
   bool get animated => (j['keys'] as Map).values.any((k) => k.isNotEmpty);
 
   /// How the clip moves on from its last keyframe before timeline time [t].
-  String easeAt(int t) {
+  String easeAt(int t) => easeOf(keyBefore(t) ?? const {});
+
+  Map<String, dynamic>? keyBefore(int t) {
     Map<String, dynamic>? last;
     for (final list in (j['keys'] as Map).values) {
       for (final k in (list as List).cast<Map<String, dynamic>>()) {
@@ -71,7 +106,7 @@ extension type Clip(Map<String, dynamic> j) {
         }
       }
     }
-    return last == null ? 'smooth' : easeOf(last);
+    return last;
   }
 
   List<int> get beats => (j['beats'] as List? ?? const []).cast();
@@ -96,6 +131,7 @@ extension type Clip(Map<String, dynamic> j) {
           'speeding' => f * f,
           'slowing' => f * (2 - f),
           'hold' => 0.0,
+          'own' => alongCurve(handlesOf(k[i - 1]), f),
           _ => f * f * (3 - 2 * f),
         };
         return v(i - 1) + (v(i) - v(i - 1)) * e;
@@ -215,6 +251,26 @@ class Session extends ChangeNotifier {
   final exportProgress = ValueNotifier<double>(0);
   String exportNote = '';
 
+  /// Films still to be made after this one, when several are made at once.
+  final _queue = <({String id, String name, Map<String, dynamic> settings})>[];
+  final _made = <String>[], _missed = <String>[];
+  int _several = 0;
+
+  /// Which of several films is being made, such as "2 of 3: Trip".
+  String get exporting =>
+      _several == 0 ? '' : '${_several - _queue.length} of $_several: $_now';
+  String _now = '';
+
+  /// The charts of the colours on screen, while they are shown.
+  final scopes = ValueNotifier<Map<String, dynamic>?>(null);
+  bool _measuring = false;
+  int _measured = -1;
+  void measure(bool on) {
+    _measuring = on;
+    _measured = -1;
+    if (!on) scopes.value = null;
+  }
+
   /// Seconds recorded and loudness 0..1 while the microphone is on.
   final recording = ValueNotifier<(double, double)?>(null);
 
@@ -231,6 +287,22 @@ class Session extends ChangeNotifier {
 
   /// Whether something is being looked for in a clip: movement, pauses, new shots.
   final findingKeys = ValueNotifier<bool>(false);
+
+  /// How far writing or reading a project file is, 0..1, while it runs.
+  final packing = ValueNotifier<double?>(null);
+
+  /// Lines that show what phones and apps cover.
+  final guides = ValueNotifier<bool>(false);
+
+  /// The clip whose mask is being drawn on the picture, and its corners so far: from
+  /// the middle of the clip, with its edges at 1.
+  final drawing = ValueNotifier<String?>(null);
+  final outline = ValueNotifier<List<Offset>>(const []);
+  String _drawGroup = '';
+  Map<String, dynamic> _before = const {}, _keysBefore = const {};
+
+  /// What was said in a clip, word by word, once it has been heard.
+  void Function(Clip, List<Cue>) heardWords = (_, _) {};
 
   /// How far writing captions is, 0..1, while it runs.
   final transcribing = ValueNotifier<double?>(null);
@@ -274,11 +346,39 @@ class Session extends ChangeNotifier {
   String? get selected => _selected;
   set selected(String? id) {
     if (id == _selected && _others.isEmpty) return;
+    if (drawing.value != null && drawing.value != id) finishDrawing();
     _selected = id;
     _others.clear();
+    _addMates();
     if (id == null) picking.value = false;
     notifyListeners();
   }
+
+  /// Selects this one alone, even if it is joined with others.
+  void selectOnly(String id) {
+    _selected = id;
+    _others.clear();
+    notifyListeners();
+  }
+
+  /// Whatever is joined with a selected clip is selected too.
+  void _addMates() {
+    if (_selected == null || project == null) return;
+    final groups = {for (final c in selection) ?c.group};
+    if (groups.isEmpty) return;
+    _others.addAll([
+      for (final c in clips)
+        if (groups.contains(c.group) && c.id != _selected) c.id,
+    ]);
+  }
+
+  bool get joined => selection.any((c) => c.group != null);
+  void join() => edit('group', {
+    'clips': [for (final c in selection) c.id],
+  });
+  void part() => edit('ungroup', {
+    'clips': [for (final c in selection) c.id],
+  });
 
   /// Clips selected besides [selected].
   final _others = <String>{};
@@ -294,6 +394,21 @@ class Session extends ChangeNotifier {
 
   /// Adds a clip to the selection or takes it out.
   void toggle(String id) {
+    final mates = {
+      for (final c in clips)
+        if (c.group != null && c.group == find(id)?.group) c.id,
+    };
+    if (mates.length > 1) {
+      final on = isSelected(id);
+      _others.removeAll(mates);
+      if (mates.contains(_selected)) _selected = null;
+      if (!on) _others.addAll(mates);
+      if (_selected == null) {
+        _selected = _others.firstOrNull;
+        _others.remove(_selected);
+      }
+      return notifyListeners();
+    }
     if (_selected == null) {
       _selected = id;
     } else if (id == _selected) {
@@ -370,7 +485,7 @@ class Session extends ChangeNotifier {
 
   // ---- Markers ----
 
-  List<int> get markers => (project!['markers'] as List).cast();
+  List<int> get markers => (project?['markers'] as List? ?? const []).cast();
   void toggleMarker() => edit('marker', {'at': playhead.value});
 
   /// Goes to the next marker, or the one before.
@@ -408,14 +523,22 @@ class Session extends ChangeNotifier {
     canUndo = s['undo'];
     canRedo = s['redo'];
     if (s['select'] case final String id) {
+      if (!isSelected(id)) {
+        _others.clear();
+      } else if (id != _selected) {
+        _others.remove(id);
+        _others.add(_selected!);
+      }
       _selected = id;
-      _others.clear();
     }
     _others.removeWhere((id) => find(id) == null);
     if (find(_selected) == null) {
       _selected = _others.firstOrNull;
       _others.remove(_selected);
       if (_selected == null) picking.value = false;
+    }
+    if (drawing.value != null && find(drawing.value) == null) {
+      drawing.value = null;
     }
     notifyListeners();
     return true;
@@ -584,6 +707,7 @@ class Session extends ChangeNotifier {
   }
 
   void close() {
+    finishDrawing();
     stopRecording();
     run('close');
     project = null;
@@ -705,6 +829,149 @@ class Session extends ChangeNotifier {
     if (run('make_way', {'clip': c.id}, true) != null) findingKeys.value = true;
   }
 
+  /// Shows the whole picture so that a mask can be drawn on it.
+  void startDrawing(Clip c) {
+    if (playing.value) togglePlay();
+    final t = playhead.value;
+    if (t < c.start || t >= c.end) seek(c.start);
+    _drawGroup = group();
+    outline.value = c.props['mask'] == 'drawn' ? _cornersOf(c) : const [];
+    // Corners are set where they are seen, so whatever moved the mask starts anew.
+    const reset = {
+      'mask_x': 0,
+      'mask_y': 0,
+      'mask_rotation': 0,
+      'mask_size': 0.5,
+    };
+    const place = {'x': 0, 'y': 0, 'scale': 1, 'rotation': 0};
+    final all = {...reset, if (c.isLayer) ...place};
+    _before = {
+      for (final k in ['mask', 'opacity', ...all.keys]) k: c.props[k],
+    };
+    _keysBefore = {
+      for (final k in ['opacity', ...all.keys]) k: c.keys(k),
+    };
+    clearKeys(c, _keysBefore.keys.toList(), _drawGroup);
+    edit('props', {
+      'clip': c.id,
+      // What a layer does to the film would hide what to draw around.
+      'patch': {'mask': 'none', ...all, if (c.isLayer) 'opacity': 0},
+    }, _drawGroup);
+    drawing.value = c.id;
+  }
+
+  /// The corners of a drawn mask where they are seen now, in the clip's own frame.
+  List<Offset> _cornersOf(Clip c) {
+    double at(String k) => c.propAt(k, playhead.value);
+    final own = c.isLayer;
+    final size = at('mask_size') * 2 * (own ? at('scale') : 1);
+    final a =
+        (at('mask_rotation') + (own ? at('rotation') : 0)) * math.pi / 180;
+    final mid = Offset(
+      at('mask_x') + (own ? 2 * at('x') : 0),
+      at('mask_y') + (own ? 2 * at('y') : 0),
+    );
+    final b = bounds.value.where((b) => b['id'] == c.id).lastOrNull;
+    // Turning happens in square pixels.
+    final shape = own || b == null
+        ? width / height
+        : (b['w'] as num) * width / ((b['h'] as num) * height);
+    return [
+      for (final p in c.props['mask_points'] as List)
+        () {
+          final x = (p[0] as num) * size * shape, y = (p[1] as num) * size;
+          return mid +
+              Offset(
+                (x * math.cos(a) - y * math.sin(a)) / shape,
+                x * math.sin(a) + y * math.cos(a),
+              );
+        }(),
+    ];
+  }
+
+  /// Cuts along the corners; with fewer than three, or if [keep] is false, nothing changes.
+  void finishDrawing({bool keep = true}) {
+    final id = drawing.value;
+    if (id == null) return;
+    drawing.value = null;
+    if (find(id) == null) return;
+    final done = keep && outline.value.length > 2;
+    if (!done) {
+      edit('props', {'clip': id, 'patch': _before}, _drawGroup);
+      edit('set_keys', {'clip': id, 'keys': _keysBefore}, _drawGroup);
+      return;
+    }
+    // A layer is placed by the middle of its shape, which is also what follows things.
+    var mid = Offset.zero;
+    if (find(id)!.isLayer) {
+      final x = [for (final p in outline.value) p.dx]..sort();
+      final y = [for (final p in outline.value) p.dy]..sort();
+      mid = Offset(x.first + x.last, y.first + y.last) / 2;
+    }
+    edit('props', {
+      'clip': id,
+      'patch': {
+        'mask': 'drawn',
+        'opacity': _before['opacity'],
+        'mask_points': [
+          for (final p in outline.value)
+            [
+              (p.dx - mid.dx).clamp(-2.0, 2.0),
+              (p.dy - mid.dy).clamp(-2.0, 2.0),
+            ],
+        ],
+        if (mid != Offset.zero) ...{'x': mid.dx / 2, 'y': mid.dy / 2},
+      },
+    }, _drawGroup);
+    edit('set_keys', {
+      'clip': id,
+      'keys': {'opacity': _keysBefore['opacity']},
+    }, _drawGroup);
+  }
+
+  /// Adds something that changes the film beneath it.
+  bool addLayer(Map<String, dynamic> props) =>
+      edit('add_layer', {'at': playhead.value, 'props': props});
+
+  /// Ends the clips of the main track on every [every]th beat of a sound.
+  void cutToBeat(Clip c, int every) {
+    final before = tracks.first.clips.length, was = duration;
+    final beats = c.beatsBetween(c.start, c.end).toList();
+    if (edit('to_beat', {'beats': beats, 'every': every}) && before > 0) {
+      say(
+        was == duration
+            ? 'The clips already end on the beat, or are too short for it'
+            : 'The clips on the main track now end on the beat',
+      );
+    }
+  }
+
+  // ---- Projects as one file ----
+
+  /// Writes the project and its files into one, where the user wants it.
+  Future<void> pack() async {
+    try {
+      final to = await packTarget(name);
+      if (to == null) return;
+      if (run('pack', {'path': to}, true) != null) packing.value = 0;
+    } on FileSystemException catch (e) {
+      say(e.message);
+    }
+  }
+
+  Future<void> unpack() async {
+    try {
+      final from = await pickAny();
+      if (from == null) return;
+      if (run('unpack', {'path': from}, true) != null) {
+        packing.value = 0;
+        making.value = true;
+      }
+    } on FileSystemException catch (e) {
+      say(e.message);
+    }
+  }
+
   void _find(String cmd, Clip c, [Map<String, dynamic> args = const {}]) {
     if (run(cmd, {'clip': c.id, ...args}, true) != null) {
       findingKeys.value = true;
@@ -759,10 +1026,11 @@ class Session extends ChangeNotifier {
   static String _count(int n, String what) => '$n $what${n == 1 ? '' : 's'}';
 
   /// Removes all keyframes of these properties.
-  void clearKeys(Clip c, List<String> props) => edit('set_keys', {
-    'clip': c.id,
-    'keys': {for (final p in props) p: <Object>[]},
-  });
+  void clearKeys(Clip c, List<String> props, [String group = '']) =>
+      edit('set_keys', {
+        'clip': c.id,
+        'keys': {for (final p in props) p: <Object>[]},
+      }, group);
 
   /// Starts or stops playing one sound by itself.
   void tryOut({String? asset, String? sound, String? music}) {
@@ -810,8 +1078,9 @@ class Session extends ChangeNotifier {
   }
 
   /// Writes captions for the selected clip, or for the whole film.
-  void transcribe(Clip? c, String? language) {
-    final args = {'clip': c?.id, 'language': language};
+  /// With [words], every word by itself, for [heardWords].
+  void transcribe(Clip? c, String? language, {bool words = false}) {
+    final args = {'clip': c?.id, 'language': language, 'words': words};
     if (run('transcribe', args, true) != null) transcribing.value = 0;
   }
 
@@ -853,7 +1122,8 @@ class Session extends ChangeNotifier {
   void poll() {
     if (project == null &&
         exportPhase.value != ExportPhase.running &&
-        !making.value) {
+        !making.value &&
+        packing.value == null) {
       return;
     }
     final s = engine.call('poll') as Map;
@@ -879,12 +1149,17 @@ class Session extends ChangeNotifier {
           }
         }
       }
+      if (_measuring && s['shown'] != _measured && _skipped++ % 6 == 0) {
+        _measured = s['shown'];
+        scopes.value = (engine.call('scopes') as Map?)?.cast();
+      }
       final errors = (s['errors'] as List).cast<String>();
       if (status.value.short != s['short'] ||
           !listEquals(status.value.errors, errors)) {
         status.value = Status(short: s['short'], errors: errors);
       }
     }
+    packing.value = (s['packing'] as num?)?.toDouble();
     if (s['export'] case [final int done, final int total]) {
       exportProgress.value = total == 0 ? 0 : done / total;
     }
@@ -900,6 +1175,9 @@ class Session extends ChangeNotifier {
     }
     return true;
   }
+
+  /// While playing this is asked every frame; a few times a second is enough for charts.
+  int _skipped = 0;
 
   void _event(Map<String, dynamic> e) {
     final asset = e['asset'] as String?;
@@ -979,6 +1257,21 @@ class Session extends ChangeNotifier {
         if (e['error'] case final String m) return say(_sentence(m));
         if ((e['lines'] as List).isEmpty) return say('No speech was heard');
         edit('add_captions', {'items': e['lines'], 'style': captionStyle});
+      case 'words':
+        transcribing.value = null;
+        final c = find(e['clip']);
+        if (c == null) return;
+        if (e['error'] case final String m) return say(_sentence(m));
+        final words = [
+          for (final w in e['lines'] as List)
+            Cue(w['start'], w['end'], w['text']),
+        ];
+        if (words.isEmpty) return say('No speech was heard');
+        heardWords(c, words);
+      case 'packed':
+        if (e['cancelled'] == true) return;
+        if (e['error'] case final String m) return say(_sentence(m));
+        unawaited(_deliver(e['path']));
       case 'language':
         adding.value = false;
         if (e['error'] case final String m) return say(_sentence(m));
@@ -987,6 +1280,7 @@ class Session extends ChangeNotifier {
         notifyListeners();
       case 'made':
         making.value = false;
+        if (e['cancelled'] == true) return;
         if (e['error'] case final String m) return say(_sentence(m));
         if (project == null) open(e['project']);
       case 'notice':
@@ -994,6 +1288,16 @@ class Session extends ChangeNotifier {
       case 'exported':
         unawaited(_publish(e['path']));
       case 'export_failed':
+        if (_several > 0) {
+          if (e['cancelled'] == true) {
+            _queue.clear();
+            _missed.add('Stopped at $_now');
+          } else {
+            _missed.add('$_now: ${e['error']}');
+          }
+          _next();
+          return;
+        }
         exportNote = e['error'];
         exportPhase.value = e['cancelled'] == true
             ? ExportPhase.idle
@@ -1029,11 +1333,64 @@ class Session extends ChangeNotifier {
     }
   }
 
+  /// Makes films of several projects, one after the other. One that fails does not stop
+  /// the others.
+  void exportSeveral(
+    List<({String id, String name, Map<String, dynamic> settings})> films,
+  ) {
+    if (films.isEmpty) return;
+    _queue
+      ..clear()
+      ..addAll(films);
+    _made.clear();
+    _missed.clear();
+    _several = films.length;
+    _next();
+  }
+
+  void _next() {
+    while (_queue.isNotEmpty) {
+      final f = _queue.removeAt(0);
+      _now = f.name;
+      exportProgress.value = 0;
+      try {
+        engine.call('export', {'project': f.id, 'settings': f.settings});
+        exportPhase.value = ExportPhase.running;
+        return;
+      } on EngineError catch (e) {
+        _missed.add('${f.name}: ${e.message}');
+      }
+    }
+    _several = 0;
+    exportNote = [
+      if (_made.isNotEmpty) _made.join('\n'),
+      if (_missed.isNotEmpty) 'Not made:\n${_missed.join('\n')}',
+    ].join('\n\n');
+    exportPhase.value = _made.isEmpty ? ExportPhase.failed : ExportPhase.done;
+  }
+
+  Future<void> _deliver(String path) async {
+    try {
+      if (await deliver(path)) say('The project was saved as one file');
+    } on FileSystemException catch (e) {
+      say(e.message);
+    }
+  }
+
   Future<void> _publish(String path) async {
     try {
-      exportNote = await publish(path);
+      final note = await publish(path);
+      if (_several > 0) {
+        _made.add(note);
+        return _next();
+      }
+      exportNote = note;
       exportPhase.value = ExportPhase.done;
     } on FileSystemException catch (e) {
+      if (_several > 0) {
+        _missed.add('$_now: the gallery refused the file. ${e.message}');
+        return _next();
+      }
       exportNote = 'The gallery refused the file. ${e.message}';
       exportPhase.value = ExportPhase.failed;
     }

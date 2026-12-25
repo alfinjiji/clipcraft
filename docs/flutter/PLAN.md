@@ -20,12 +20,12 @@ platform documentation, and general editing conventions (timeline, trim handles,
 
 | Area | Works today | Not built yet |
 | --- | --- | --- |
-| Timeline | Multi-track, trim, split, move, snap, selecting several clips to move, copy or delete together, markers, duplicate, copy and paste of clips and looks, replacing files, cutting out pauses, splitting at new shots, freeze, reverse, speed curves, undo, autosave, templates, light copies of videos above 1080p | |
-| Picture | Scale, move, rotate, crop, flip, blend, 5 masks that move and turn, key colour, people cut-out, person in view, following objects that turn, change size or are hidden for a while, reshaping faces, steadying, 16 filters, 11 adjustments with sharpening and skin smoothing, looks from `.cube` files, tone curves, a mixer for 6 colours, blur, blurred picture behind, 19 effects, 18 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes with 5 easings, HDR input | |
-| Text | 11 styles, fonts, letter and line spacing, two-colour fills, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, and in Hindi and Malayalam with a file the user adds, reading aloud | Captions in other languages the small speech model writes badly |
-| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over, beat markers, noise removal, a three-part equaliser, 6 voice changers, lowering under other sound, equal loudness, natural pitch, 13 sound effects, 8 composed tunes of any length, listening before adding | |
-| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; HDR (HEVC, 10 bits, HLG) where the encoder allows; GIF, M4A sound, PNG picture | HDR preview: it shows ordinary light |
-| Projects | Atomic saves with a backup, reopen, relink, recently deleted for 30 days, settings and storage | |
+| Timeline | Multi-track, trim, split, move, snap, selecting several clips to move, copy, delete or join, markers, layers that change what is beneath them, duplicate, copy and paste of clips and looks, replacing files, cutting out pauses, cutting by words, splitting at new shots, cutting to the beat, freeze, reverse, speed curves, undo, autosave, templates, light copies of videos above 1080p | Clips within clips, several cameras at once |
+| Picture | Scale, move, rotate, crop, flip, blend, 5 masks and drawn ones that move and turn, key colour, people cut-out, person in view, following objects that turn, change size or are hidden for a while, reshaping faces, steadying, 16 filters, 11 adjustments with sharpening and skin smoothing, looks from `.cube` files, tone curves, a mixer for 6 colours, blur, blurred picture behind, 29 effects, 26 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes with 5 easings or a drawn curve for place, mask, light, colour and strength, smooth slow motion, guides, colour charts, HDR input | Make-up, reshaping bodies |
+| Text | 11 styles, fonts, letter and line spacing, two-colour fills, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, and in Hindi and Malayalam with a file the user adds, reading aloud | Captions in other languages the small speech model writes badly, translated captions |
+| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over, beat markers, noise removal, a three-part equaliser, 6 voice changers, lowering under other sound, equal loudness, natural pitch, 13 sound effects, 8 composed tunes of any length, listening before adding | Taking voice and music apart: needs a large model |
+| Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; HDR (HEVC, 10 bits, HLG) where the encoder allows; GIF, M4A sound, PNG picture; everything or a part, own bit rate, a chosen cover, several projects in a row | HDR preview: it shows ordinary light |
+| Projects | Atomic saves with a backup, one file that holds a project and its media, reopen, relink, recently deleted for 30 days, settings and storage | |
 | Platforms | Linux; Android 10 and newer, run so far only in an emulator; Windows 10 and newer and Macs with Apple chips, run so far only on test machines | iOS: needs a paid Apple developer account to install. Web: needs another engine, as browsers cannot run this one |
 
 The design shows some of the unbuilt items. The app must not show a control before it works.
@@ -91,7 +91,8 @@ In place:
 - No network code, accounts, analytics or uploads.
 - FFmpeg may open local files only, and playlist formats that point at other files are refused.
 - Picture sizes, sound length, project size, clip counts and all numbers have limits.
-- Project ids and export names cannot leave their folders.
+- Project ids and export names cannot leave their folders, nor can anything in a project file from
+  someone else: names inside it are never used as paths.
 - A damaged project falls back to its backup; a failed or cancelled export leaves no file.
 - Source metadata, including location, is not copied to exports.
 - The Android app asks for one permission, the microphone, and only when a voice-over is first

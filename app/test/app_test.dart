@@ -3,9 +3,11 @@
 import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 
+import 'package:clipcraft/captions.dart';
 import 'package:clipcraft/engine.dart';
 import 'package:clipcraft/main.dart';
 import 'package:clipcraft/panels.dart';
+import 'package:clipcraft/preview.dart';
 import 'package:clipcraft/session.dart';
 import 'package:clipcraft/timeline.dart';
 import 'package:clipcraft/ui.dart';
@@ -155,7 +157,14 @@ void main() {
         'shape': 'star',
         'color': [1, 1, 1, 1],
       });
-      for (final id in [text, s.selected!, s.tracks.first.clips.first.id]) {
+      final shape = s.selected!;
+      s.addLayer({'mask': 'circle'});
+      for (final id in [
+        text,
+        shape,
+        s.selected!,
+        s.tracks.first.clips.first.id,
+      ]) {
         s.selected = id;
         await pump(t);
         for (final label in sectionsFor(s, s.clip!).values) {
@@ -690,6 +699,274 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  for (final (name, size) in [
+    ('desktop', const Size(1440, 900)),
+    ('phone', const Size(360, 740)),
+  ]) {
+    testWidgets('$name: a layer with a mask drawn on the picture', (t) async {
+      await start(t, size);
+      await tapOn(t, find.text('Start empty'));
+      await importClips(t);
+      await tapOn(t, find.text('Effects'));
+      await tapOn(t, find.text('Add a layer over the film'));
+      final layer = s.clip!;
+      expect(layer.isLayer, isTrue);
+      await tapOn(t, find.text('Hexagons'));
+      expect(s.clip!.props['effect'], 'hexagons');
+      expect(s.tracks.first.clips.first.props['effect'], 'none');
+      if (name == 'phone') await tapOn(t, tip('Done'));
+
+      await tapOn(t, find.text('Mask'));
+      await tapOn(t, find.text('Draw a shape'));
+      expect(s.drawing.value, layer.id);
+      final box = t.getRect(find.byType(Preview));
+      final pic = Alignment.center.inscribe(
+        applyBoxFit(
+          BoxFit.contain,
+          Size(s.width.toDouble(), s.height.toDouble()),
+          box.size,
+        ).destination,
+        box,
+      );
+      Offset at(double x, double y) =>
+          pic.topLeft + Offset(x * pic.width, y * pic.height);
+      for (final (x, y) in [(0.5, 0.5), (0.9, 0.5), (0.9, 0.8), (0.3, 0.9)]) {
+        await t.tapAt(at(x, y));
+        await pump(t);
+      }
+      expect(s.outline.value.length, 4);
+      // Tapped, a corner goes; dragged, it moves.
+      await t.tapAt(at(0.3, 0.9));
+      await pump(t);
+      expect(s.outline.value.length, 3);
+      await t.dragFrom(at(0.9, 0.8), at(0.5, 0.8) - at(0.9, 0.8));
+      await pump(t);
+      expect(s.outline.value.last.dx, closeTo(0, 0.05));
+      await tapOn(t, find.text('Done').last);
+      expect(s.drawing.value, isNull);
+      var p = s.clip!.props;
+      expect(p['mask'], 'drawn');
+      expect(p['x'], closeTo(0.2, 0.02));
+      expect(p['y'], closeTo(0.15, 0.02));
+
+      // Drawn again it starts where it is seen; cancelled, nothing has changed.
+      final was = '${s.clip!.j}';
+      await tapOn(t, find.text('Change the drawing'));
+      expect(s.outline.value.first.dx, closeTo(0, 0.05));
+      expect(s.outline.value.first.dy, closeTo(0, 0.05));
+      expect(s.clip!.props['mask'], 'none');
+      await tapOn(t, find.text('Cancel'));
+      expect('${s.clip!.j}', was);
+      // Drawing is one step to take back.
+      s.undo();
+      s.undo();
+      expect(s.clip!.props['mask'], 'none');
+      expect(s.clip!.props['effect'], 'hexagons');
+    });
+  }
+
+  test('a line drawn freely becomes few corners', () {
+    final round = [
+      for (var i = 0; i <= 200; i++)
+        Offset.fromDirection(i / 200 * 2 * 3.14159, 0.7),
+    ];
+    final l = fewer(round, 32);
+    expect(l.length, inInclusiveRange(12, 32));
+    for (final p in round) {
+      final off = [
+        for (var i = 0; i < l.length; i++)
+          distanceToLine(p, l[i], l[(i + 1) % l.length]),
+      ].reduce((a, b) => a < b ? a : b);
+      expect(off, lessThan(0.06));
+    }
+  });
+
+  test('neighbouring words are cut as one, up to the next word', () {
+    Cue w(double a, double b, String t) => Cue(timeOf(a), timeOf(b), t);
+    final words = [
+      w(0, 0.4, 'So'),
+      w(0.35, 0.6, 'um,'),
+      w(0.6, 0.9, 'uh'),
+      w(1.0, 1.4, 'hello'),
+      w(1.5, 1.8, 'there'),
+      w(3.0, 3.4, 'you'),
+    ];
+    expect(
+      [
+        for (final (i, x) in words.indexed)
+          if (WordCutter.isFiller(x.text)) i,
+      ],
+      [1, 2],
+    );
+    expect(WordCutter.isFiller('her'), isFalse);
+    expect(WordCutter.isFiller('am'), isFalse);
+    expect(WordCutter.spans(words, {1, 2, 4}), [
+      [timeOf(0.4), timeOf(1.0)],
+      [timeOf(1.5), timeOf(1.8)],
+    ]);
+    expect(WordCutter.spans(words, {0, 5}), [
+      [0, timeOf(0.35)],
+      [timeOf(3.0), timeOf(3.4)],
+    ]);
+  });
+
+  testWidgets('words cut a clip, and joined clips are selected as one', (
+    t,
+  ) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    final [a, b] = s.tracks.first.clips;
+    s.heardWords(a, [
+      Cue(0, timeOf(0.5), 'Hello'),
+      Cue(timeOf(0.5), timeOf(1), 'um'),
+      Cue(timeOf(1), timeOf(1.9), 'world'),
+    ]);
+    await pump(t);
+    await tapOn(t, find.textContaining('Mark “um”'));
+    await tapOn(t, find.text('Cut out'));
+    expect(find.text('Cut by its words'), findsNothing);
+    expect(s.tracks.first.clips.length, 3);
+    expect(secondsOf(s.duration), closeTo(3.5, 0.05));
+    s.undo();
+
+    s.selected = a.id;
+    s.toggle(b.id);
+    await pump(t);
+    await tapOn(t, find.textContaining('Join them'));
+    s.selected = null;
+    s.selected = b.id;
+    await pump(t);
+    expect(s.selection.length, 2);
+    await tapOn(t, find.text('Select only one'));
+    expect(s.selection.length, 1);
+    s.setProp(s.clip!, 'opacity', 0.5);
+    expect(s.selection.length, 1, reason: 'an edit must not select more');
+    s.selected = a.id;
+    s.part();
+    s.selected = a.id;
+    expect(s.selection.length, 1);
+
+    // Colour changes over time.
+    s.seek(0);
+    s.toggleKey(s.clip!, 'brightness');
+    s.seek(timeOf(1));
+    s.setProp(s.clip!, 'brightness', 0.5);
+    expect(s.clip!.keys('brightness').length, 2);
+  });
+
+  testWidgets('a project saved as one file opens again', (t) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    final id = s.project!['id'], file = '${dir.path}/film.clipcraft';
+    s.run('pack', {'path': file});
+    s.packing.value = 0;
+    await until(t, () => s.packing.value == null);
+    expect(File(file).lengthSync(), greaterThan(1000));
+    // From the start page, as with the button there.
+    await tapOn(t, tip('Back to projects'));
+    s.run('unpack', {'path': file});
+    s.making.value = true;
+    await until(t, () => s.isOpen);
+    expect(s.project!['id'], isNot(id));
+    expect(s.tracks.first.clips.length, 2);
+    expect(s.missing, isEmpty);
+  });
+
+  testWidgets('own curves, charts, a cover, and several exports at once', (
+    t,
+  ) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    final c = s.tracks.first.clips.first;
+    s.selected = c.id;
+    s.edit('key', {'clip': c.id, 'prop': 'scale', 'at': 0, 'value': 0.5});
+    s.edit('key', {'clip': c.id, 'prop': 'scale', 'at': flicks, 'value': 1.0});
+    s.edit('ease', {
+      'clip': c.id,
+      'at': 0,
+      'ease': {
+        'own': [0.3, 1.5, 0.6, 1],
+      },
+    });
+    Clip now() => s.clips.firstWhere((x) => x.id == c.id);
+    expect(now().easeAt(0), 'own');
+    expect(now().propAt('scale', flicks ~/ 2), greaterThan(1.0));
+    s.seek(flicks ~/ 4);
+    await pump(t);
+    await tapOn(t, find.text('Motion'));
+    expect(find.byType(HandleEditor), findsOneWidget);
+    await t.ensureVisible(find.byType(HandleEditor));
+    await pump(t);
+    final before = handlesOf(now().keyBefore(0));
+    final box = t.getRect(find.byType(HandleEditor));
+    // The second handle is at (0.6, 1).
+    final at = Offset(
+      box.left + 14 + 0.6 * (box.width - 28),
+      box.bottom - 14 - 0.75 * (box.height - 28),
+    );
+    await t.dragFrom(at, const Offset(20, 30));
+    await pump(t);
+    final after = handlesOf(now().keyBefore(0));
+    expect(after.sublist(0, 2), before.sublist(0, 2));
+    expect(after[2], greaterThan(0.62));
+    expect(after[3], lessThan(1));
+    await tapOn(t, find.text('Wind up'));
+    expect(handlesOf(now().keyBefore(0))[1], -0.5);
+
+    await tapOn(t, find.text('Filters'));
+    await tapOn(t, find.text('Adjust'));
+    await tapOn(t, find.text('Show colour charts'));
+    await until(t, () => s.scopes.value != null);
+    await pump(t);
+    expect(find.text('Hues'), findsOneWidget);
+    await tapOn(t, find.text('Show colour charts'));
+    expect(s.scopes.value, isNull);
+
+    s.seek(3 * flicks);
+    s.edit('cover', {'at': 3 * flicks});
+    expect(s.project!['cover'], 3 * flicks);
+    s.edit('rename', {'name': 'Same name'});
+    s.close();
+    await pump(t);
+
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.edit('rename', {'name': 'Same name'});
+    s.close();
+    await pump(t);
+    await tapOn(t, find.text('Export several'));
+    expect(find.text('Same name, 0:04'), findsNWidgets(2));
+    await t.tap(find.byTooltip('Close'));
+    await pump(t);
+    final two = [
+      for (final p in (s.run('projects') as List).cast<Map>())
+        if (p['name'] == 'Same name') p['id'] as String,
+    ];
+    s.exportSeveral([
+      for (final (i, id) in [...two, '0' * 32].indexed)
+        (
+          id: id,
+          name: 'film $i',
+          settings: {
+            'path': '${dir.path}/several$i.mp4',
+            'short': 180,
+            'fps': 30,
+            'quality': 'small',
+            'codec': 'h264',
+          },
+        ),
+    ]);
+    await until(t, () => s.exportPhase.value != ExportPhase.running);
+    expect(s.exportPhase.value, ExportPhase.done, reason: s.exportNote);
+    expect(File('${dir.path}/several0.mp4').lengthSync(), greaterThan(1000));
+    expect(File('${dir.path}/several1.mp4').lengthSync(), greaterThan(1000));
+    expect(s.exportNote, contains('Not made:\nfilm 2'));
+    s.exportPhase.value = ExportPhase.idle;
+  });
+
   testWidgets('every export format offers what it needs', (t) async {
     for (final size in [const Size(360, 740), const Size(1440, 900)]) {
       await start(t, size);
@@ -706,6 +983,16 @@ void main() {
         expect(find.text(button), findsOneWidget);
         expect(find.text('Resolution').evaluate().isNotEmpty, resolution);
         if (rate.isNotEmpty) expect(find.text(rate), findsOneWidget);
+        expect(
+          find.text('What to export').evaluate().isNotEmpty,
+          format != 'Picture',
+        );
+        if (format == 'Video') {
+          await tapOn(t, find.text('Own'));
+          expect(find.textContaining('about 7 MB'), findsOneWidget);
+          await tapOn(t, find.text('A part'));
+          expect(find.byType(RangeSlider), findsOneWidget);
+        }
       }
       await tapOn(t, tip('Close'));
     }

@@ -267,6 +267,26 @@ Future<bool> saveText(String name, String text) async {
   return true;
 }
 
+/// Where to write a project file: the chosen place, or on a phone one of the app's own, from
+/// which [deliver] takes it.
+Future<String?> packTarget(String name) async {
+  final file =
+      '${name.replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), ' ').trim()}.clipcraft';
+  if (Platform.isAndroid) return p.join(await videosFolder(), file);
+  final to = (await getSaveLocation(suggestedName: file))?.path;
+  return to == null || to.endsWith('.clipcraft') ? to : '$to.clipcraft';
+}
+
+/// On a phone, asks where a project file goes and moves it there.
+Future<bool> deliver(String path) async {
+  if (!Platform.isAndroid) return true;
+  try {
+    return await _ask<bool>('store', [p.basename(path), path]) ?? false;
+  } finally {
+    await File(path).delete();
+  }
+}
+
 /// Where finished videos go unless the user picks another folder.
 Future<String> videosFolder() async {
   if (Platform.isAndroid) {

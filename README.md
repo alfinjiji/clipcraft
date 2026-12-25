@@ -13,15 +13,20 @@ Flutter interface, Rust engine.
 ## What it does
 
 - **Edit:** several tracks of video, photos, sound, text and stickers. Trim, split, snap,
-  duplicate, freeze, reverse, speed curves, keyframes with a choice of easing, undo, autosave.
-  Select several clips to move, copy or delete them together, and set markers. Copy only a
+  duplicate, freeze, reverse, speed curves, keyframes with a choice of easing or a curve you draw, undo, autosave.
+  Select several clips to move, copy or delete them together, join them so that they stay
+  together, and set markers. Copy only a
   clip's look, and replace a file while keeping its edits.
-- **Cut faster:** take the pauses out of speech, and split a film at every new shot.
+- **Cut faster:** take the pauses out of speech, cut a clip by tapping its words, mark every “um”
+  at once, split a film at every new shot, and end clips on the beat of the music.
 - **Start fast:** 8 templates to fill with your own files, and templates of your own.
-- **Picture:** crop, masks to move and turn, blend modes, 16 filters, 19 effects, 18 transitions,
+- **Picture:** crop, masks to move and turn or to draw by hand, blend modes, 16 filters, 29 effects, 26 transitions, slow
+  motion with the moments between frames worked out,
   entrance, exit and continuous movement. Adjust light and colour, with curves, looks from
   `.cube` files, or one colour by itself; sharpen, smooth skin, and fill empty edges with the
-  blurred picture. HDR video looks right beside ordinary video.
+  blurred picture. Charts show brightness, levels and hues while you do. HDR video looks right beside ordinary video.
+- **Layers:** put a filter, effect, blur or colour change over the whole film or a part of the
+  picture, such as a blur that stays on a face or a number plate.
 - **Follow:** text, stickers and overlays can stay on a thing that moves in the video, grow and turn
   with it, and find it again after it was hidden.
 - **People:** cut them out of the background, or keep them in view when a wide video becomes a
@@ -36,7 +41,10 @@ Flutter interface, Rust engine.
   listening before adding.
 - **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second, or in HDR (HLG, ten bits)
   on devices that can make it, which Windows cannot. Also a GIF, only the
-  sound (M4A), or one picture (PNG).
+  sound (M4A), or one picture (PNG). Everything or a part, with your own bit rate if you like,
+  a cover you choose, or several projects one after the other.
+- **Keep:** save a project with all its files as one `.clipcraft` file, as a backup or to go on
+  with it on another device. Lines on the preview show what other apps cover.
 
 Captions can be written from speech in Chinese, Dutch, English, French, German, Indonesian, Italian,
 Japanese, Korean, Polish, Portuguese, Russian, Spanish and Turkish. Names and numbers need a check.
@@ -131,7 +139,7 @@ On a Mac, use Cmd in place of Ctrl.
 Space plays. S splits. Delete removes. Arrows step a frame, with Shift ten. Ctrl+Z and
 Ctrl+Shift+Z undo and redo. Ctrl+D duplicates. Ctrl+C and Ctrl+V copy and paste a clip;
 Ctrl+Shift+V pastes only its look. Ctrl+A selects everything; Ctrl or Shift with a click adds
-one clip. M sets or removes a marker, and the up and down arrows jump between markers. Ctrl+E exports. Ctrl+wheel zooms the timeline.
+one clip. Ctrl+G joins the selected clips, with Shift it parts them. M sets or removes a marker, and the up and down arrows jump between markers. Ctrl+E exports. Ctrl+wheel zooms the timeline.
 
 On Linux projects are in `~/.local/share/clipcraft`; previews and waveforms, which can be deleted,
 are in `~/.cache/clipcraft`.
