@@ -360,7 +360,8 @@ pub fn listen(sound: &[f32], language: Option<&str>, words: bool, dir: &Path, st
     // More threads gain little and would starve the interface.
     p.set_n_threads(std::thread::available_parallelism().map_or(2, |n| n.get() as i32 - 1).clamp(1, 4));
     p.set_token_timestamps(true);
-    p.set_max_len(if words { 1 } else { LINE });
+    // One word at a time: lines are made of them here, so that none runs over a pause.
+    p.set_max_len(1);
     p.set_split_on_word(true);
     if own.is_some() {
         p.set_token_timestamps(false);
@@ -448,21 +449,15 @@ pub fn listen(sound: &[f32], language: Option<&str>, words: bool, dir: &Path, st
     let end = sound.len() as Time * (FLICKS / HEARD as Time);
     let mut out: Vec<Line> = vec![];
     for s in state.as_iter() {
-        let text = s.to_str_lossy().map_err(e)?.trim().to_string();
+        // Each word comes with the space before it, where the language has spaces.
+        let text = s.to_str_lossy().map_err(e)?.into_owned();
         let (from, to) = (s.start_timestamp() * FLICKS / 100, s.end_timestamp() * FLICKS / 100);
         let (from, to) = (whole(&map, from, false).clamp(0, end), whole(&map, to, true).clamp(0, end));
-        // Descriptions such as "[music]" are not speech.
-        let aside = text.starts_with(['[', '(', '♪', '*']);
-        if aside || !text.chars().any(char::is_alphanumeric) || to <= from {
-            continue;
+        if !text.trim().is_empty() && to > from {
+            out.push(Line { start: from, end: to, text });
         }
-        // Over silence the model can get stuck on one line.
-        if !words && out.last().is_some_and(|l| l.text == text) {
-            out.last_mut().unwrap().end = to;
-            continue;
-        }
-        out.push(Line { start: from, end: to, text });
     }
+    let mut out = spoken_only(out);
     tighten(&mut out, sound);
     if words {
         // Each word lasts until the next one starts, unless there is a pause.
@@ -473,10 +468,68 @@ pub fn listen(sound: &[f32], language: Option<&str>, words: bool, dir: &Path, st
                 l.end = next.max(l.start + 1);
             }
         }
+        out.iter_mut().for_each(|w| w.text = w.text.trim().into());
         return Ok(out);
     }
+    let mut out = rows(out);
     mend(&mut out);
     Ok(out)
+}
+
+/// Leaves out descriptions such as "[music]" or "(soft music)", and marks without a word.
+fn spoken_only(words: Vec<Line>) -> Vec<Line> {
+    let mut out = vec![];
+    let mut i = 0;
+    while i < words.len() {
+        let text = words[i].text.trim();
+        let close = match text.chars().next() {
+            Some('[') => Some(']'),
+            Some('(') => Some(')'),
+            Some(c @ ('*' | '\u{266a}')) => Some(c),
+            _ => None,
+        };
+        if let Some(close) = close {
+            // Without an end nearby only this one goes, not all that follows.
+            let ends = |(k, w): (usize, &Line)| {
+                let t = w.text.trim().trim_end_matches(['.', ',', '!', '?']);
+                t.ends_with(close) && (k > 0 || t.chars().count() > 1)
+            };
+            i += words[i..].iter().take(8).enumerate().position(ends).map_or(1, |k| k + 1);
+            continue;
+        }
+        if text.chars().any(char::is_alphanumeric) {
+            out.push(words[i].clone());
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Puts words into lines. A line ends with its sentence, before a pause and when it is full.
+fn rows(words: Vec<Line>) -> Vec<Line> {
+    let mut out: Vec<Line> = vec![];
+    for w in words {
+        match out.last_mut() {
+            Some(l)
+                if w.start - l.end < FLICKS / 2
+                    && !l.text.ends_with(['.', '!', '?', '\u{2026}', '\u{3002}', '\u{ff1f}', '\u{ff01}'])
+                    && l.text.chars().count() + w.text.trim_end().chars().count() <= LINE as usize =>
+            {
+                l.text += w.text.trim_end();
+                l.end = w.end;
+            }
+            _ => out.push(Line { text: w.text.trim().into(), ..w }),
+        }
+    }
+    // Over silence the model can get stuck on one line.
+    out.dedup_by(|b, a| {
+        let same = a.text == b.text;
+        if same {
+            a.end = b.end;
+        }
+        same
+    });
+    out
 }
 
 #[cfg(test)]
@@ -550,6 +603,37 @@ mod tests {
         mend(&mut l);
         assert_eq!(l.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["The quick brown fox jumps over the lazy dog.", "Yes."]);
         assert_eq!(l[0].end, 4 * FLICKS);
+    }
+
+    fn timed(words: &[(f64, f64, &str)]) -> Vec<Line> {
+        words.iter().map(|&(a, b, t)| Line { start: (a * FLICKS as f64) as Time, end: (b * FLICKS as f64) as Time, text: t.into() }).collect()
+    }
+
+    #[test]
+    fn a_line_ends_before_a_pause() {
+        let words = timed(&[(0.2, 0.4, " The"), (0.4, 0.8, " quick"), (0.8, 1.1, " brown"), (1.1, 1.4, " fox"), (1.4, 1.7, " jumps"), (1.7, 1.9, " over"), (1.9, 2.0, " the"), (2.0, 2.3, " lazy"), (2.3, 2.7, " dog,"), (5.1, 5.5, " um,"), (5.5, 5.9, " today")]);
+        let l = rows(words);
+        let texts: Vec<&str> = l.iter().map(|l| l.text.as_str()).collect();
+        assert_eq!(texts, ["The quick brown fox jumps over the lazy", "dog,", "um, today"]);
+        let mut l = l;
+        mend(&mut l);
+        // The last word joins its sentence rather than stand alone, and nothing crosses the pause.
+        assert_eq!(l.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["The quick brown fox jumps over the lazy dog,", "um, today"]);
+        assert!(l[0].end < 3 * FLICKS && l[1].start > 5 * FLICKS);
+    }
+
+    #[test]
+    fn a_line_ends_with_its_sentence_and_needs_no_spaces() {
+        let l = rows(timed(&[(0.0, 0.3, " Yes."), (0.3, 0.6, " No"), (0.6, 0.9, " more.")]));
+        assert_eq!(l.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Yes.", "No more."]);
+        let l = rows(timed(&[(0.0, 0.3, "\u{4eca}\u{65e5}"), (0.3, 0.6, "\u{306f}\u{3002}")]));
+        assert_eq!((l.len(), l[0].text.as_str()), (1, "\u{4eca}\u{65e5}\u{306f}\u{3002}"));
+    }
+
+    #[test]
+    fn what_is_not_said_is_left_out() {
+        let words = timed(&[(0.0, 0.1, " (soft"), (0.1, 0.2, " music)"), (0.2, 0.3, " [Music]"), (0.3, 0.4, " \u{266a}"), (0.4, 0.5, " la"), (0.5, 0.6, " \u{266a}"), (0.6, 0.7, " Hello"), (0.7, 0.8, " (there"), (0.8, 0.9, " friend")]);
+        assert_eq!(spoken_only(words).iter().map(|l| l.text.trim()).collect::<Vec<_>>(), ["Hello", "friend"]);
     }
 
     #[test]

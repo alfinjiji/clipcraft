@@ -1944,6 +1944,11 @@ fn words_after_a_pause_are_timed_where_they_are_said() {
     let lines = e["lines"].as_array().unwrap_or_else(|| panic!("{e}"));
     // The model may write "Seven" as a figure, so the third sentence is found by its end.
     starts_near(lines, "tree", onsets[1]);
+    // No line runs from one sentence into the next.
+    for l in lines {
+        let (a, b) = (l["start"].as_i64().unwrap(), l["end"].as_i64().unwrap());
+        assert!(onsets.iter().all(|&o| !(a < o - FLICKS / 2 && b > o + FLICKS / 2)), "{lines:?}");
+    }
     assert!(lines.iter().all(|l| l["text"].as_str().unwrap().split_whitespace().count() > 1), "{lines:?}");
     app.call(json!({ "cmd": "transcribe", "clip": clip, "language": "en", "words": true }));
     let e = app.wait("words", 1).remove(0);
