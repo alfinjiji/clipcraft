@@ -324,11 +324,18 @@ class MainActivity : FlutterActivity() {
             put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         var item: Uri? = null
+        var name = file.name
         val error = try {
             item = contentResolver.insert(collection, values) ?: throw IOException("no gallery")
             contentResolver.openOutputStream(item)?.use { out -> file.inputStream().use { it.copyTo(out) } }
                 ?: throw IOException("no gallery")
             contentResolver.update(item, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+            // The gallery renames a file whose name is taken, so ask what it is called now.
+            runCatching {
+                contentResolver.query(item, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use {
+                    if (it.moveToFirst()) name = it.getString(0) ?: name
+                }
+            }
             file.delete()
             null
         } catch (e: Exception) {
@@ -336,7 +343,7 @@ class MainActivity : FlutterActivity() {
             e.message ?: "unknown error"
         }
         runOnUiThread {
-            if (error == null) result.success("$folder/${file.name}") else result.error("publish", error, null)
+            if (error == null) result.success("$folder/$name") else result.error("publish", error, null)
         }
     }
 
