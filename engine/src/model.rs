@@ -97,13 +97,16 @@ pub struct Track {
     pub hidden: bool,
     #[serde(default)]
     pub locked: bool,
+    /// Holds captions of what is said, which move along when pauses or words are cut out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub captions: bool,
     #[serde(default)]
     pub clips: Vec<Clip>,
 }
 
 impl Track {
     pub fn new(kind: TrackKind) -> Self {
-        Track { id: new_id(), kind, muted: false, hidden: false, locked: false, clips: vec![] }
+        Track { id: new_id(), kind, muted: false, hidden: false, locked: false, captions: false, clips: vec![] }
     }
 }
 
@@ -740,6 +743,10 @@ pub struct Clip {
     /// Clips with the same one are selected and moved together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The length and the source used when the speed was last changed, so that rounding to whole
+    /// frames does not add up over changes. Says nothing once the clip is another length.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<[Time; 2]>,
 }
 
 /// One of several cameras. The same moment has the same source time less `shift` in all.

@@ -262,17 +262,39 @@ class _EditorPageState extends State<EditorPage>
     if (name != null) s.edit('rename', {'name': name});
   }
 
-  Widget _clock() => ListenableBuilder(
+  /// The time, with the loudness under it.
+  Widget _time({bool stacked = false}) => Column(
+    mainAxisAlignment: MainAxisAlignment.center,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Flexible(child: _clock(stacked: stacked)),
+      const SizedBox(height: 4),
+      _meter(),
+    ],
+  );
+
+  /// The time, in one line or with the whole length under it.
+  Widget _clock({bool stacked = false}) => ListenableBuilder(
     listenable: Listenable.merge([s, s.playhead]),
-    builder: (context, _) => Text.rich(
-      TextSpan(
-        children: [
-          TextSpan(
-            text: clock(s.playhead.value, s.frame),
-            style: digits.copyWith(color: C.text, fontWeight: FontWeight.w600),
-          ),
-          TextSpan(text: ' / ${clock(s.duration, s.frame)}', style: digits),
-        ],
+    builder: (context, _) => FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Text.rich(
+        TextSpan(
+          children: [
+            TextSpan(
+              text: clock(s.playhead.value, s.frame),
+              style: digits.copyWith(
+                color: C.text,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            TextSpan(
+              text: '${stacked ? '\n' : ' / '}${clock(s.duration, s.frame)}',
+              style: digits,
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -348,44 +370,63 @@ class _EditorPageState extends State<EditorPage>
           height: 52,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [_clock(), const SizedBox(height: 4), _meter()],
-                  ),
-                ),
-                IconBtn('prev', 'To the start', onTap: () => s.seek(0)),
-                _play(),
-                IconBtn('next', 'To the end', onTap: () => s.seek(s.duration)),
-                Expanded(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.end,
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final guides = _guides(36);
+                final whole = IconBtn(
+                  'full',
+                  full ? 'Leave full screen' : 'Full screen',
+                  onTap: () => setState(() => _full = !_full),
+                );
+                if (box.maxWidth < 330) {
+                  return Row(
                     children: [
-                      ValueListenableBuilder(
-                        valueListenable: s.status,
-                        builder: (context, v, _) => Tooltip(
-                          message: tr(
-                            'Preview resolution. Exports use full quality.',
-                          ),
-                          child: Text(
-                            v.short == 0 ? '' : '${v.short}p',
-                            style: small,
-                          ),
-                        ),
-                      ),
-                      _guides(36),
-                      IconBtn(
-                        'full',
-                        full ? 'Leave full screen' : 'Full screen',
-                        onTap: () => setState(() => _full = !_full),
-                      ),
+                      Expanded(child: _time(stacked: true)),
+                      _play(),
+                      guides,
+                      whole,
                     ],
-                  ),
-                ),
-              ],
+                  );
+                }
+                return Row(
+                  children: [
+                    Expanded(child: _time()),
+                    IconBtn('prev', 'To the start', onTap: () => s.seek(0)),
+                    _play(),
+                    IconBtn(
+                      'next',
+                      'To the end',
+                      onTap: () => s.seek(s.duration),
+                    ),
+                    Expanded(
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          Flexible(
+                            child: ValueListenableBuilder(
+                              valueListenable: s.status,
+                              builder: (context, v, _) => Tooltip(
+                                message: tr(
+                                  'Preview resolution. Exports use full quality.',
+                                ),
+                                child: Text(
+                                  v.short == 0 ? '' : '${v.short}p',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.clip,
+                                  softWrap: false,
+                                  style: small,
+                                ),
+                              ),
+                            ),
+                          ),
+                          guides,
+                          whole,
+                        ],
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -536,14 +577,16 @@ class _EditorPageState extends State<EditorPage>
             children: [
               Ico(icon, color: on ? C.accent : C.text),
               const SizedBox(height: 6),
-              Text(
-                tr(label),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w500,
-                  color: on ? C.accent : C.quiet,
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  tr(label),
+                  maxLines: 1,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: on ? C.accent : C.quiet,
+                  ),
                 ),
               ),
             ],
@@ -770,13 +813,7 @@ class _EditorPageState extends State<EditorPage>
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [_clock(), const SizedBox(height: 4), _meter()],
-                    ),
-                  ),
+                  Expanded(child: _time()),
                   ValueListenableBuilder(
                     valueListenable: s.playing,
                     builder: (context, on, _) => IconBtn(
@@ -874,7 +911,7 @@ class _EditorPageState extends State<EditorPage>
               else if (s.several)
                 item('link', 'Join', s.join),
               if (s.several && !s.selection.every((c) => isSound(s, c)))
-                item('copy', 'Combine', s.combine),
+                item('layer', 'Combine', s.combine),
               if (s.several &&
                   s.selection.every((c) => c.media != null && hasSound(s, c)))
                 item('media', 'Cameras', s.joinCameras),
@@ -946,6 +983,15 @@ class _EditorPageState extends State<EditorPage>
       final name = sheet!;
       final c = s.clip;
       final sections = c == null ? const <String, String>{} : sectionsFor(s, c);
+      // The clip it was for may be gone, as after going inside or taking apart.
+      if (!_tools.containsKey(name) &&
+          !const {'project', 'more'}.contains(name) &&
+          !sections.containsKey(name)) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && sheet == name) setState(() => sheet = null);
+        });
+        return const SizedBox();
+      }
       final label = _tools[name] ?? sections[name] ?? 'Canvas';
       return Container(
         decoration: const BoxDecoration(
