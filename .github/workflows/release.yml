@@ -1,13 +1,15 @@
 name: Release
 # Every merge to main becomes a version: once CI has passed there, this builds the Android app
 # and the Ubuntu, Windows and Mac packages, then makes the tag and the release with all attached. If another merge
-# lands meanwhile, its release contains both. "Run workflow" builds the files without releasing.
+# lands meanwhile, its release contains both. "Run workflow" releases only when asked to.
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      publish: { type: boolean, default: false, description: "Publish a release. Only after CI has passed on main." }
 permissions:
   contents: read
 concurrency:
@@ -126,7 +128,8 @@ jobs:
     needs: [version, linux, android, desktop]
     # Spelled out: the tests left out above must not leave this out too.
     if: >-
-      !cancelled() && github.event_name == 'workflow_run' && needs.version.outputs.version != '' &&
+      !cancelled() && (github.event_name == 'workflow_run' || inputs.publish && github.ref == 'refs/heads/main') &&
+      needs.version.outputs.version != '' &&
       needs.linux.result == 'success' && needs.android.result == 'success' && needs.desktop.result == 'success'
     runs-on: ubuntu-24.04
     permissions:

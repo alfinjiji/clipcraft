@@ -231,7 +231,8 @@ files and `SHA256SUMS`.
 
 The version follows the commit messages since the last tag: `feat: …` raises the middle number,
 `feat!: …` the first, anything else the last. `packaging/next-version.sh` shows the next one.
-**Actions → Release → Run workflow** builds the files without releasing them.
+**Actions → Release → Run workflow** builds the files, and releases them only with **publish** ticked.
+When GitHub has no computer for a job of CI or Release, `.github/workflows/retry.yml` runs it again once.
 
 ### Signing
 
