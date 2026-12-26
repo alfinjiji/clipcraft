@@ -276,7 +276,7 @@ fn plain_pictures_are_drawn_the_same_quickly() {
         p.crop = [0.1, 0.0, 0.05, 0.2];
     }
     let mut special = plain.clone();
-    let p = &mut special.tracks.iter_mut().find(|t| t.kind == TrackKind::Main).unwrap().clips[0].props;
+    let p = &mut special.tracks.iter_mut().flat_map(|t| &mut t.clips).find(|c| matches!(&c.content, Content::Media { asset, .. } if a[1] == *asset)).unwrap().props;
     (p.effect, p.effect_amount, p.filter, p.mask) = ("glow".into(), 0.8, "ember".into(), "circle".into());
     let mut r = Renderer::new().unwrap();
     let mut pool = FramePool::new((640, 360));

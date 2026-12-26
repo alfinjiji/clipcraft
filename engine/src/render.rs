@@ -440,7 +440,10 @@ struct Opened {
 }
 
 fn open(backends: wgpu::Backends) -> Res<Opened> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
+    // Without names for things, which only debug builds have: while one renderer gives them and
+    // another looks for graphics cards, some versions of Linux' Vulkan loader crash.
+    let flags = wgpu::InstanceFlags::default().difference(wgpu::InstanceFlags::DEBUG);
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, flags, ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         ..Default::default()
