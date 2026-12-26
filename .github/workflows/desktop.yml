@@ -130,7 +130,10 @@ jobs:
           mv app/windows/engine/{unit,journeys}.exe .
           export PATH="$PWD/app/windows/engine:$PATH"
           export PATH="$PATH:/c/Program Files/eSpeak NG"
-          ./unit.exe
+          # This one records in real time and comes up short beside the others.
+          timed=screen::tests::pushed_pictures_become_a_video
+          ./unit.exe --skip "$timed"
+          ./unit.exe --exact "$timed"
           code=0
           # Two at a time: all draw with one software driver, and one of them plays in real time.
           ./journeys.exe --test-threads 2 &
