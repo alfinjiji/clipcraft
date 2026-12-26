@@ -95,12 +95,35 @@ class _TimelineState extends State<Timeline> {
   void initState() {
     super.initState();
     s.playhead.addListener(_follow);
+    s.addListener(_reveal);
+    // It may have moved while something else was on screen.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _follow();
+    });
   }
 
   @override
   void dispose() {
     s.playhead.removeListener(_follow);
+    s.removeListener(_reveal);
     super.dispose();
+  }
+
+  String? _shown;
+
+  /// Scrolls up or down to the track of what was just selected, such as a new clip.
+  void _reveal() {
+    if (s.selected == _shown || _drag != _Drag.none) return;
+    _shown = s.selected;
+    if (_shown == null || _height == 0) return;
+    for (final r in _layout(s.tracks)) {
+      if (!r.track.clips.any((c) => c.id == _shown)) continue;
+      final low = r.top + r.height + 8 - _height, high = r.top - _ruler - 4;
+      if (v.y < low || v.y > high) {
+        v.update(() => v.y = v.y > high ? high : math.min(low, high));
+      }
+      return;
+    }
   }
 
   void _follow() {
@@ -108,7 +131,8 @@ class _TimelineState extends State<Timeline> {
     final px = secondsOf(s.playhead.value) * v.perSecond;
     if (phone) {
       if (_drag != _Drag.move) v.update(() => v.x = px);
-    } else if (s.playing.value && (px - v.x > _width * 0.9 || px < v.x)) {
+    } else if (_drag == _Drag.none &&
+        (px - v.x > _width * (s.playing.value ? 0.9 : 1) - _left || px < v.x)) {
       v.update(() => v.x = math.max(0, px - _width * 0.1));
     }
   }

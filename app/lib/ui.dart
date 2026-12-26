@@ -1,4 +1,4 @@
-import 'dart:math' show max;
+import 'dart:math' show max, min;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -400,19 +400,78 @@ class _DialState extends State<Dial> {
         ),
         SizedBox(
           height: touch ? 36 : 28,
-          child: Slider(
-            value: w.value.clamp(w.min, w.max),
-            min: w.min,
-            max: w.max,
-            semanticFormatterCallback: w.show,
-            onChangeStart: (_) => _group = w.group(),
-            // Keyboard changes arrive without a drag start.
-            onChanged: (v) => w.onChanged(v, _group ?? w.group()),
-            onChangeEnd: (_) => _group = null,
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackShape: _FromZero(
+                w.min < 0 && w.max > 0 ? -w.min / (w.max - w.min) : 0,
+              ),
+            ),
+            child: Slider(
+              value: w.value.clamp(w.min, w.max),
+              min: w.min,
+              max: w.max,
+              semanticFormatterCallback: w.show,
+              onChangeStart: (_) => _group = w.group(),
+              // Keyboard changes arrive without a drag start.
+              onChanged: (v) => w.onChanged(v, _group ?? w.group()),
+              onChangeEnd: (_) => _group = null,
+            ),
           ),
         ),
       ],
     );
+  }
+}
+
+/// Fills a slider's track from where its value is zero, not always from its beginning.
+class _FromZero extends SliderTrackShape with BaseSliderTrackShape {
+  const _FromZero(this.zero);
+
+  /// Where on the track that is, 0 to 1.
+  final double zero;
+  @override
+  void paint(
+    PaintingContext context,
+    Offset offset, {
+    required RenderBox parentBox,
+    required SliderThemeData sliderTheme,
+    required Animation<double> enableAnimation,
+    required TextDirection textDirection,
+    required Offset thumbCenter,
+    Offset? secondaryOffset,
+    bool isDiscrete = false,
+    bool isEnabled = false,
+  }) {
+    final r = getPreferredRect(
+      parentBox: parentBox,
+      offset: offset,
+      sliderTheme: sliderTheme,
+    );
+    final round = Radius.circular(r.height / 2);
+    final from = r.left + r.width * zero;
+    void fill(double a, double b, Color? color) => context.canvas.drawRRect(
+      RRect.fromLTRBR(a, r.top, b, r.bottom, round),
+      Paint()..color = color!,
+    );
+    fill(r.left, r.right, sliderTheme.inactiveTrackColor);
+    fill(
+      min(from, thumbCenter.dx),
+      max(from, thumbCenter.dx),
+      sliderTheme.activeTrackColor,
+    );
+    // Shows where zero is while the thumb is elsewhere.
+    if (zero > 0) {
+      context.canvas.drawRRect(
+        RRect.fromLTRBR(
+          from - 1,
+          r.top - 3,
+          from + 1,
+          r.bottom + 3,
+          const Radius.circular(1),
+        ),
+        Paint()..color = sliderTheme.activeTrackColor!,
+      );
+    }
   }
 }
 

@@ -317,6 +317,58 @@ void main() {
     expect(s.tracks.last.locked, isFalse);
   });
 
+  testWidgets('the timeline goes where the playhead jumps', (t) async {
+    await start(t, const Size(1440, 900));
+    s.create('Far', 1920, 1080);
+    await pump(t);
+    await importClips(t);
+    final view = t.widget<Timeline>(find.byType(Timeline)).view;
+    view.update(() => view.perSecond = 900);
+    s.seek(s.duration);
+    await pump(t);
+    expect(view.x, greaterThan(900));
+    await tapOn(t, tip('Full screen'));
+    await tapOn(t, tip('To the start'));
+    await tapOn(t, tip('Leave full screen'));
+    await pump(t);
+    expect(view.x, 0);
+  });
+
+  testWidgets('a new track scrolls into view', (t) async {
+    await start(t, const Size(411, 890));
+    s.create('Many', 1920, 1080);
+    await pump(t);
+    await importClips(t);
+    final view = t.widget<Timeline>(find.byType(Timeline)).view;
+    for (var i = 0; i < 6; i++) {
+      s.edit('add_text', {'at': 0});
+      await pump(t);
+    }
+    // The newest texts are on top, the clip of the film below all of them.
+    expect(view.y, 0);
+    final film = s.tracks.firstWhere((t) => t.kind == 'main').clips.first;
+    s.selected = film.id;
+    await pump(t);
+    expect(view.y, greaterThan(0));
+  });
+
+  testWidgets('the list of captions is not one of titles', (t) async {
+    await start(t, const Size(411, 890));
+    s.create('Titles', 1920, 1080);
+    await pump(t);
+    s.edit('add_text', {'at': 0});
+    s.edit('add_captions', {
+      'items': [
+        {'start': flicks, 'end': 2 * flicks, 'text': 'Hello there'},
+      ],
+    });
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Captions'));
+    expect(find.text('Hello there'), findsOneWidget);
+    expect(find.text('Your text'), findsNothing);
+  });
+
   testWidgets('choices go on in another row instead of being cut off', (
     t,
   ) async {

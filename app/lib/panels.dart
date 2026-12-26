@@ -485,7 +485,7 @@ class _MediaPanelState extends State<MediaPanel> {
   Widget _tile(Asset a) {
     final s = widget.s;
     final gone = s.missing.contains(a.id);
-    return Tile(
+    final tile = Tile(
       label: a.name,
       onTap: () => gone ? _relink(a) : s.addMedia(a),
       child: Stack(
@@ -508,26 +508,32 @@ class _MediaPanelState extends State<MediaPanel> {
             bottom: 6,
             child: badge(a.kind == 'image' ? 'Photo' : short(a.duration)),
           ),
-          if (!gone && a.kind != 'audio')
-            Positioned(
-              right: 2,
-              top: 2,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: C.ink.withValues(alpha: 0.7),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: IconBtn(
-                  'over',
-                  'Add ${a.name} as overlay',
-                  size: touch ? 38 : 26,
-                  iconSize: touch ? 18 : 14,
-                  onTap: () => s.addMedia(a, overlay: true),
-                ),
-              ),
-            ),
         ],
       ),
+    );
+    if (gone || a.kind == 'audio') return tile;
+    // Beside the tile, not in it: a tile is one thing for screen readers.
+    return Stack(
+      children: [
+        tile,
+        Positioned(
+          right: 2,
+          top: 2,
+          child: Container(
+            decoration: BoxDecoration(
+              color: C.ink.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: IconBtn(
+              'over',
+              'Add ${a.name} as overlay',
+              size: touch ? 38 : 26,
+              iconSize: touch ? 18 : 14,
+              onTap: () => s.addMedia(a, overlay: true),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1150,16 +1156,17 @@ class CaptionsPanel extends StatelessWidget {
     }
   }
 
-  /// Captions are the text clips low in the frame that share a track.
+  /// The captions: those chosen, or the track with most of them. Projects from before tracks said
+  /// what they hold may have them on any track of texts.
   Track? get track {
     final c = s.clip;
     if (c?.text != null) return s.trackOf(c!);
-    return s.tracks
-        .where((t) => t.kind == 'text')
-        .fold<Track?>(
-          null,
-          (a, b) => a == null || b.clips.length > a.clips.length ? b : a,
-        );
+    final texts = s.tracks.where((t) => t.kind == 'text');
+    final marked = texts.where((t) => t.captions);
+    return (marked.isEmpty ? texts : marked).fold<Track?>(
+      null,
+      (a, b) => a == null || b.clips.length > a.clips.length ? b : a,
+    );
   }
 
   Future<void> _import() async {

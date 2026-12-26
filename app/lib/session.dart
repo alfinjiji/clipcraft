@@ -66,6 +66,9 @@ extension type Track(Map<String, dynamic> j) {
   bool get solo => j['solo'] == true;
   bool get hidden => j['hidden'];
   bool get locked => j['locked'];
+
+  /// Made of captions, not of titles.
+  bool get captions => j['captions'] == true;
   List<Clip> get clips => (j['clips'] as List).cast<Clip>();
 }
 
