@@ -134,9 +134,13 @@ pub unsafe extern "C" fn cc_screen(data: *const u8, width: u32, height: u32, str
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cc_window(window: *mut c_void, width: u32, height: u32) -> bool {
     let Some(e) = ENGINE.get() else { return false };
-    let made = std::ptr::NonNull::new(window).map(|w| crate::render::Screen::new(w, (width, height)));
-    let there = made.is_some();
-    *e.player.shared.screen.lock().unwrap_or_else(|e| e.into_inner()) = made;
+    let mut screen = e.player.shared.screen.lock().unwrap_or_else(|e| e.into_inner());
+    match screen.as_mut().filter(|s| s.is(window)) {
+        Some(s) => s.resize((width, height)),
+        None => *screen = std::ptr::NonNull::new(window).map(|w| crate::render::Screen::new(w, (width, height))),
+    }
+    let there = screen.is_some();
+    drop(screen);
     if there {
         e.player.refresh();
     }

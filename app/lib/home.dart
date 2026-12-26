@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'export.dart';
+import 'keys.dart';
 import 'panels.dart';
 import 'session.dart';
 import 'ui.dart';
 import 'update.dart';
+import 'words.dart';
 
 class Home extends StatefulWidget {
   const Home(this.s, {super.key});
@@ -72,7 +74,9 @@ class _HomeState extends State<Home> {
       builder: (context) => AlertDialog(
         title: Text(t['name'], style: heading),
         content: Text(
-          'Choose up to $n ${n == 1 ? 'video or photo' : 'videos or photos'}. With fewer, they repeat. Everything can be changed afterwards.',
+          tr(
+            'Choose up to $n ${n == 1 ? 'video or photo' : 'videos or photos'}. With fewer, they repeat. Everything can be changed afterwards.',
+          ),
           style: const TextStyle(fontSize: 13, height: 1.5),
         ),
         actions: [
@@ -96,9 +100,9 @@ class _HomeState extends State<Home> {
       await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text(title, style: heading),
+          title: Text(tr(title), style: heading),
           content: Text(
-            text,
+            tr(text),
             style: const TextStyle(fontSize: 13, height: 1.5),
           ),
           actions: [
@@ -171,7 +175,7 @@ class _HomeState extends State<Home> {
                         ),
                         const SizedBox(width: 10),
                         Text(
-                          'ClipCraft',
+                          tr('ClipCraft'),
                           style: heading.copyWith(fontSize: 18),
                         ),
                         const Spacer(),
@@ -191,11 +195,13 @@ class _HomeState extends State<Home> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
-                            busy &&
-                                    (widget.s.packing.value == null ||
-                                        widget.s.drafting.value)
-                                ? 'Making your video…'
-                                : 'Templates',
+                            tr(
+                              busy &&
+                                      (widget.s.packing.value == null ||
+                                          widget.s.drafting.value)
+                                  ? 'Making your video…'
+                                  : 'Templates',
+                            ),
                             style: heading.copyWith(fontSize: 20),
                           ),
                           const SizedBox(height: 16),
@@ -218,7 +224,7 @@ class _HomeState extends State<Home> {
                       children: [
                         Expanded(
                           child: Text(
-                            'Projects',
+                            tr('Projects'),
                             style: heading.copyWith(fontSize: 20),
                           ),
                         ),
@@ -290,7 +296,7 @@ class _HomeState extends State<Home> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Start a new video',
+          tr('Start a new video'),
           style: heading.copyWith(fontSize: phone ? 20 : 26),
         ),
         const SizedBox(height: 16),
@@ -420,7 +426,7 @@ class _HomeState extends State<Home> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  name,
+                  tr(name),
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -541,13 +547,15 @@ class _DraftDialogState extends State<DraftDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Make a first cut', style: heading),
+    title: Text(tr('Make a first cut'), style: heading),
     content: SizedBox(
       width: 420,
       child: SingleChildScrollView(
         child: column([
           Text(
-            'The best moments of ${widget.files == 1 ? 'your file' : 'your ${widget.files} files'}, in the order you chose them. With music, the shots change on its beat. Everything can be changed afterwards.',
+            tr(
+              'The best moments of ${widget.files == 1 ? 'your file' : 'your ${widget.files} files'}, in the order you chose them. With music, the shots change on its beat. Everything can be changed afterwards.',
+            ),
             style: const TextStyle(fontSize: 13, height: 1.5),
           ),
           Pick(
@@ -620,7 +628,7 @@ class _DeletedState extends State<Deleted> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Recently deleted', style: heading),
+    title: Text(tr('Recently deleted'), style: heading),
     content: SizedBox(
       width: 420,
       child: gone.isEmpty
@@ -678,15 +686,34 @@ class _SettingsState extends State<Settings> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Settings', style: heading),
+    title: Text(tr('Settings'), style: heading),
     content: SizedBox(
       width: 420,
       child: SingleChildScrollView(
         child: column([
+          const Label('Language of the menus'),
+          ValueListenableBuilder(
+            valueListenable: language,
+            builder: (_, now, _) => Seg(
+              const {'': 'Auto', ...languageNames},
+              now,
+              widget.s.setLanguage,
+            ),
+          ),
+          if (!Platform.isAndroid && !Platform.isIOS)
+            Btn(
+              'Keyboard shortcuts',
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (_) => KeysDialog(widget.s),
+              ),
+            ),
           ...previewSettings(widget.s),
           const Label('Storage'),
           Text(
-            'Media copied into ClipCraft: ${_size(used['media'])}\nPreviews and light copies: ${_size(used['cache'])}',
+            tr(
+              'Media copied into ClipCraft: ${_size(used['media'])}\nPreviews and light copies: ${_size(used['cache'])}',
+            ),
             style: const TextStyle(fontSize: 13, height: 1.6),
           ),
           Btn(
@@ -701,8 +728,8 @@ class _SettingsState extends State<Settings> {
           ),
           const Empty('They are made again when a project needs them.'),
           const Label('About'),
-          const Text(
-            'ClipCraft $version. Everything happens on this device.',
+          Text(
+            tr('ClipCraft $version. Everything happens on this device.'),
             style: TextStyle(fontSize: 13),
           ),
           if (canUpdate)

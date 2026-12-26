@@ -43,6 +43,8 @@ void draw() {
     if (window == nullptr || w != surface_w || h != surface_h) {
       resize = true;
     } else if (!cc_straight()) {
+      // The engine may have tried, and left another format behind.
+      ANativeWindow_setBuffersGeometry(window, w, h, WINDOW_FORMAT_RGBA_8888);
       ANativeWindow_Buffer out;
       if (ANativeWindow_lock(window, &out, nullptr) == 0) {
         auto* to = static_cast<uint8_t*>(out.bits);

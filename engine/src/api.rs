@@ -10,6 +10,7 @@ use crate::store::Shelves;
 use crate::study::{self, Studies};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Sender, channel};
@@ -33,7 +34,7 @@ enum Command {
     UseTemplate { id: String, name: String, paths: Vec<String> },
     SaveTemplate { name: String },
     DeleteTemplate { id: String },
-    Settings { #[serde(default)] quality: Option<u32>, #[serde(default)] proxies: Option<bool>, #[serde(default)] hard: Option<bool> },
+    Settings { #[serde(default)] quality: Option<u32>, #[serde(default)] proxies: Option<bool>, #[serde(default)] hard: Option<bool>, #[serde(default)] keys: Option<BTreeMap<String, String>>, #[serde(default)] language: Option<String> },
     /// What the system says about heat, 0 to 2, and whether it wants memory back.
     Strain { #[serde(default)] heat: Option<u8>, #[serde(default)] memory: bool },
     Storage,
@@ -178,10 +179,13 @@ struct Prefs {
     proxies: bool,
     /// Let the graphics chip decode videos.
     hard: bool,
+    /// Keys chosen for actions of the interface, and the language it speaks; empty is the system's.
+    keys: BTreeMap<String, String>,
+    language: String,
 }
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { quality: 0, proxies: true, hard: true }
+        Prefs { quality: 0, proxies: true, hard: true, keys: BTreeMap::new(), language: String::new() }
     }
 }
 
@@ -506,15 +510,21 @@ impl Engine {
                 self.shelves.templates.delete(&id)?;
                 Value::Null
             }
-            Command::Settings { quality, proxies, hard } => {
+            Command::Settings { quality, proxies, hard, keys, language } => {
                 let mut p = inner.prefs.clone();
                 p.quality = quality.unwrap_or(p.quality);
                 p.proxies = proxies.unwrap_or(p.proxies);
                 p.hard = hard.unwrap_or(p.hard);
+                let more = keys.is_some() || language.is_some();
+                p.keys = keys.unwrap_or(p.keys);
+                p.language = language.unwrap_or(p.language);
+                if p.keys.len() > 100 || p.keys.iter().any(|(k, v)| k.len() > 40 || v.len() > 60) || p.language.len() > 12 {
+                    return Err("invalid settings".into());
+                }
                 if p.quality != 0 && !(120..=2160).contains(&p.quality) {
                     return Err("unsupported preview quality".into());
                 }
-                if quality.is_some() || proxies.is_some() || hard.is_some() {
+                if more || quality.is_some() || proxies.is_some() || hard.is_some() {
                     std::fs::write(self.data.join("settings.json"), json!(p).to_string()).map_err(|e| format!("cannot save the settings: {e}"))?;
                     self.set_prefs(&mut inner, p.clone());
                     if let Some(on) = hard {

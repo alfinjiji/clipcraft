@@ -224,7 +224,7 @@ class _ExportViewState extends State<ExportView> {
       ),
       Padding(
         padding: const EdgeInsets.only(bottom: 14),
-        child: Text(_formats[codec]!.$3, style: small),
+        child: Text(tr(_formats[codec]!.$3), style: small),
       ),
       if (codec == 'gif') ...[
         row(
@@ -341,10 +341,10 @@ class _ExportViewState extends State<ExportView> {
         }),
       ),
       if (part != null && marks.length < 2)
-        const Padding(
+        Padding(
           padding: EdgeInsets.only(bottom: 14),
           child: Text(
-            'Two markers on the timeline choose the part for you.',
+            tr('Two markers on the timeline choose the part for you.'),
             style: small,
           ),
         ),
@@ -391,10 +391,10 @@ class _ExportViewState extends State<ExportView> {
       ValueListenableBuilder(
         valueListenable: widget.s.exportProgress,
         builder: (_, _, _) =>
-            Text(widget.s.exporting, textAlign: TextAlign.center),
+            Text(tr(widget.s.exporting), textAlign: TextAlign.center),
       ),
-    const Text(
-      'Keep ClipCraft open until this finishes',
+    Text(
+      tr('Keep ClipCraft open until this finishes'),
       textAlign: TextAlign.center,
       style: small,
     ),

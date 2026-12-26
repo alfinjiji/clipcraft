@@ -10,7 +10,8 @@ use std::path::Path;
 fn main() -> Result<(), String> {
     ffmpeg_next::init().map_err(|e| e.to_string())?;
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [first, second, out] = args.as_slice() else { return Err("usage: looks first.png second.png out-dir".into()) };
+    let [first, second, out, only @ ..] = args.as_slice() else { return Err("usage: looks first.png second.png out-dir".into()) };
+    let wanted = |name: &str| only.is_empty() || only.iter().any(|o| name.starts_with(o.as_str()));
     let mut ed = Editor::new(Project::new("looks", 1280, 720, 30));
     for path in [first, second] {
         let a = probe(path)?;
@@ -20,6 +21,9 @@ fn main() -> Result<(), String> {
     let mut r = Renderer::new()?;
     let mut pool = FramePool::new((320, 180));
     let mut shot = |name: String, t: Time, change: &dyn Fn(&mut Vec<Clip>)| -> Result<(), String> {
+        if !wanted(&name) {
+            return Ok(());
+        }
         let mut p = (*ed.project).clone();
         change(&mut p.tracks[0].clips);
         let (f, e) = r.render(&p, t, (240, 134), &mut pool, 0)?;
@@ -31,6 +35,7 @@ fn main() -> Result<(), String> {
         png.save_png(Path::new(out).join(name + ".png")).map_err(|e| e.to_string())
     };
     // An instant at which every moving effect is away from rest.
+    // With names after the folder, only pictures that begin with one of them are made anew.
     let t = FLICKS * 14 / 30;
     for x in FILTERS {
         shot(format!("filter_{x}"), t, &|c| c[0].props.filter = x.to_string())?;
@@ -56,6 +61,9 @@ fn main() -> Result<(), String> {
     }
     let photos: Vec<Asset> = ed.project.assets.values().cloned().collect();
     for t in clipcraft_engine::template::built_in() {
+        if !wanted(&format!("template_{}", t.name.to_lowercase().replace(' ', "_"))) {
+            continue;
+        }
         let p = clipcraft_engine::template::fill(&t, &photos, "x")?;
         let size = if p.width > p.height { (320, 180) } else { (180, 320) };
         // A moment with writing on it, if there is one.
@@ -71,7 +79,7 @@ fn main() -> Result<(), String> {
         png.save_png(Path::new(out).join(format!("template_{name}.png"))).map_err(|e| e.to_string())?;
     }
     let mut raster = clipcraft_engine::raster::Raster::default();
-    for x in SHAPES.iter().chain(MOVING) {
+    for x in SHAPES.iter().chain(MOVING).filter(|x| wanted(&format!("shape_{x}"))) {
         let white = [0.945, 0.953, 0.969, 1.0];
         let i = if MOVING.contains(x) { raster.moving(x, white, 96, 1.1) } else { raster.shape(x, white, 96) };
         let size = tiny_skia::IntSize::from_wh(i.width, i.height).ok_or("size")?;

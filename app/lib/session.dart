@@ -10,6 +10,7 @@ import 'package:flutter/foundation.dart';
 import 'captions.dart';
 import 'engine.dart';
 import 'platform.dart';
+import 'words.dart';
 
 const int flicks = 705600000;
 double secondsOf(int t) => t / flicks;
@@ -233,6 +234,8 @@ class Session extends ChangeNotifier {
     previewQuality = ValueNotifier(chosen['quality']);
     lightCopies = ValueNotifier(chosen['proxies']);
     hard = ValueNotifier(chosen['hard']);
+    keys = ValueNotifier((chosen['keys'] as Map).cast());
+    language.value = chosen['language'];
     onStrain(({heat, memory = false}) {
       run('strain', {'heat': heat, 'memory': memory}, true);
     });
@@ -263,6 +266,9 @@ class Session extends ChangeNotifier {
   /// Settings, kept by the engine.
   late final ValueNotifier<int> previewQuality;
   late final ValueNotifier<bool> lightCopies;
+
+  /// Keys chosen for actions, see `keys.dart`.
+  late final ValueNotifier<Map<String, String>> keys;
 
   /// Whether the graphics chip may decode videos, and whether it could, if that is known.
   late final ValueNotifier<bool> hard;
@@ -1429,6 +1435,14 @@ class Session extends ChangeNotifier {
 
   void setLightCopies(bool on) {
     if (run('settings', {'proxies': on}) != null) lightCopies.value = on;
+  }
+
+  void setKeys(Map<String, String> k) {
+    if (run('settings', {'keys': k}) != null) keys.value = k;
+  }
+
+  void setLanguage(String to) {
+    if (run('settings', {'language': to}) != null) language.value = to;
   }
 
   void setHard(bool on) {

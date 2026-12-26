@@ -108,6 +108,26 @@ pub fn animated(c: &Clip, t: Time) -> Props {
                 p.rotation += e * 180.0;
                 p.scale *= (1.0 - e).max(0.01);
             }
+            "drop" => {
+                // Falls and bounces twice.
+                let q = 1.0 - e.cbrt();
+                let up = match q {
+                    q if q < 0.45 => 1.0 - (q / 0.45).powi(2),
+                    q if q < 0.8 => 0.16 * (1.0 - ((q - 0.625) / 0.175).powi(2)),
+                    q => 0.03 * (1.0 - ((q - 0.9) / 0.1).powi(2)),
+                };
+                p.y -= up * 1.2;
+            }
+            "flip" => {
+                p.tilt_x = (p.tilt_x + e * MOST_TILT).clamp(-MOST_TILT, MOST_TILT);
+                p.opacity *= 1.0 - e;
+            }
+            "turn" => {
+                p.tilt_y = (p.tilt_y + e * MOST_TILT * dir).clamp(-MOST_TILT, MOST_TILT);
+                p.opacity *= 1.0 - e;
+            }
+            // Like a lamp that starts; it dims rather than flashes.
+            "flicker" => p.opacity *= (1.0 - e) * (0.8 + 0.2 * (e * 40.0).cos()),
             _ => {}
         }
     };
@@ -136,6 +156,15 @@ pub fn animated(c: &Clip, t: Time) -> Props {
         "wiggle" => p.rotation += 7.0 * wave(2.2),
         "swing" => p.rotation += 14.0 * wave(0.6),
         "spin" => p.rotation += (s * 120.0) % 360.0,
+        "heartbeat" => {
+            let beat = |at: f32| (-(((s * 1.1).fract() - at) / 0.05).powi(2)).exp();
+            p.scale *= 1.0 + 0.12 * beat(0.12) + 0.08 * beat(0.34);
+        }
+        "lean" => {
+            p.tilt_y = (p.tilt_y + 22.0 * wave(0.3)).clamp(-MOST_TILT, MOST_TILT);
+            p.tilt_x = (p.tilt_x + 8.0 * wave(0.43)).clamp(-MOST_TILT, MOST_TILT);
+        }
+        "flicker" => p.opacity *= 0.82 + 0.1 * (s * 13.0).sin() + 0.08 * (s * 29.0).sin(),
         _ => {}
     }
     p.x += p.shift_x;
@@ -224,6 +253,8 @@ pub struct Screen {
     #[cfg_attr(not(target_os = "android"), allow(dead_code))]
     window: std::ptr::NonNull<std::ffi::c_void>,
     pub size: (u32, u32),
+    /// The surface has this size.
+    fits: bool,
     /// The surface on it, and the renderer that made it.
     made: Option<(u64, wgpu::Surface<'static>)>,
     pub failed: bool,
@@ -233,11 +264,19 @@ unsafe impl Send for Screen {}
 
 impl Screen {
     pub fn new(window: std::ptr::NonNull<std::ffi::c_void>, size: (u32, u32)) -> Self {
-        Screen { window, size, made: None, failed: false }
+        Screen { window, size, fits: false, made: None, failed: false }
     }
     /// Lets go of the window, so that others can draw into it.
     pub fn rest(&mut self) {
         self.made = None;
+    }
+    /// Whether it is this window. A window has one surface at a time, so it must not get another.
+    pub fn is(&self, window: *mut std::ffi::c_void) -> bool {
+        self.window.as_ptr() == window
+    }
+    pub fn resize(&mut self, size: (u32, u32)) {
+        self.fits &= self.size == size;
+        self.size = size;
     }
     pub fn give_up(&mut self) {
         (self.made, self.failed) = (None, true);
@@ -972,6 +1011,10 @@ impl Painter {
             let target = screen.target().ok_or(bad("not on this system"))?;
             // SAFETY: the window outlives `screen`, see there.
             let surface = unsafe { self.instance.create_surface_unsafe(target) }.map_err(|e| bad(&e.to_string()))?;
+            (screen.made, screen.fits) = (Some((self.number, surface)), false);
+        }
+        let surface = &screen.made.as_ref().unwrap().1;
+        if !screen.fits {
             let can = surface.get_capabilities(&self.chosen);
             if !can.formats.contains(&FORMAT) || !can.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT) {
                 return Err(bad("unsupported"));
@@ -987,10 +1030,10 @@ impl Painter {
             if let Some(e) = pollster::block_on(scope.pop()) {
                 return Err(bad(&e.to_string()));
             }
-            screen.made = Some((self.number, surface));
+            screen.fits = true;
         }
         use wgpu::CurrentSurfaceTexture as Got;
-        let picture = match screen.made.as_ref().unwrap().1.get_current_texture() {
+        let picture = match surface.get_current_texture() {
             Got::Success(t) | Got::Suboptimal(t) => t,
             // Nobody is looking right now.
             Got::Timeout | Got::Occluded => return Ok(()),

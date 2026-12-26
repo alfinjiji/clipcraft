@@ -332,6 +332,8 @@ fn run(s: Arc<Shared>, studies: Studies) {
         }
     };
     *s.info.lock().unwrap() = renderer.adapter.clone();
+    #[cfg(target_os = "android")]
+    crate::android::log(&renderer.adapter);
     let mut pool = FramePool::new((1280, 720));
     pool.studies = studies;
     let mut tier = if renderer.software { 2 } else { 0 };

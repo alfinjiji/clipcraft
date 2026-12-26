@@ -419,19 +419,20 @@ pub const EFFECTS: &[&str] = &[
     "none", "pixelate", "rgb_split", "wave", "mirror", "scanlines", "posterize", "invert", "edges",
     "shake", "pulse", "strobe", "glow", "zoom_blur", "fisheye", "kaleidoscope", "glitch", "old_film",
     "duotone", "dots", "magnify", "hexagons", "light_leak", "video_tape", "snow", "swirl", "ripples",
-    "split_four", "neon_lines", "soft_focus",
+    "split_four", "neon_lines", "soft_focus", "paper", "bokeh", "sun_rays", "rain", "fireflies", "frame", "heat", "comic",
 ];
 pub const TRANSITIONS: &[&str] = &[
     "dissolve", "fade_black", "fade_white", "slide_left", "slide_up", "push", "wipe", "iris",
     "zoom", "spin", "slide_right", "slide_down", "wipe_down", "blinds", "clock", "pixelate", "ripple",
     "squares", "heart", "diagonal", "doors", "flash", "stripes", "melt", "whip", "glitch",
+    "burn", "page", "film_roll", "star", "light", "squeeze", "shutter", "mosaic_flip",
 ];
 pub const MASKS: &[&str] = &["none", "circle", "rectangle", "split", "heart", "star", "drawn"];
 /// Corners a drawn mask can have.
 pub const CORNERS: usize = 32;
 pub const ANIMS: &[&str] =
-    &["none", "fade", "slide_left", "slide_right", "slide_up", "slide_down", "zoom", "pop", "spin"];
-pub const LOOPS: &[&str] = &["none", "breathe", "bounce", "float", "wiggle", "swing", "spin"];
+    &["none", "fade", "slide_left", "slide_right", "slide_up", "slide_down", "zoom", "pop", "spin", "drop", "flip", "turn", "flicker"];
+pub const LOOPS: &[&str] = &["none", "breathe", "bounce", "float", "wiggle", "swing", "spin", "heartbeat", "lean", "flicker"];
 pub const SHAPES: &[&str] = &[
     "circle", "square", "triangle", "star", "heart", "arrow", "bubble", "burst", "ring", "line",
     "check", "cross",
@@ -446,7 +447,7 @@ pub const KEEPS: &[&str] = &["all", "voice", "music"];
 pub const VOICES: &[&str] = &[
     "none", "clear", "deep", "high", "giant", "tiny", "robot", "alien", "telephone", "megaphone", "underwater", "choir", "hall", "echo",
 ];
-pub const REVEALS: &[&str] = &["none", "typewriter", "words", "highlight"];
+pub const REVEALS: &[&str] = &["none", "typewriter", "words", "highlight", "rise", "drop", "appear", "gather"];
 pub const KEYFRAMED: &[&str] = &[
     "x", "y", "scale", "rotation", "tilt_x", "tilt_y", "opacity", "volume", "blur", "mask_x", "mask_y", "mask_size", "mask_rotation",
     "brightness", "contrast", "saturation", "temperature", "filter_amount", "effect_amount",

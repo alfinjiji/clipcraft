@@ -1385,6 +1385,40 @@ void main() {
     await tapOn(t, find.text('Close'));
   });
 
+  testWidgets('keys and the language of the menus can be chosen', (t) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, tip('Settings'));
+    await tapOn(t, find.text('Keyboard shortcuts'));
+    // A key that is taken is refused.
+    await tapOn(t, find.text('S  ·  Ctrl+B'));
+    await t.sendKeyEvent(LogicalKeyboardKey.keyM);
+    await pump(t);
+    expect(find.textContaining('Choose another key'), findsOneWidget);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await pump(t);
+    expect(s.run('settings')['keys'], {'split': 'K'});
+    await tapOn(t, find.text('Close'));
+    await tapOn(t, find.text('हिन्दी'));
+    expect(find.text('खाली शुरू करें'), findsOneWidget);
+    expect(s.run('settings')['language'], 'hi');
+    await tapOn(t, find.text('खाली शुरू करें'));
+    await importClips(t);
+    expect(tip('यहीं से काटें (K)'), findsOneWidget);
+    s.seek(flicks);
+    s.selected = null;
+    await t.sendKeyEvent(LogicalKeyboardKey.keyS);
+    await pump(t);
+    expect(s.tracks.first.clips.length, 2);
+    await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+    await pump(t);
+    expect(s.tracks.first.clips.length, 3);
+    s
+      ..setLanguage('')
+      ..setKeys(const {});
+    await pump(t);
+    expect(find.text('Export'), findsWidgets);
+  });
+
   testWidgets('a project reopens as it was and can be deleted', (t) async {
     await start(t, const Size(1440, 900));
     await tapOn(t, find.text('Start empty'));

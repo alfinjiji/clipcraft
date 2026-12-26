@@ -169,7 +169,7 @@ fn looks(fx: i32) -> i32 {
   switch fx {
     case 4, 15, 27 { return 2; }
     case 2, 16 { return 3; }
-    case 8, 23, 28 { return 5; }
+    case 8, 23, 28, 37 { return 5; }
     case 12, 29 { return 25; }
     case 13 { return 16; }
     default { return 1; }
@@ -193,7 +193,7 @@ fn look_at(fx: i32, i: i32, uv: vec2f, aspect: f32, a: f32, t: f32) -> vec2f {
     case 2 { return uv + vec2f(0.03 * a * (0.7 + 0.3 * sin(t * 9.0)), 0.0) * side; } // rgb split
     case 3 { return vec2f(uv.x + sin(uv.y * 24.0 + t * 5.0) * 0.04 * a, uv.y); }
     case 4 { return select(uv, vec2f(0.5 - abs(uv.x - 0.5), uv.y), i == 1); }
-    case 8, 28 { // edges, and lines of light: right, left, down, up
+    case 8, 28, 37 { // edges, and lines of light: right, left, down, up
       let e = vec2f(1.0) / max(u.rect.zw * 2.0, vec2f(1.0));
       let way = select(1.0, -1.0, i % 2 == 0);
       return uv + e * way * vec2f(f32(i == 1 || i == 2), f32(i > 2));
@@ -255,6 +255,10 @@ fn look_at(fx: i32, i: i32, uv: vec2f, aspect: f32, a: f32, t: f32) -> vec2f {
       return uv + q / max(r, 0.001) * sin(r * 45.0 - t * 7.0) * 0.02 * a / vec2f(aspect, 1.0);
     }
     case 27 { return select(uv, fract(uv * 2.0), i == 1); }
+    case 36 { // hot air rises
+      let k = uv.y * 26.0 + t * 5.0;
+      return uv + vec2f(sin(k) + 0.6 * sin(k * 2.3 + uv.x * 9.0), 0.5 * cos(k * 1.4 + uv.x * 14.0)) * 0.007 * a * side;
+    }
     default { return uv; }
   }
 }
@@ -279,8 +283,13 @@ fn effect_sample(uv: vec2f) -> vec4f {
   switch fx {
     case 2, 16 { return vec4f(c.r, k[1].g, k[2].b, max(k[1].a, max(c.a, k[2].a))); }
     case 4, 15, 27 { return mix(c, k[1], step(0.001, a)); }
-    case 8, 28 {
+    case 8, 28, 37 {
       let g = length(vec2f(dot(k[1].rgb - k[2].rgb, LUMA), dot(k[3].rgb - k[4].rgb, LUMA)));
+      if (fx == 37) { // flat colours with ink around them
+        let n = 5.0;
+        let flat = floor(saturate_by(c.rgb, 1.35) * n + 0.5) / n;
+        return vec4f(mix(c.rgb, clamp(flat, vec3f(0.0), vec3f(c.a)) * (1.0 - smoothstep(0.1, 0.32, g)), a), c.a);
+      }
       if (fx == 28) {
         let k = clamp(g * 5.0, 0.0, 1.0);
         let tone = 0.5 + 0.5 * cos(6.28318 * (vec3f(0.0, 0.33, 0.67) + uv.x * 0.6 + uv.y * 0.4 + t * 0.15));
@@ -396,6 +405,76 @@ fn smoothed(uv: vec2f, c: vec4f) -> vec4f {
 }
 
 fn saturate_by(c: vec3f, s: f32) -> vec3f { return mix(vec3f(dot(c, LUMA)), c, s); }
+
+// Noise without corners, 0 to 1.
+fn cloud(p: vec2f) -> f32 {
+  let i = floor(p);
+  let f = p - i;
+  let g = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2f(1.0, 0.0)), g.x), mix(hash(i + vec2f(0.0, 1.0)), hash(i + 1.0), g.x), g.y);
+}
+
+// Things laid over the picture: paper, lights, rain, a frame.
+fn lit(fx: i32, uv: vec2f, c: vec3f, a: f32, t: f32) -> vec3f {
+  let q = uv * vec2f(u.rect.z / max(u.rect.w, 1.0), 1.0);
+  var light = vec3f(0.0);
+  switch fx {
+    case 30 { // paper: fibres, creases and faded edges
+      let grain = cloud(q * 420.0) * 0.5 + cloud(q * vec2f(60.0, 210.0)) * 0.5;
+      let bend = abs(cloud(q * 3.1 + 7.0) - 0.5) + 0.35 * abs(cloud(q * 7.3) - 0.5);
+      let crease = 1.0 - smoothstep(0.0, 0.03, bend);
+      let paper = vec3f(0.97, 0.94, 0.87) * (0.84 + 0.2 * grain) - crease * 0.14;
+      let soft = mix(vec3f(0.12, 0.10, 0.09), vec3f(0.97), c);
+      let rim = smoothstep(0.0, 0.05, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)) + 0.02 * grain);
+      return mix(c, mix(vec3f(0.93, 0.90, 0.82), soft * paper, rim), a);
+    }
+    case 31, 34 { // round lights out of focus, or small ones that wander and glow
+      let small = fx == 34;
+      for (var i = 0; i < 3; i++) {
+        let z = f32(i);
+        let n = select(2.2 + z * 1.1, 4.0 + z * 2.0, small);
+        let p = q * n + vec2f(t * 0.05 * (z + 1.0), -t * 0.09) + z * 5.3;
+        let cell = floor(p);
+        let r = vec2f(hash(cell + z * 17.0), hash(cell + z * 31.0));
+        let sway = select(vec2f(0.0), 0.12 * vec2f(sin(t * 1.1 + r.x * 9.0), cos(t * 0.9 + r.y * 9.0)), small);
+        let d = distance(p - cell, 0.3 + 0.4 * r + sway);
+        let on = step(r.x, 0.62) * (0.55 + 0.45 * sin(t * (0.6 + r.y * 1.6) + r.x * 6.28));
+        let size = 0.12 + 0.13 * r.y;
+        let disc = (1.0 - smoothstep(size - 0.02, size, d)) * (0.55 + 0.45 * smoothstep(size * 0.6, size, d));
+        let shape = select(disc * 0.95, exp(-d * d * 520.0) * 1.4 + exp(-d * d * 60.0) * 0.35, small);
+        light += select(mix(vec3f(1.0, 0.62, 0.3), vec3f(0.55, 0.7, 1.0), r.y), vec3f(0.95, 0.9, 0.35), small) * shape * on;
+      }
+    }
+    case 32 { // the sun behind the upper left corner
+      let d = q - vec2f(-0.08, -0.12);
+      let an = atan2(d.y, d.x);
+      let ray = cloud(vec2f(an * 9.0, t * 0.22)) * 0.6 + cloud(vec2f(an * 23.0 + 4.0, t * 0.31)) * 0.4;
+      light = vec3f(1.0, 0.86, 0.6) * (smoothstep(0.35, 0.85, ray) * exp(-length(d) * 0.85) * 0.85 + exp(-dot(d, d) * 5.0) * 0.6);
+    }
+    case 33 { // three depths of falling rain
+      for (var i = 0; i < 3; i++) {
+        let z = f32(i);
+        var p = q * vec2f(46.0 + z * 34.0, 3.0 + z * 1.3);
+        p.x += p.y * 1.3;
+        let lane = floor(p.x);
+        p.y -= t * (5.5 + 2.5 * hash(vec2f(lane, z))) + hash(vec2f(lane, z + 9.0)) * 40.0;
+        let r = hash(vec2f(lane, floor(p.y)) + z * 7.0);
+        let f = fract(p);
+        light += vec3f(0.62, 0.7, 0.8) * step(r, 0.45) * (1.0 - smoothstep(0.03, 0.2, abs(f.x - 0.5))) * smoothstep(0.0, 0.5, f.y) * (1.0 - smoothstep(0.55, 0.62, f.y)) * (0.75 - 0.2 * z);
+      }
+      return mix(c, c * vec3f(0.78, 0.85, 0.95), a * 0.5) + (1.0 - c) * light * min(a * 1.3, 1.0);
+    }
+    case 35 { // an instant photo: white around, more of it below
+      let k = 0.02 + 0.09 * a;
+      let shape = u.rect.z / max(u.rect.w, 1.0);
+      let d = min(min(q.x - k, shape - k - q.x), min(q.y - k, 1.0 - k * 2.4 - q.y));
+      let paper = vec3f(0.96, 0.95, 0.92) * (0.97 + 0.04 * cloud(q * 300.0));
+      return mix(paper * (1.0 - 0.18 * smoothstep(-0.012, 0.0, d)), c, smoothstep(-0.001, 0.001, d));
+    }
+    default { return c; }
+  }
+  return 1.0 - (1.0 - c) * (1.0 - clamp(light * a * 1.3, vec3f(0.0), vec3f(1.0)));
+}
 
 fn filtered(c: vec3f, id: i32) -> vec3f {
   let l = dot(c, LUMA);
@@ -578,6 +657,8 @@ fn mask_alpha(uv: vec2f) -> f32 {
     }
   }
 
+  if (fx > 29) { c = lit(fx, uv, clamp(c, vec3f(0.0), vec3f(1.0)), amt, t); }
+
   c = mix(c, clamp(filtered(c, i32(u.adj2.y)), vec3f(0.0), vec3f(1.0)), u.adj2.z);
   c += u.adj0.x * 0.5;
   c = (c - 0.5) * (1.0 + u.adj0.y * select(0.8, 1.2, u.adj0.y > 0.0)) + 0.5;
@@ -739,6 +820,85 @@ fn transition(uv: vec2f) -> vec4f {
       let c = pick(to, clamp(uv + d, vec2f(0.0), vec2f(1.0)));
       let r = pick(to, clamp(uv + d + s, vec2f(0.0), vec2f(1.0)));
       return vec4f(l.r, c.g, r.b, max(c.a, max(l.a, r.a)));
+    }
+    case 26 { // the old picture burns away
+      let q = uv * vec2f(m.a.w, 1.0);
+      let n = cloud(q * 4.0 + 3.0) * 0.6 + cloud(q * 13.0) * 0.28 + cloud(q * 40.0) * 0.12;
+      let d = n - (p * 1.3 - 0.15);
+      let c = mix(pick(true, uv), pick(false, uv), step(0.0, d));
+      let hot = (1.0 - smoothstep(0.0, 0.07, abs(d))) * smoothstep(0.0, 0.06, p) * (1.0 - smoothstep(0.94, 1.0, p));
+      let char = select(1.0, smoothstep(0.0, 0.12, d), d > 0.0 && p > 0.0);
+      return vec4f(min(c.rgb * char + vec3f(1.0, 0.42, 0.08) * hot * c.a * 1.2, vec3f(c.a)), c.a);
+    }
+    case 27 { // a page turns to the left
+      let fold = 1.0 - e * 1.25;
+      let x = uv.x + (uv.y - 0.5) * 0.18 * (1.0 - e);
+      let d = x - fold;
+      if (d <= 0.0) {
+        let dark = 1.0 - 0.35 * exp(d * 26.0) * (1.0 - e);
+        let c = pick(false, uv);
+        // Its back lies over what is left of it.
+        let back = fold * 2.0 - x;
+        if (-d < 0.12 * (1.0 - abs(e * 2.0 - 1.0)) + 0.0001 && back < 1.0) {
+          let b = pick(false, vec2f(back, uv.y));
+          return vec4f(mix(b.rgb, vec3f(0.92) * b.a, 0.75) * (0.75 - d * 2.0), b.a);
+        }
+        return vec4f(c.rgb * dark, c.a);
+      }
+      let c = pick(true, uv);
+      return vec4f(c.rgb * (1.0 - 0.45 * exp(-d * 14.0) * (1.0 - e)), c.a);
+    }
+    case 28 { // three pictures of a film strip run past
+      let at = uv.y + e * 3.0;
+      let i = floor(at);
+      let y = at - i;
+      let c = pick(i32(i) % 2 == 1, vec2f(uv.x, y));
+      let gap = step(0.012, min(y, 1.0 - y));
+      return vec4f(c.rgb * select(gap, 1.0, p <= 0.0 || p >= 1.0), c.a);
+    }
+    case 29 {
+      let q = (uv - 0.5) * vec2f(m.a.w, 1.0) * 2.0;
+      let an = atan2(q.x, -q.y) + e * 1.2;
+      let part = abs(fract(an / 1.256637 + 0.5) - 0.5) * 1.256637;
+      // The edge from an outer tip to the inner corner beside it.
+      let r = 0.42 / (0.42 * cos(part) + sin(part) * 1.24);
+      let s = e * (1.0 + m.a.w) * 2.9 + 0.0001;
+      return mix(pick(false, uv), pick(true, uv), 1.0 - smoothstep(-0.01, 0.01, length(q) - r * s));
+    }
+    case 30 { // a warm light sweeps across and leaves the new picture
+      let x = (uv.x + uv.y * 0.35) / 1.35 - (p * 1.8 - 0.4);
+      let c = mix(pick(true, uv), pick(false, uv), smoothstep(-0.12, 0.12, x));
+      let k = exp(-x * x * 22.0) * smoothstep(0.0, 0.1, p) * (1.0 - smoothstep(0.9, 1.0, p));
+      let light = vec3f(1.0, 0.72, 0.38) * k * 1.15;
+      return vec4f(c.a - (c.a - c.rgb) * (1.0 - clamp(light, vec3f(0.0), vec3f(1.0))), c.a);
+    }
+    case 31 { // one pushes the other flat
+      if (uv.x < e) { return pick(true, vec2f(uv.x / max(e, 0.001), uv.y)); }
+      return pick(false, vec2f((uv.x - e) / max(1.0 - e, 0.001), uv.y));
+    }
+    case 32 { // blades close and open
+      let first = p < 0.5;
+      let open = abs(p * 2.0 - 1.0);
+      let q = (uv - 0.5) * vec2f(m.a.w, 1.0) * 2.0;
+      let turn = (1.0 - open) * 1.2;
+      var d = 0.0;
+      for (var i = 0; i < 6; i++) {
+        let an = f32(i) * 1.047198 + turn;
+        d = max(d, dot(q, vec2f(cos(an), sin(an))));
+      }
+      let far = open * (1.0 + m.a.w) * 1.05;
+      let c = pick(!first, uv);
+      return vec4f(c.rgb * (1.0 - smoothstep(far - 0.01, far + 0.01, d) * step(open, 0.999)), c.a);
+    }
+    case 33 { // small squares turn over one after another
+      let n = vec2f(floor(6.0 * m.a.w + 0.5), 6.0);
+      let cell = floor(uv * n);
+      let k = clamp(p * 2.2 - (cell.x / n.x + cell.y / n.y) * 0.6, 0.0, 1.0);
+      let wide = abs(cos(k * 3.14159));
+      let f = (fract(uv * n) - 0.5) / vec2f(max(wide, 0.001), 1.0) + 0.5;
+      if (f.x < 0.0 || f.x > 1.0) { return vec4f(0.0, 0.0, 0.0, 1.0); }
+      let c = pick(k >= 0.5, (cell + f) / n);
+      return vec4f(c.rgb * (0.55 + 0.45 * wide), c.a);
     }
     default {
       let first = p < 0.5;
