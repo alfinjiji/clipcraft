@@ -175,23 +175,105 @@ pub fn hear(p: &Project, bank: &Bank, from: Time, stop: &AtomicBool) -> Vec<f32>
     out
 }
 
-/// The model lets lines begin and end in silence. Moves them to where something is heard.
-fn tighten(lines: &mut [Line], sound: &[f32]) {
-    const PART: usize = HEARD as usize / 50;
-    const PART_TIME: Time = FLICKS / 50;
-    const ROOM: Time = FLICKS / 10;
+const PART: usize = HEARD as usize / 50;
+const PART_TIME: Time = FLICKS / 50;
+
+/// How loud every fiftieth of a second is, and what counts as silence.
+fn loudness(sound: &[f32]) -> (Vec<f32>, f32) {
     let loud: Vec<f32> = sound.chunks(PART).map(|c| (c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32).sqrt()).collect();
     let mut sorted = loud.clone();
     sorted.sort_by(f32::total_cmp);
     let floor = sorted.get(sorted.len() * 95 / 100).map_or(0.0, |v| v * 0.05);
+    (loud, floor)
+}
+
+/// Shortens long pauses. Over them the model puts the next words far too early. Answers with
+/// the shorter sound and, for each piece of it, where it begins there and where it came from.
+fn condense(sound: &[f32]) -> (Vec<f32>, Vec<(usize, usize)>) {
+    const LONG: usize = 30; // parts, 0.6 s
+    const KEPT: usize = 8; // at each side of a pause
+    let (loud, floor) = loudness(sound);
+    let (mut out, mut map) = (Vec::with_capacity(sound.len()), vec![(0, 0)]);
+    let (mut from, mut i) = (0, 0);
+    while i < loud.len() {
+        let quiet = loud[i..].iter().take_while(|v| **v <= floor).count();
+        if quiet >= LONG {
+            out.extend_from_slice(&sound[from..(i + KEPT) * PART]);
+            from = (i + quiet - KEPT) * PART;
+            map.push((out.len(), from));
+        }
+        i += quiet.max(1);
+    }
+    out.extend_from_slice(&sound[from..]);
+    (out, map)
+}
+
+/// Where a time in the shortened sound is in the whole one. An `end` belongs to the piece before it.
+fn whole(map: &[(usize, usize)], t: Time, end: bool) -> Time {
+    let unit = FLICKS / HEARD as Time;
+    let at = (t / unit).max(0) as usize;
+    let piece = map.iter().rev().find(|(short, _)| *short < at || !end && *short == at).unwrap_or(&map[0]);
+    (piece.1 + (at - piece.0)) as Time * unit
+}
+
+/// The model lets lines begin and end in silence. Moves them to where something is heard,
+/// past what is only the end of the line before or the start of the one after.
+fn tighten(lines: &mut [Line], sound: &[f32]) {
+    const ROOM: Time = FLICKS / 10;
+    const GAP: usize = 20; // parts of silence that separate two lines
+    const TAIL: usize = 25; // the most that is taken for a neighbour's
+    let (loud, floor) = loudness(sound);
     for l in lines {
         let parts = (l.start / PART_TIME) as usize..((l.end / PART_TIME) as usize).min(loud.len());
-        let heard = |i: &usize| loud[*i] > floor;
-        let (Some(first), Some(last)) = (parts.clone().find(heard), parts.rev().find(heard)) else { continue };
-        let (start, end) = (first as Time * PART_TIME - ROOM, (last + 1) as Time * PART_TIME + ROOM);
-        if end - start > FLICKS / 4 {
-            (l.start, l.end) = (l.start.max(start), l.end.min(end));
+        let mut runs: Vec<(usize, usize)> = vec![];
+        for i in parts.clone().filter(|i| loud[*i] > floor) {
+            match runs.last_mut() {
+                Some(r) if i - r.1 < GAP => r.1 = i + 1,
+                _ => runs.push((i, i + 1)),
+            }
         }
+        let before = parts.start > 0 && loud.get(parts.start - 1).is_some_and(|v| *v > floor);
+        if runs.len() > 1 && before && runs[0].0 == parts.start && runs[0].1 - runs[0].0 <= TAIL {
+            runs.remove(0);
+        }
+        let after = loud.get(parts.end).is_some_and(|v| *v > floor);
+        if runs.len() > 1 && after && runs.last().is_some_and(|r| r.1 == parts.end && r.1 - r.0 <= TAIL) {
+            runs.pop();
+        }
+        let (Some(first), Some(last)) = (runs.first(), runs.last()) else { continue };
+        let (start, end) = (first.0 as Time * PART_TIME - ROOM, last.1 as Time * PART_TIME + ROOM);
+        let (start, end) = (l.start.max(start), l.end.min(end));
+        if end - start >= FLICKS / 10 {
+            (l.start, l.end) = (start, end);
+        }
+    }
+}
+
+/// Gives a last word that was left alone back to its sentence.
+fn mend(lines: &mut Vec<Line>) {
+    let mut i = 1;
+    while i < lines.len() {
+        let (before, after) = lines.split_at_mut(i);
+        let (a, b) = (&mut before[i - 1], &mut after[0]);
+        let alone = !b.text.contains(char::is_whitespace) && b.text.chars().count() < 10;
+        if !alone || a.text.ends_with(['.', '!', '?', '…']) || b.start - a.end >= FLICKS / 2 {
+            i += 1;
+            continue;
+        }
+        if a.text.chars().count() + b.text.chars().count() < LINE as usize + 8 {
+            a.text = format!("{} {}", a.text, b.text);
+            a.end = b.end;
+            lines.remove(i);
+            continue;
+        }
+        // Too long for one line: the word takes another with it.
+        if let Some((head, word)) = a.text.rsplit_once(' ') {
+            let at = a.start + (a.end - a.start) * head.chars().count() as Time / a.text.chars().count() as Time;
+            b.text = format!("{word} {}", b.text);
+            a.text = head.into();
+            (a.end, b.start) = (at, at);
+        }
+        i += 1;
     }
 }
 
@@ -344,9 +426,9 @@ pub fn listen(sound: &[f32], language: Option<&str>, words: bool, dir: &Path, st
         }
         return Ok(out);
     }
+    let (mut padded, map) = condense(sound);
     // The model expects at least a second.
-    let mut padded = sound.to_vec();
-    padded.resize(sound.len().max(HEARD as usize * 11 / 10), 0.0);
+    padded.resize(padded.len().max(HEARD as usize * 11 / 10), 0.0);
     let done = state.full(p, &padded);
     if stop.load(SeqCst) {
         return Err(crate::export::CANCELLED.into());
@@ -367,7 +449,8 @@ pub fn listen(sound: &[f32], language: Option<&str>, words: bool, dir: &Path, st
     let mut out: Vec<Line> = vec![];
     for s in state.as_iter() {
         let text = s.to_str_lossy().map_err(e)?.trim().to_string();
-        let (from, to) = ((s.start_timestamp() * FLICKS / 100).clamp(0, end), (s.end_timestamp() * FLICKS / 100).clamp(0, end));
+        let (from, to) = (s.start_timestamp() * FLICKS / 100, s.end_timestamp() * FLICKS / 100);
+        let (from, to) = (whole(&map, from, false).clamp(0, end), whole(&map, to, true).clamp(0, end));
         // Descriptions such as "[music]" are not speech.
         let aside = text.starts_with(['[', '(', '♪', '*']);
         if aside || !text.chars().any(char::is_alphanumeric) || to <= from {
@@ -380,6 +463,7 @@ pub fn listen(sound: &[f32], language: Option<&str>, words: bool, dir: &Path, st
         }
         out.push(Line { start: from, end: to, text });
     }
+    tighten(&mut out, sound);
     if words {
         // Each word lasts until the next one starts, unless there is a pause.
         for i in 1..out.len() {
@@ -391,7 +475,7 @@ pub fn listen(sound: &[f32], language: Option<&str>, words: bool, dir: &Path, st
         }
         return Ok(out);
     }
-    tighten(&mut out, sound);
+    mend(&mut out);
     Ok(out)
 }
 
@@ -430,6 +514,42 @@ mod tests {
         assert_eq!(std::fs::read_dir(dir.join("s")).unwrap().count(), 0);
         assert!(remove(&dir, "../x").is_err() && extra(&dir, "hi").is_none() && extra(&dir, "../x").is_none());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn bursts(seconds: f32, when: &[(f32, f32)]) -> Vec<f32> {
+        let at = |t: f32| (t * HEARD as f32) as usize;
+        (0..at(seconds)).map(|i| if when.iter().any(|(a, b)| (at(*a)..at(*b)).contains(&i)) { 0.5 * (i as f32 * 0.3).sin() } else { 0.0 }).collect()
+    }
+
+    #[test]
+    fn long_pauses_are_shortened_and_times_found_again() {
+        let sound = bursts(10.0, &[(0.0, 2.8), (5.2, 7.6)]);
+        let (short, map) = condense(&sound);
+        let s = |t: f32| (t * FLICKS as f32) as Time;
+        assert!((short.len() as f32 / HEARD as f32 - 5.84).abs() < 0.1, "{}", short.len());
+        // The second burst begins 2.32 short, and is 5.2 in the whole sound.
+        let found = whole(&map, s(3.12), false);
+        assert!((found - s(5.2)).abs() < FLICKS / 20, "{found}");
+        assert!((whole(&map, s(1.0), false) - s(1.0)).abs() < FLICKS / 100);
+        assert_eq!(condense(&[]).0.len(), 0);
+    }
+
+    #[test]
+    fn the_end_of_the_line_before_does_not_count() {
+        let sound = bursts(10.0, &[(0.0, 2.8), (5.2, 7.6)]);
+        let s = |t: f32| (t * FLICKS as f32) as Time;
+        let mut l = [Line { start: s(2.72), end: s(8.0), text: "x".into() }];
+        tighten(&mut l, &sound);
+        assert!((l[0].start - s(5.1)).abs() < FLICKS / 20, "{}", l[0].start);
+    }
+
+    #[test]
+    fn a_word_is_not_left_alone() {
+        let line = |a: i64, b: i64, text: &str| Line { start: a * FLICKS, end: b * FLICKS, text: text.into() };
+        let mut l = vec![line(0, 3, "The quick brown fox jumps over the lazy"), line(3, 4, "dog."), line(6, 7, "Yes.")];
+        mend(&mut l);
+        assert_eq!(l.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["The quick brown fox jumps over the lazy dog.", "Yes."]);
+        assert_eq!(l[0].end, 4 * FLICKS);
     }
 
     #[test]

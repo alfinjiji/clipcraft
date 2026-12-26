@@ -1627,3 +1627,52 @@ fn a_cover_an_own_curve_and_exports_of_closed_projects() {
     let list = app.call(json!({ "cmd": "projects" }));
     assert!(light(Path::new(list[0]["cover"].as_str().unwrap())) > 0);
 }
+
+/// Over long pauses the model once put the next words seconds early, so that captions showed
+/// over silence and cutting a word cut the silence instead.
+#[test]
+fn words_after_a_pause_are_timed_where_they_are_said() {
+    if !clipcraft_engine::speech::available() {
+        assert!(std::env::var_os("CI").is_none(), "the speech model is missing");
+        return eprintln!("skipped: no speech model");
+    }
+    let app = App::new();
+    let wav = app.1.join("pauses.wav");
+    let said = "The quick brown fox jumps over the lazy dog. <break time='2400ms'/> Um, today we are testing the video editor. <break time='2400ms'/> Seven green apples fell from the old tree.";
+    assert!(Command::new("espeak-ng").args(["-m", "-v", "en-us", "-s", "150", "-w"]).arg(&wav).arg(said).status().unwrap().success());
+    // Where sound begins again after a second of nothing: a header of 44 bytes, then mono samples.
+    let bytes = std::fs::read(&wav).unwrap();
+    let rate = u32::from_le_bytes(bytes[24..28].try_into().unwrap()) as i64;
+    let (mut onsets, mut quiet) = (vec![], 0);
+    for (i, s) in bytes[44..].chunks_exact(2).enumerate() {
+        if i16::from_le_bytes([s[0], s[1]]).unsigned_abs() < 500 {
+            quiet += 1;
+            continue;
+        }
+        if quiet > rate {
+            onsets.push(i as i64 * FLICKS / rate);
+        }
+        quiet = 0;
+    }
+    assert_eq!(onsets.len(), 2, "{onsets:?}");
+    app.call(json!({ "cmd": "create", "name": "t", "width": 640, "height": 360, "fps": 30 }));
+    app.call(json!({ "cmd": "import", "paths": [&wav] }));
+    let a = app.wait("imported", 1).remove(0)["asset"].clone();
+    let clip = app.edit(json!({ "asset": a, "at": 0 }), "add_media")["select"].clone();
+    let starts_near = |found: &[Value], word: &str, onset: i64| {
+        let l = found.iter().find(|l| l["text"].as_str().unwrap().to_lowercase().contains(word)).unwrap_or_else(|| panic!("{found:?}"));
+        let start = l["start"].as_i64().unwrap();
+        assert!((start - onset).abs() < FLICKS / 2, "{word} at {start}, not {onset}: {found:?}");
+    };
+    app.call(json!({ "cmd": "transcribe", "clip": clip, "language": "en" }));
+    let e = app.wait("speech", 1).remove(0);
+    let lines = e["lines"].as_array().unwrap_or_else(|| panic!("{e}"));
+    starts_near(lines, "seven", onsets[1]);
+    assert!(lines.iter().all(|l| l["text"].as_str().unwrap().split_whitespace().count() > 1), "{lines:?}");
+    app.call(json!({ "cmd": "transcribe", "clip": clip, "language": "en", "words": true }));
+    let e = app.wait("words", 1).remove(0);
+    let words = e["lines"].as_array().unwrap_or_else(|| panic!("{e}"));
+    starts_near(words, "seven", onsets[1]);
+    let first = words.iter().find(|w| w["start"].as_i64().unwrap() > onsets[0] - FLICKS).unwrap();
+    assert!((first["start"].as_i64().unwrap() - onsets[0]).abs() < FLICKS / 2, "{words:?}");
+}
