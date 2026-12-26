@@ -127,7 +127,7 @@ pub fn animated(c: &Clip, t: Time) -> Props {
                 p.opacity *= 1.0 - e;
             }
             // Like a lamp that starts; it dims rather than flashes.
-            "flicker" => p.opacity *= (1.0 - e) * (0.8 + 0.2 * (e * 40.0).cos()),
+            "flicker" => p.opacity *= (1.0 - e) * (0.8 + 0.2 * (e * 12.0).cos()),
             _ => {}
         }
     };
@@ -164,7 +164,7 @@ pub fn animated(c: &Clip, t: Time) -> Props {
             p.tilt_y = (p.tilt_y + 22.0 * wave(0.3)).clamp(-MOST_TILT, MOST_TILT);
             p.tilt_x = (p.tilt_x + 8.0 * wave(0.43)).clamp(-MOST_TILT, MOST_TILT);
         }
-        "flicker" => p.opacity *= 0.82 + 0.1 * (s * 13.0).sin() + 0.08 * (s * 29.0).sin(),
+        "flicker" => p.opacity *= 0.86 + 0.1 * (s * 11.0).sin() + 0.04 * (s * 29.0).sin(),
         _ => {}
     }
     p.x += p.shift_x;
@@ -395,6 +395,33 @@ impl Draw<'_> {
     }
 }
 
+struct Opened {
+    instance: wgpu::Instance,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    max_side: u32,
+}
+
+fn open(backends: wgpu::Backends) -> Res<Opened> {
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
+    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        power_preference: wgpu::PowerPreference::HighPerformance,
+        ..Default::default()
+    }))
+    .map_err(|e| format!("no usable graphics driver: {e}"))?;
+    // Nothing here needs compute, so OpenGL ES 3.0 phones work too.
+    let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
+    let max_side = limits.max_texture_dimension_2d;
+    let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        label: Some("clipcraft"),
+        required_limits: limits,
+        ..Default::default()
+    }))
+    .map_err(|e| format!("graphics driver error: {e}"))?;
+    Ok(Opened { instance, adapter, device, queue, max_side })
+}
+
 impl Renderer {
     pub fn new() -> Res<Self> {
         Self::of(false, false)
@@ -413,22 +440,10 @@ impl Renderer {
     fn of(deep: bool, screen: bool) -> Res<Self> {
         let format = if deep { DEEP } else { FORMAT };
         let _turn = Turn::take(true);
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            ..Default::default()
-        }))
-        .map_err(|e| format!("no usable graphics driver: {e}"))?;
+        // Some phones have a Vulkan driver that is there but does not work.
+        let Opened { instance, adapter, device, queue, max_side } = open(wgpu::Backends::all())
+            .or_else(|e| if cfg!(target_os = "android") { open(wgpu::Backends::GL).map_err(|_| e) } else { Err(e) })?;
         let info = adapter.get_info();
-        // Nothing here needs compute, so OpenGL ES 3.0 phones work too.
-        let limits = wgpu::Limits::downlevel_webgl2_defaults().using_resolution(adapter.limits());
-        let max_side = limits.max_texture_dimension_2d;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("clipcraft"),
-            required_limits: limits,
-            ..Default::default()
-        }))
-        .map_err(|e| format!("graphics driver error: {e}"))?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: None,
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").replace("const DEEP: bool = false", &format!("const DEEP: bool = {deep}")).into()),
@@ -1006,6 +1021,10 @@ impl Painter {
     /// Shows what was painted in a window of the system.
     pub fn show(&mut self, screen: &mut Screen) -> Res<()> {
         let bad = |e: &str| format!("cannot draw into the window: {e}");
+        // OpenGL drivers often refuse a second user of a window; copying always works.
+        if self.chosen.get_info().backend != wgpu::Backend::Vulkan {
+            return Err(bad("only done with Vulkan"));
+        }
         if screen.made.as_ref().is_none_or(|m| m.0 != self.number) {
             screen.made = None;
             let target = screen.target().ok_or(bad("not on this system"))?;

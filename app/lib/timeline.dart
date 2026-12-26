@@ -494,7 +494,7 @@ class _Headers extends StatelessWidget {
         children: [
           Expanded(
             child: Text(
-              title(t.kind),
+              tr(title(t.kind)),
               style: small,
               overflow: TextOverflow.ellipsis,
             ),

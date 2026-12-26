@@ -719,7 +719,7 @@ fn hdr_and_large_videos() {
 fn templates_effects_settings_and_deleted_projects() {
     let app = App::new();
     let list = app.call(json!({ "cmd": "templates" }));
-    assert_eq!(list.as_array().unwrap().len(), 8);
+    assert_eq!(list.as_array().unwrap().len(), 14);
     let files: Vec<_> = ["bars.mp4", "still.png"].iter().map(|n| media().join(n)).collect();
     app.call(json!({ "cmd": "use_template", "id": list[0]["id"], "name": "Made", "paths": files }));
     let e = app.wait("made", 1).remove(0);
@@ -818,7 +818,8 @@ fn every_look_changes_the_picture() {
     }
     for x in &LOOPS[1..] {
         let p = with(&|c| c.props.anim_loop = x.to_string());
-        let seen = differs(&draw(format!("loop {x}"), &p, t1), &plain) || differs(&draw(format!("loop {x} later"), &p, t1 + FLICKS / 5), &plain);
+        // A heart rests between its beats.
+        let seen = [0, FLICKS / 5, FLICKS * 2 / 3].iter().any(|on| differs(&draw(format!("loop {x} {on}"), &p, t1 + on), &plain));
         check(seen, format!("loop {x}"));
     }
     type Tweak = (&'static str, fn(&mut Props));

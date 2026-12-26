@@ -72,7 +72,7 @@ class _HomeState extends State<Home> {
     final yes = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(t['name'], style: heading),
+        title: Text(tr(t['name']), style: heading),
         content: Text(
           tr(
             'Choose up to $n ${n == 1 ? 'video or photo' : 'videos or photos'}. With fewer, they repeat. Everything can be changed afterwards.',
@@ -313,8 +313,8 @@ class _HomeState extends State<Home> {
           spacing: 10,
           runSpacing: 10,
           children: [
-            SizedBox(
-              width: 180,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 180),
               child: Btn(
                 'Choose files',
                 icon: 'folder',
@@ -323,8 +323,8 @@ class _HomeState extends State<Home> {
                 onTap: _create,
               ),
             ),
-            SizedBox(
-              width: 140,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 140),
               child: Btn(
                 'Start empty',
                 height: 44,
@@ -339,8 +339,8 @@ class _HomeState extends State<Home> {
               builder: (_, _) {
                 final busy = widget.s.packing.value;
                 final own = widget.s.drafting.value;
-                return SizedBox(
-                  width: 220,
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 220),
                   child: Btn(
                     own
                         ? 'Cutting… ${percent(busy ?? 0)}. Stop'
@@ -361,8 +361,8 @@ class _HomeState extends State<Home> {
                 widget.s.packing,
                 widget.s.drafting,
               ]),
-              builder: (_, _) => SizedBox(
-                width: 220,
+              builder: (_, _) => ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 220),
                 child: switch (widget.s.packing.value) {
                   final double done when !widget.s.drafting.value => Btn(
                     'Opening… ${percent(done)}. Stop',

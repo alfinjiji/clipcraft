@@ -23,6 +23,7 @@ void main() {
       for (final f in Directory('lib').listSync().whereType<File>())
         if (!f.path.endsWith('words.dart')) f.readAsStringSync(),
       File('../engine/src/model.rs').readAsStringSync(),
+      File('../engine/src/template.rs').readAsStringSync(),
     ].join();
     // Pieces between numbers, as they stand in the code.
     final names = {

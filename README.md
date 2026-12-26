@@ -23,26 +23,28 @@ Flutter interface, Rust engine.
   at once, split a film at every new shot, and end clips on the beat of the music.
 - **Several cameras:** select videos of the same moment, and they are lined up by their sound. Then
   switch between them, also while playing.
-- **Start fast:** 8 templates to fill with your own files, and templates of your own.
-- **Picture:** crop, masks to move and turn or to draw by hand, blend modes, 16 filters, 29 effects, 26 transitions, slow
-  motion with the moments between frames worked out,
-  entrance, exit and continuous movement. Adjust light and colour, with curves, looks from
+- **Start fast:** let the app make a first cut: it picks the best moments of your videos and lays them on the beat of a tune.
+  Or fill one of 14 templates with your own files, or make templates of your own.
+- **Picture:** crop, masks to move and turn or to draw by hand, blend modes, 16 filters, 37 effects, 34 transitions, slow
+  motion with the moments between frames worked out, perspective to lean a picture or pin its corners to a screen or sign,
+  entrance, exit and continuous movement. Adjust light and colour, by itself or like another clip if you wish, with curves, looks from
   `.cube` files, or one colour by itself; sharpen, smooth skin, and fill empty edges with the
   blurred picture. Charts show brightness, levels and hues while you do. HDR video looks right beside ordinary video.
 - **Layers:** put a filter, effect, blur or colour change over the whole film or a part of the
   picture, such as a blur that stays on a face or a number plate.
 - **Follow:** text, stickers and overlays can stay on a thing that moves in the video, grow and turn
   with it, and find it again after it was hidden.
-- **People:** cut them out of the background, or keep them in view when a wide video becomes a
+- **Remove:** paint over a thing or a passer-by, still or moving, and it is taken out of the picture. Works best with a calm background.
+- **People:** cut them out of the background, blur what is behind them, or keep them in view when a wide video becomes a
   tall one. Make faces slimmer, eyes bigger, noses smaller, or add a smile. Add lipstick, blush
   and eye shadow in any colour, and whiten teeth. Make bodies slimmer, taller or
   stronger. Shaky footage can be steadied.
-- **Text:** styles and fonts, letter and line spacing, two-colour fills, glow, text on an arc, text that types itself, comes word by word
-  or lights up each word, colour emoji, captions written from speech, SRT and VTT files,
+- **Text:** 21 styles, fonts, letter and line spacing, two-colour fills, glow, text on an arc, text that types itself, comes word by word
+  or lights up each word, letters that rise, fall or gather, stickers that move, colour emoji, captions written from speech, SRT and VTT files,
   captions translated into 44 languages, reading aloud with the device's own voices.
 - **Music:** 8 tunes composed on the device to the length of your film, free to use anywhere.
-- **Sound:** only the voices or only the music of a song or film, voice-over with your text moving past to read out, 6 voice changers, music that lowers itself under speech, clips made
-  equally loud, 13 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed,
+- **Sound:** only the voices or only the music of a song or film, voice-over with your text moving past to read out, several takes to choose from, clearer speech with one tap, 13 voice changers, music that lowers itself under speech, clips made
+  equally loud, a loudness meter that warns of distortion, 27 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed,
   listening before adding.
 - **Record:** on Android, film with the phone's own camera straight into a project. Record the screen,
   with a microphone if you like, on Android, Linux and Windows.
@@ -50,6 +52,9 @@ Flutter interface, Rust engine.
   on devices that can make it, which Windows cannot; the preview can show what is brighter than white. Also a GIF, only the
   sound (M4A), or one picture (PNG). Everything or a part, with your own bit rate if you like,
   a cover you choose, or several projects one after the other.
+- **Fast:** videos are decoded by the graphics chip or the phone's video hardware where that works, and otherwise
+  without it. On a phone that gets hot or short of memory, the preview gets smaller; exports never do.
+- **Your way:** menus in English, Hindi or Malayalam, and keyboard shortcuts you can change.
 - **Keep:** save a project with all its files as one `.clipcraft` file, as a backup or to go on
   with it on another device. Lines on the preview show what other apps cover.
 
@@ -148,8 +153,8 @@ The Windows and Mac versions are new and have so far run only on test machines.
 
 ## Shortcuts on the desktop
 
-On a Mac, use Cmd in place of Ctrl.
-
+On a Mac, use Cmd in place of Ctrl. These are the keys at first; change them under
+**Settings → Keyboard shortcuts**.
 
 Space plays. S splits. Delete removes. Arrows step a frame, with Shift ten. Ctrl+Z and
 Ctrl+Shift+Z undo and redo. Ctrl+D duplicates. Ctrl+C and Ctrl+V copy and paste a clip;
@@ -163,8 +168,8 @@ are in `~/.cache/clipcraft`.
 
 ### On Ubuntu or Debian
 
-Install Flutter 3.50 and Rust 1.97 or newer. `engine/models/fetch.sh` downloads two models
-(77 MB); without them everything builds except automatic captions and parting voices from music. Then:
+Install Flutter 3.50 and Rust 1.97 or newer. `engine/models/fetch.sh` downloads three models
+(109 MB); without them everything builds except automatic captions, parting voices from music and removing things. Then:
 
 ```sh
 sudo apt install clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev \
@@ -241,6 +246,6 @@ first version signed with the new key needs one last uninstall of an older app.
 
 FFmpeg (LGPL 2.1; the Android, Windows and Mac apps contain version 6.1.7 unchanged, built as
 `engine/ffmpeg.sh` says), the
-MediaPipe selfie segmenter, face detector, face landmarks and pose landmarks (Apache 2.0), Deezer's Spleeter (MIT), OpenAI's Whisper through whisper.cpp (MIT), the fonts
+MediaPipe selfie segmenter, face detector, face landmarks and pose landmarks (Apache 2.0), Deezer's Spleeter (MIT), Picsart's MI-GAN (MIT), OpenAI's Whisper through whisper.cpp (MIT), the fonts
 Inter, Space Grotesk (SIL OFL) and Roboto, and Rust and Flutter packages. The app lists every
 licence under **Settings → Licences**. The Ubuntu package uses the system's own FFmpeg.
