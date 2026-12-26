@@ -28,7 +28,7 @@ pub struct Settings {
     /// "small", "balanced" or "best".
     pub quality: String,
     /// "h264", "hevc", "hdr" (HEVC in 10 bits, HLG), "clear" (ProRes 4444, without the
-    /// background), "gif", "sound" or "picture".
+    /// background), "gif", "sound", "wave" (sound without loss) or "picture".
     pub codec: String,
     /// The moment a picture shows.
     #[serde(default)]
@@ -68,7 +68,7 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings,
     if p.duration() == 0 {
         return Err("add a clip before exporting".into());
     }
-    if !(120..=2160).contains(&s.short) || !(1..=120).contains(&s.fps) || !["h264", "hevc", "hdr", "clear", "gif", "sound", "picture"].contains(&s.codec.as_str()) {
+    if !(120..=2160).contains(&s.short) || !(1..=120).contains(&s.fps) || !["h264", "hevc", "hdr", "clear", "gif", "sound", "wave", "picture"].contains(&s.codec.as_str()) {
         return Err("unsupported export size, frame rate or format".into());
     }
     if s.megabits.is_some_and(|m| !(0.1..=400.0).contains(&m)) {
@@ -108,9 +108,13 @@ pub fn still(p: &Project, studies: &Studies, at: Time, short: u32, clear: bool) 
     let at = p.snap(at).clamp(0, (p.duration() - p.frame()).max(0));
     let mut renderer = Renderer::new()?;
     renderer.clear = clear;
-    let (f, errors) = renderer.render(p, at, size, &mut pool, 0)?;
+    let (mut f, errors) = renderer.render(p, at, size, &mut pool, 0)?;
     if let Some(e) = errors.into_iter().next() {
         return Err(e);
+    }
+    if !clear {
+        // Where even the background was cut away it is black, as in a video.
+        f.data.chunks_exact_mut(4).for_each(|p| p[3] = 255);
     }
     let size = tiny_skia::IntSize::from_wh(f.width, f.height).ok_or("unsupported export size")?;
     let png = tiny_skia::Pixmap::from_vec(f.data, size).and_then(|p| p.encode_png().ok()).ok_or("the picture could not be made")?;
@@ -216,6 +220,35 @@ pub(crate) fn drain(enc: &mut ff::encoder::Encoder, out: &mut ff::format::contex
     Ok(())
 }
 
+/// The sound as it is, in 24 bits, as a WAV file.
+fn wave(p: &Project, sounds: &Sounds, s: &Settings, progress: &Progress, tmp: &Path) -> Res<String> {
+    use std::io::Write;
+    let (from, to) = s.span(p);
+    let (pcm, first, last) = (sounds.snapshot(), from / SAMPLE, to / SAMPLE);
+    let bytes = u32::try_from((last - first) * 6).ok().filter(|b| *b < u32::MAX - 100).ok_or("a WAV file can hold at most four hours; choose the other sound format")?;
+    let e = |e: std::io::Error| format!("cannot save the sound: {e}");
+    let mut f = std::io::BufWriter::new(std::fs::File::create(tmp).map_err(e)?);
+    f.write_all(&crate::record::header_of(RATE, 2, 3, bytes)).map_err(e)?;
+    progress.total.store((last - first) as u64, SeqCst);
+    let mut mixed = vec![0f32; 9600];
+    let mut at = first;
+    while at < last {
+        if progress.cancel.load(SeqCst) {
+            return Err(CANCELLED.into());
+        }
+        let len = (last - at).min(mixed.len() as i64 / 2);
+        audio::mix(p, &pcm, at, &mut mixed);
+        for v in &mixed[..len as usize * 2] {
+            let v = (v.clamp(-1.0, 1.0) * 8_388_607.0).round() as i32;
+            f.write_all(&v.to_le_bytes()[..3]).map_err(e)?;
+        }
+        at += len;
+        progress.done.store((at - first) as u64, SeqCst);
+    }
+    f.into_inner().map_err(|e| format!("cannot save the sound: {e}"))?.sync_all().map_err(e)?;
+    Ok("wav".into())
+}
+
 fn sound_only(p: &Project, sounds: &Sounds, s: &Settings, progress: &Progress, tmp: &Path) -> Res<String> {
     let mut out = ff::format::output_as(tmp, "mp4").map_err(err("cannot write to that folder"))?;
     let global = out.format().flags().contains(ff::format::flag::Flags::GLOBAL_HEADER);
@@ -243,6 +276,7 @@ fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progr
     match s.codec.as_str() {
         "picture" => return picture(p, studies, s, tmp),
         "sound" => return sound_only(p, sounds, s, progress, tmp),
+        "wave" => return wave(p, sounds, s, progress, tmp),
         _ => {}
     }
     let size = fit_size(p, s.short);

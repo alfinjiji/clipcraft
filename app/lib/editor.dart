@@ -910,6 +910,8 @@ class _EditorPageState extends State<EditorPage>
                 item('x', 'Part', s.part)
               else if (s.several)
                 item('link', 'Join', s.join),
+              if (SplitScreens.fit(s))
+                item('grid', 'Split screen', go('screens')),
               if (s.several && !s.selection.every((c) => isSound(s, c)))
                 item('layer', 'Combine', s.combine),
               if (s.several &&
@@ -985,6 +987,7 @@ class _EditorPageState extends State<EditorPage>
       final sections = c == null ? const <String, String>{} : sectionsFor(s, c);
       // The clip it was for may be gone, as after going inside or taking apart.
       if (!_tools.containsKey(name) &&
+          !(name == 'screens' && SplitScreens.fit(s)) &&
           !const {'project', 'more'}.contains(name) &&
           !sections.containsKey(name)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -992,7 +995,10 @@ class _EditorPageState extends State<EditorPage>
         });
         return const SizedBox();
       }
-      final label = _tools[name] ?? sections[name] ?? 'Canvas';
+      final label =
+          _tools[name] ??
+          sections[name] ??
+          (name == 'screens' ? 'Split screen' : 'Canvas');
       return Container(
         decoration: const BoxDecoration(
           color: C.panel,
@@ -1027,6 +1033,8 @@ class _EditorPageState extends State<EditorPage>
                 padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
                 child: sections.containsKey(name)
                     ? Section(s, c!, name)
+                    : name == 'screens'
+                    ? SplitScreens(s)
                     : _panel(s, _tools.containsKey(name) ? name : 'project'),
               ),
             ),

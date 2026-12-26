@@ -68,6 +68,7 @@ fn main() {
                     json!({ "op": "add_media", "asset": assets[random(assets.len())], "at": at, "overlay": random(2) == 0 })
                 }
                 0..3 => json!({ "op": "delete", "clips": [clip] }),
+                3 if random(4) == 0 => json!({ "op": "arrange", "clips": [clip, other], "layout": (["side", "stack", "grid", "corners"][random(4)]) }),
                 3 if random(3) == 0 => json!({ "op": "roll", "clip": clip, "by": at - end / 2 }),
                 3 if random(2) == 0 => json!({ "op": "slip", "clip": clip, "from": at }),
                 3 => json!({ "op": "split", "clip": clip, "at": at }),

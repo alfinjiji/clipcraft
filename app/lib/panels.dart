@@ -1672,6 +1672,34 @@ class _WordCutterState extends State<WordCutter> {
   }
 }
 
+/// Ways to show the selected clips at the same time.
+class SplitScreens extends StatelessWidget {
+  const SplitScreens(this.s, {super.key});
+  final Session s;
+
+  static bool fit(Session s) =>
+      s.several &&
+      s.selection.length < 5 &&
+      s.selection.every((c) => (c.media != null || c.isFilm) && !isSound(s, c));
+
+  @override
+  Widget build(BuildContext context) => column([
+    for (final pair in const [
+      [('side', 'Side by side'), ('stack', 'Stacked')],
+      [('grid', 'In a grid'), ('corners', 'In corners')],
+    ])
+      Row(
+        children: [
+          for (final (i, (layout, label)) in pair.indexed) ...[
+            if (i > 0) const SizedBox(width: 8),
+            Expanded(child: Btn(label, onTap: () => s.arrange(layout))),
+          ],
+        ],
+      ),
+    const Empty('All become as long as the shortest of them.'),
+  ]);
+}
+
 /// What can be done to several clips at once.
 class ManyPanel extends StatelessWidget {
   const ManyPanel(this.s, {super.key});
@@ -1702,6 +1730,10 @@ class ManyPanel extends StatelessWidget {
       const Empty(
         'For videos of the same moment. They are lined up by their sound and become one clip in which you switch between them.',
       ),
+    ],
+    if (SplitScreens.fit(s)) ...[
+      const Label('Show at the same time'),
+      SplitScreens(s),
     ],
     if (!s.selection.every((c) => isSound(s, c)))
       Btn('Combine into one clip', icon: 'copy', onTap: s.combine),
@@ -1970,6 +2002,7 @@ class AdjustPanel extends StatelessWidget {
           ),
       dial(s, c, 'blur', 'Blur', 0, 1, percent, 0),
       Tones(s, c),
+      Wheels(s, c),
       Mixer(s, c),
       Btn(
         'Reset all',
@@ -1985,6 +2018,7 @@ class AdjustPanel extends StatelessWidget {
                 for (var i = 0; i < 6; i++) const [0.0, 0.0, 0.0],
               ],
               'curves': List.filled(4, Tones.straight),
+              'wheels': List.filled(3, const [0.0, 0.0, 0.0]),
             },
           }, g);
         },
@@ -2195,6 +2229,133 @@ class _TonePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_TonePainter old) => true;
+}
+
+/// Gives shadows, middle and highlights a colour and more or less light, each by itself.
+class Wheels extends StatefulWidget {
+  const Wheels(this.s, this.c, {super.key});
+  final Session s;
+  final Clip c;
+  @override
+  State<Wheels> createState() => _WheelsState();
+}
+
+class _WheelsState extends State<Wheels> {
+  static const _names = {0: 'Shadows', 1: 'Middle', 2: 'Highlights'};
+  static const _light = [
+    'Shadows: brightness',
+    'Middle: brightness',
+    'Highlights: brightness',
+  ];
+  static const _side = 180.0, _reach = 78.0;
+  int which = 0;
+  String _group = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final wheels = [
+      for (final w in widget.c.props['wheels'] as List)
+        [for (final v in w as List) (v as num).toDouble()],
+    ];
+    final now = wheels[which];
+    void set(List<double> v, [String g = '']) =>
+        widget.s.setPropRaw(widget.c, 'wheels', [...wheels]..[which] = v, g);
+    const middle = Offset(_side / 2, _side / 2);
+    void to(Offset at) {
+      var d = (at - middle) / _reach;
+      if (d.distance > 1) d = d / d.distance;
+      // Near the middle it is left as it is.
+      if (d.distance < 0.06) d = Offset.zero;
+      set([d.dx, d.dy, now[2]], _group);
+    }
+
+    return column([
+      const Label('Colour wheels'),
+      Seg(_names, which, (v) => setState(() => which = v)),
+      Center(
+        child: Semantics(
+          label:
+              '${tr(_names[which]!)}: ${tr('strength')} ${percent(Offset(now[0], now[1]).distance)}',
+          child: RawGestureDetector(
+            behavior: HitTestBehavior.opaque,
+            gestures: {
+              _GrabPoint: GestureRecognizerFactoryWithHandlers<_GrabPoint>(
+                _GrabPoint.new,
+                (g) => g
+                  ..grabs = ((at) => (at - middle).distance <= _reach + 10)
+                  ..onDown = ((d) {
+                    _group = widget.s.group();
+                    to(d.localPosition);
+                  })
+                  ..onUpdate = ((d) => to(d.localPosition)),
+              ),
+            },
+            child: CustomPaint(
+              size: const Size.square(_side),
+              painter: _WheelPainter(Offset(now[0], now[1]) * _reach, _reach),
+            ),
+          ),
+        ),
+      ),
+      Dial(
+        _light[which],
+        value: now[2],
+        min: -1,
+        max: 1,
+        reset: 0,
+        show: (v) => '${(v * 100).round()}',
+        group: widget.s.group,
+        onChanged: (v, g) => set([now[0], now[1], v], g),
+      ),
+      if (now.any((v) => v != 0))
+        Btn(
+          'No colour here',
+          icon: 'undo',
+          onTap: () => set(const [0.0, 0.0, 0.0]),
+        ),
+    ]);
+  }
+}
+
+class _WheelPainter extends CustomPainter {
+  _WheelPainter(this.at, this.reach);
+  final Offset at;
+  final double reach;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final middle = size.center(Offset.zero);
+    final all = Rect.fromCircle(center: middle, radius: reach);
+    canvas.drawCircle(
+      middle,
+      reach,
+      Paint()
+        ..shader = SweepGradient(
+          colors: [
+            for (var i = 0; i <= 6; i++)
+              HSVColor.fromAHSV(1, i % 6 * 60.0, 0.75, 0.85).toColor(),
+          ],
+        ).createShader(all),
+    );
+    canvas.drawCircle(
+      middle,
+      reach + 0.5,
+      Paint()
+        ..shader = const RadialGradient(
+          colors: [Color(0xFF6B6D75), Color(0x006B6D75)],
+        ).createShader(all),
+    );
+    canvas.drawCircle(
+      middle + at,
+      9,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 3
+        ..color = Colors.white,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_WheelPainter old) => old.at != at;
 }
 
 /// Changes one colour of the picture and leaves the others.
@@ -2946,12 +3107,39 @@ class Section extends StatelessWidget {
     _blend(),
   ];
 
-  Widget _blend() => Pick(
-    'Blend',
-    (s.options['blends'] as List).cast(),
-    c.props['blend'],
-    (v) => _patch({'blend': v}),
-  );
+  Widget _blend() => column([
+    Pick(
+      'Blend',
+      (s.options['blends'] as List).cast(),
+      c.props['blend'],
+      (v) => _patch({'blend': v}),
+    ),
+    if (const {'inside', 'outside'}.contains(c.props['blend']))
+      const Empty(
+        'What is beneath stays only inside this shape, or only outside it; the rest is black. To put the result over something else, combine the two into one clip.',
+      ),
+    if (s.trackOf(c).kind != 'main' && !isSound(s, c) && _tracks > 2)
+      Row(
+        children: [
+          for (final (up, label) in const [
+            (false, 'Track back'),
+            (true, 'Track front'),
+          ]) ...[
+            if (up) const SizedBox(width: 8),
+            Expanded(
+              child: Btn(
+                label,
+                onTap: () =>
+                    s.edit('move_track', {'track': s.trackOf(c).id, 'up': up}),
+              ),
+            ),
+          ],
+        ],
+      ),
+  ]);
+
+  /// How many tracks can be seen.
+  int get _tracks => s.tracks.where((t) => t.kind != 'audio').length;
 
   List<Widget> _place() => [
     if (c.isFilm) ...[
@@ -3418,6 +3606,8 @@ class Section extends StatelessWidget {
                 ),
         ),
       _plain('chroma_range', 'Range', 0, 1, 0.3),
+      _plain('chroma_soft', 'Soft edge', 0, 1, 0),
+      _plain('chroma_spill', 'Take off green or blue light', 0, 1, 1),
     ],
   ];
 

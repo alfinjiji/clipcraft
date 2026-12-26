@@ -71,6 +71,11 @@ where
 }
 
 pub fn header(rate: u32, channels: u16, bytes: u32) -> Vec<u8> {
+    header_of(rate, channels, 2, bytes)
+}
+
+/// `deep` is how many bytes one number has.
+pub fn header_of(rate: u32, channels: u16, deep: u16, bytes: u32) -> Vec<u8> {
     let mut h = Vec::with_capacity(44);
     h.extend(b"RIFF");
     h.extend((bytes + 36).to_le_bytes());
@@ -79,9 +84,9 @@ pub fn header(rate: u32, channels: u16, bytes: u32) -> Vec<u8> {
     h.extend(1u16.to_le_bytes());
     h.extend(channels.to_le_bytes());
     h.extend(rate.to_le_bytes());
-    h.extend((rate * channels as u32 * 2).to_le_bytes());
-    h.extend((channels * 2).to_le_bytes());
-    h.extend(16u16.to_le_bytes());
+    h.extend((rate * (channels * deep) as u32).to_le_bytes());
+    h.extend((channels * deep).to_le_bytes());
+    h.extend((deep * 8).to_le_bytes());
     h.extend(b"data");
     h.extend(bytes.to_le_bytes());
     h
