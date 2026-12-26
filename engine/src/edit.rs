@@ -322,6 +322,7 @@ pub fn clip(content: Content, start: Time, duration: Time) -> Clip {
         transition: None,
         beats: vec![],
         group: None,
+        kept: None,
     }
 }
 
@@ -521,7 +522,13 @@ fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time
         (Some(len), Content::Media { source_in, .. }) => (len - source_in) as f64 - c.duration as f64 * old <= old * frame as f64 + 1.0,
         _ => false,
     };
-    let mut d = ((c.duration as f64 * ratio + 0.5) as Time).div_euclid(frame) * frame;
+    let now = c.duration as f64 * old;
+    // Trusted only while it is within a frame of what the clip uses, as after rounding.
+    let used = match c.kept {
+        Some([d, a]) if d == c.duration && (a as f64 - now).abs() <= old * frame as f64 => a as f64,
+        _ => now,
+    };
+    let mut d = ((used / new + 0.5) as Time).div_euclid(frame) * frame;
     if to_end && let (Some(len), Content::Media { source_in, .. }) = (source, &c.content) {
         // Whole frames rarely fit a speed exactly; without this each change could lose the last one.
         d = d.max(((len - source_in) as f64 / new / frame as f64 - 0.01).ceil() as Time * frame);
@@ -533,6 +540,7 @@ fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time
         let most = ((len - source_in) as f64 / average / frame as f64).ceil() as Time * frame;
         c.duration = c.duration.min(most).max(frame);
     }
+    c.kept = Some([c.duration, used.round() as Time]);
     for keys in c.keys.values_mut() {
         keys.iter_mut().for_each(|k| k.t = (k.t as f64 * ratio).round() as Time);
         keys.dedup_by_key(|k| k.t);
@@ -1453,6 +1461,14 @@ mod tests {
             go(&mut e, json!({"op":"speed_curve","clip":c,"points":points})).unwrap();
             go(&mut e, json!({"op":"speed","clip":c,"speed":1.0})).unwrap();
             assert_eq!(e.project.clip(&c).unwrap().duration, before);
+        }
+        // The first part of a split stops short of the end of the source, and keeps its frames too.
+        go(&mut e, json!({"op":"split","clip":c,"at":before / 3})).unwrap();
+        let part = e.project.clip(&c).unwrap().duration;
+        for points in [json!([[0, 2.5], [0.4, 0.4], [0.6, 0.4], [1, 2.5]]), json!([[0, 4.0], [0.5, 0.7], [1, 0.5]])] {
+            go(&mut e, json!({"op":"speed_curve","clip":c,"points":points})).unwrap();
+            go(&mut e, json!({"op":"speed","clip":c,"speed":1.0})).unwrap();
+            assert_eq!(e.project.clip(&c).unwrap().duration, part);
         }
     }
 

@@ -743,6 +743,10 @@ pub struct Clip {
     /// Clips with the same one are selected and moved together.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub group: Option<String>,
+    /// The length and the source used when the speed was last changed, so that rounding to whole
+    /// frames does not add up over changes. Says nothing once the clip is another length.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kept: Option<[Time; 2]>,
 }
 
 /// One of several cameras. The same moment has the same source time less `shift` in all.
