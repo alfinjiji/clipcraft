@@ -14,7 +14,7 @@ if [ ! -f "$out/bin/avformat-60.dll" ]; then
     --cross-prefix="$triple-" --cc="$triple-gcc-posix" --cxx="$triple-g++-posix" \
     --pkg-config=false --extra-ldflags=-static \
     "${PARTS[@]}" --enable-w32threads --enable-d3d11va --enable-mediafoundation \
-    --enable-encoder=aac,h264_mf,hevc_mf > configure.log
+    --enable-encoder=aac,h264_mf,hevc_mf,prores_ks > configure.log
   make -j"$(nproc)" install > make.log 2>&1 || { tail -30 make.log; exit 1; }
   cd - > /dev/null
 fi

@@ -15,6 +15,7 @@ Flutter interface, Rust engine.
 
 - **Edit:** several tracks of video, photos, sound, text and stickers. Trim, split, snap,
   duplicate, freeze, reverse, speed curves, keyframes with a choice of easing or a curve you draw, undo, autosave.
+  Slip a clip to show another part of its file at the same moment.
   Select several clips to move, copy or delete them together, join them so that they stay
   together, and set markers. Copy only a
   clip's look, and replace a file while keeping its edits. Combine clips into one, to
@@ -25,9 +26,10 @@ Flutter interface, Rust engine.
   switch between them, also while playing.
 - **Start fast:** let the app make a first cut: it picks the best moments of your videos and lays them on the beat of a tune.
   Or fill one of 14 templates with your own files, or make templates of your own.
-- **Picture:** crop, masks to move and turn or to draw by hand, blend modes, 16 filters, 37 effects, 34 transitions, slow
+- **Picture:** crop, masks to move and turn or to draw by hand, 14 blend modes, 16 filters, 37 effects, 34 transitions, slow
   motion with the moments between frames worked out, perspective to lean a picture or pin its corners to a screen or sign,
-  entrance, exit and continuous movement. Adjust light and colour, by itself or like another clip if you wish, with curves, looks from
+  entrance, exit and continuous movement, with motion blur if you like. Round corners, an outline and a shadow for pictures,
+  cut-out people and stickers. Adjust light and colour, by itself or like another clip if you wish, with curves, looks from
   `.cube` files, or one colour by itself; sharpen, smooth skin, and fill empty edges with the
   blurred picture. Charts show brightness, levels and hues while you do. HDR video looks right beside ordinary video.
 - **Layers:** put a filter, effect, blur or colour change over the whole film or a part of the
@@ -44,13 +46,13 @@ Flutter interface, Rust engine.
   captions translated into 44 languages, reading aloud with the device's own voices.
 - **Music:** 8 tunes composed on the device to the length of your film, free to use anywhere.
 - **Sound:** only the voices or only the music of a song or film, voice-over with your text moving past to read out, several takes to choose from, clearer speech with one tap, 13 voice changers, music that lowers itself under speech, clips made
-  equally loud, a loudness meter that warns of distortion, 27 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed,
-  listening before adding.
+  equally loud, a loudness meter that warns of distortion, 27 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed, sound that
+  moves between left and right, one track heard alone, listening before adding.
 - **Record:** on Android, film with the phone's own camera straight into a project. Record the screen,
   with a microphone if you like, on Android, Linux and Windows.
 - **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second, or in HDR (HLG, ten bits)
   on devices that can make it, which Windows cannot; the preview can show what is brighter than white. Also a GIF, only the
-  sound (M4A), or one picture (PNG). Everything or a part, with your own bit rate if you like,
+  sound (M4A), or one picture (PNG). Pictures, and on computers videos (ProRes 4444), can leave out the background. Everything or a part, with your own bit rate if you like,
   a cover you choose, or several projects one after the other.
 - **Fast:** videos are decoded by the graphics chip or the phone's video hardware where that works, and otherwise
   without it. On a phone that gets hot or short of memory, the preview gets smaller; exports never do.

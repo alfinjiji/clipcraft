@@ -27,7 +27,8 @@ pub struct Settings {
     pub fps: u32,
     /// "small", "balanced" or "best".
     pub quality: String,
-    /// "h264", "hevc", "hdr" (HEVC in 10 bits, HLG), "gif", "sound" or "picture".
+    /// "h264", "hevc", "hdr" (HEVC in 10 bits, HLG), "clear" (ProRes 4444, without the
+    /// background), "gif", "sound" or "picture".
     pub codec: String,
     /// The moment a picture shows.
     #[serde(default)]
@@ -38,6 +39,9 @@ pub struct Settings {
     /// Megabits a second for the picture, instead of what `quality` gives.
     #[serde(default)]
     pub megabits: Option<f64>,
+    /// Leaves the background out of a picture.
+    #[serde(default)]
+    pub clear: bool,
 }
 
 impl Settings {
@@ -64,7 +68,7 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings,
     if p.duration() == 0 {
         return Err("add a clip before exporting".into());
     }
-    if !(120..=2160).contains(&s.short) || !(1..=120).contains(&s.fps) || !["h264", "hevc", "hdr", "gif", "sound", "picture"].contains(&s.codec.as_str()) {
+    if !(120..=2160).contains(&s.short) || !(1..=120).contains(&s.fps) || !["h264", "hevc", "hdr", "clear", "gif", "sound", "picture"].contains(&s.codec.as_str()) {
         return Err("unsupported export size, frame rate or format".into());
     }
     if s.megabits.is_some_and(|m| !(0.1..=400.0).contains(&m)) {
@@ -92,17 +96,19 @@ pub fn export(p: Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings,
 }
 
 fn picture(p: &Project, studies: &Studies, s: &Settings, tmp: &Path) -> Res<String> {
-    std::fs::write(tmp, still(p, studies, s.at, s.short)?.0).map_err(err("cannot save the picture"))?;
+    std::fs::write(tmp, still(p, studies, s.at, s.short, s.clear)?.0).map_err(err("cannot save the picture"))?;
     Ok("png".into())
 }
 
 /// A moment of the film as a PNG, and its size.
-pub fn still(p: &Project, studies: &Studies, at: Time, short: u32) -> Res<(Vec<u8>, (u32, u32))> {
+pub fn still(p: &Project, studies: &Studies, at: Time, short: u32, clear: bool) -> Res<(Vec<u8>, (u32, u32))> {
     let size = fit_size(p, short);
     let mut pool = FramePool::new(size);
     pool.studies = studies.clone();
     let at = p.snap(at).clamp(0, (p.duration() - p.frame()).max(0));
-    let (f, errors) = Renderer::new()?.render(p, at, size, &mut pool, 0)?;
+    let mut renderer = Renderer::new()?;
+    renderer.clear = clear;
+    let (f, errors) = renderer.render(p, at, size, &mut pool, 0)?;
     if let Some(e) = errors.into_iter().next() {
         return Err(e);
     }
@@ -246,10 +252,11 @@ fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progr
     progress.total.store(frames as u64, SeqCst);
     // The chosen cover goes into the file, where galleries and file managers look for it.
     let cover = match p.cover {
-        Some(at) if s.codec != "gif" => Some(still(p, studies, at, s.short.min(720))?),
+        Some(at) if !["gif", "clear"].contains(&s.codec.as_str()) => Some(still(p, studies, at, s.short.min(720), false)?),
         _ => None,
     };
     let mut renderer = Renderer::with(s.codec == "hdr")?;
+    renderer.clear = s.codec == "clear";
     let mut pool = FramePool::new(size);
     pool.keep = s.codec == "hdr";
     pool.studies = studies.clone();
@@ -307,12 +314,48 @@ const HEVC: &[&str] = &["hevc_nvenc", "hevc_mediacodec", "hevc_videotoolbox", "h
 pub fn hdr() -> bool {
     static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *CAN.get_or_init(|| {
-        let s = Settings { path: PathBuf::new(), short: 720, fps: 30, quality: "balanced".into(), codec: "hdr".into(), at: 0, part: None, megabits: None };
+        let s = Settings { path: PathBuf::new(), short: 720, fps: 30, quality: "balanced".into(), codec: "hdr".into(), at: 0, part: None, megabits: None, clear: false };
         open_video(&s, (1280, 720), false).is_ok()
     })
 }
 
+/// Whether videos can be made that are transparent where nothing is.
+pub fn clear() -> bool {
+    !cfg!(target_os = "android") && ff::encoder::find_by_name(CLEAR).is_some()
+}
+const CLEAR: &str = "prores_ks";
+
+fn open_clear(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
+    let codec = ff::encoder::find_by_name(CLEAR).ok_or("this version cannot make transparent videos")?;
+    let pixels = ff::format::Pixel::YUVA444P10LE;
+    let mut v = ff::codec::context::Context::new_with_codec(codec).encoder().video().map_err(err("encoder"))?;
+    v.set_width(size.0);
+    v.set_height(size.1);
+    v.set_format(pixels);
+    v.set_time_base((1, s.fps as i32));
+    v.set_frame_rate(Some((s.fps as i32, 1)));
+    v.set_colorspace(space(false));
+    v.set_color_range(ff::color::Range::MPEG);
+    v.set_color_primaries(ff::color::Primaries::BT709);
+    v.set_color_transfer_characteristic(ff::color::TransferCharacteristic::BT709);
+    v.set_threading(ff::threading::Config { kind: ff::threading::Type::Slice, count: 0 });
+    // SAFETY: plain fields, set before the encoder is opened.
+    unsafe {
+        if global {
+            (*v.as_mut_ptr()).flags |= ffi::AV_CODEC_FLAG_GLOBAL_HEADER as i32;
+        }
+    }
+    let mut o = ff::Dictionary::new();
+    o.set("profile", "4444");
+    o.set("vendor", "apl0"); // Some editors open no other.
+    let enc = v.open_with(o).map_err(err("cannot start the video encoder"))?;
+    Ok(VideoOut { enc, pixels, name: CLEAR.into() })
+}
+
 pub(crate) fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
+    if s.codec == "clear" {
+        return open_clear(s, size, global);
+    }
     let hdr = s.codec == "hdr";
     let hevc = s.codec == "hevc" || hdr;
     // Hardware first; each candidate must really open before it is used.
@@ -401,7 +444,7 @@ fn space(hdr: bool) -> ff::color::Space {
 
 #[allow(clippy::too_many_arguments)]
 fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u32), frames: i64, rx: Receiver<Frame>, progress: &Progress, cover: Option<(Vec<u8>, (u32, u32))>) -> Res<String> {
-    let mut out = ff::format::output_as(tmp, "mp4").map_err(err("cannot write to that folder"))?;
+    let mut out = ff::format::output_as(tmp, if s.codec == "clear" { "mov" } else { "mp4" }).map_err(err("cannot write to that folder"))?;
     let global = out.format().flags().contains(ff::format::flag::Flags::GLOBAL_HEADER);
     let VideoOut { enc: mut video, pixels, name } = open_video(s, size, global)?;
     let vtb = ff::Rational(1, s.fps as i32);
@@ -453,7 +496,14 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
     let mut rgba = ff::frame::Video::new(from, size.0, size.1);
 
     let mut n = 0i64;
-    for f in rx {
+    for mut f in rx {
+        if s.codec == "clear" {
+            // Colours are kept as they are, not darkened by how much shows through.
+            for c in f.data.chunks_exact_mut(4).filter(|c| c[3] < 255) {
+                let a = c[3].max(1) as u32;
+                (0..3).for_each(|i| c[i] = ((c[i] as u32 * 255 + a / 2) / a).min(255) as u8);
+            }
+        }
         let stride = rgba.stride(0);
         for (d, l) in rgba.data_mut(0).chunks_mut(stride).zip(f.data.chunks(size.0 as usize * if hdr { 8 } else { 4 })) {
             d[..l.len()].copy_from_slice(l);

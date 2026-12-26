@@ -93,6 +93,9 @@ pub struct Track {
     pub kind: TrackKind,
     #[serde(default)]
     pub muted: bool,
+    /// While any track has this, only those that have it are heard.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub solo: bool,
     #[serde(default)]
     pub hidden: bool,
     #[serde(default)]
@@ -106,7 +109,7 @@ pub struct Track {
 
 impl Track {
     pub fn new(kind: TrackKind) -> Self {
-        Track { id: new_id(), kind, muted: false, hidden: false, locked: false, captions: false, clips: vec![] }
+        Track { id: new_id(), kind, muted: false, solo: false, hidden: false, locked: false, captions: false, clips: vec![] }
     }
 }
 
@@ -233,8 +236,19 @@ pub struct Props {
     /// Left, top, right, bottom fractions removed.
     pub crop: [f32; 4],
     pub blend: String,
+    /// How round the corners are; 1 makes the short side a half circle.
+    pub round: f32,
+    /// A line around whatever can be seen of the picture, and its colour.
+    pub outline: f32,
+    pub outline_color: [f32; 3],
+    /// A soft shadow beneath it.
+    pub shade: f32,
+    /// Blurs movement like a camera whose shutter is open for this part of a frame.
+    pub motion_blur: f32,
 
     pub volume: f32,
+    /// Only on the left at -1, only on the right at 1.
+    pub pan: f32,
     /// Removes steady background noise from speech.
     pub denoise: bool,
     /// What is left of the sound, one of `KEEPS`.
@@ -338,7 +352,13 @@ impl Default for Props {
             fill: false,
             crop: [0.0; 4],
             blend: "normal".into(),
+            round: 0.0,
+            outline: 0.0,
+            outline_color: [1.0; 3],
+            shade: 0.0,
+            motion_blur: 0.0,
             volume: 1.0,
+            pan: 0.0,
             denoise: false,
             keep: "all".into(),
             face: [0.0; 5],
@@ -413,7 +433,8 @@ pub const STROKE_POINTS: usize = 400;
 pub const STRAIGHT: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 pub const BLENDS: &[&str] =
-    &["normal", "multiply", "screen", "overlay", "add", "darken", "lighten", "difference"];
+    &["normal", "multiply", "screen", "overlay", "add", "darken", "lighten", "difference",
+    "soft_light", "hard_light", "dodge", "burn", "exclusion", "subtract"];
 pub const FILTERS: &[&str] = &[
     "none", "ember", "glacier", "noir", "meadow", "dusk", "faded", "punch", "sepia",
     "mint", "rose", "amber", "cobalt", "matte", "chrome", "velvet", "bleach",
@@ -453,7 +474,7 @@ pub const VOICES: &[&str] = &[
 pub const REVEALS: &[&str] = &["none", "typewriter", "words", "highlight", "rise", "drop", "appear", "gather"];
 pub const KEYFRAMED: &[&str] = &[
     "x", "y", "scale", "rotation", "tilt_x", "tilt_y", "opacity", "volume", "blur", "mask_x", "mask_y", "mask_size", "mask_rotation",
-    "brightness", "contrast", "saturation", "temperature", "filter_amount", "effect_amount",
+    "brightness", "contrast", "saturation", "temperature", "filter_amount", "effect_amount", "round", "outline", "shade", "pan",
 ];
 
 /// Nearly on edge.
@@ -473,6 +494,11 @@ impl Props {
             ("portrait", self.portrait, 0.0, 1.0),
             ("opacity", self.opacity, 0.0, 1.0),
             ("volume", self.volume, 0.0, 4.0),
+            ("balance", self.pan, -1.0, 1.0),
+            ("corners", self.round, 0.0, 1.0),
+            ("outline", self.outline, 0.0, 1.0),
+            ("shadow", self.shade, 0.0, 1.0),
+            ("motion blur", self.motion_blur, 0.0, 1.0),
             ("brightness", self.brightness, -1.0, 1.0),
             ("contrast", self.contrast, -1.0, 1.0),
             ("saturation", self.saturation, -1.0, 1.0),
@@ -499,7 +525,7 @@ impl Props {
         for (name, v, lo, hi) in ranges {
             check(name, v, lo, hi)?;
         }
-        for c in self.crop.iter().chain(&self.chroma_color) {
+        for c in self.crop.iter().chain(&self.chroma_color).chain(&self.outline_color) {
             check("crop/colour", *c, 0.0, 1.0)?;
         }
         for v in self.mixer.iter().flatten() {
@@ -581,6 +607,10 @@ impl Props {
             "tilt_y" => self.tilt_y,
             "opacity" => self.opacity,
             "volume" => self.volume,
+            "pan" => self.pan,
+            "round" => self.round,
+            "outline" => self.outline,
+            "shade" => self.shade,
             "blur" => self.blur,
             "mask_x" => self.mask_x,
             "mask_y" => self.mask_y,
@@ -605,6 +635,10 @@ impl Props {
             "tilt_y" => self.tilt_y = v,
             "opacity" => self.opacity = v,
             "volume" => self.volume = v,
+            "pan" => self.pan = v,
+            "round" => self.round = v,
+            "outline" => self.outline = v,
+            "shade" => self.shade = v,
             "blur" => self.blur = v,
             "mask_x" => self.mask_x = v,
             "mask_y" => self.mask_y = v,
@@ -702,7 +736,7 @@ fn within(name: &str, v: f32) -> f32 {
         "tilt_x" | "tilt_y" => (-MOST_TILT, MOST_TILT),
         "volume" => (0.0, 4.0),
         "mask_size" => (0.0, 2.0),
-        "mask_x" | "mask_y" | "brightness" | "contrast" | "saturation" | "temperature" => (-1.0, 1.0),
+        "pan" | "mask_x" | "mask_y" | "brightness" | "contrast" | "saturation" | "temperature" => (-1.0, 1.0),
         _ => (0.0, 1.0),
     };
     v.clamp(lo, hi)
@@ -875,6 +909,12 @@ impl Clip {
         p
     }
 
+    /// How loud the left and the right are at `t`.
+    pub fn balance_at(&self, t: Time) -> [f32; 2] {
+        let pan = self.keys.get("pan").and_then(|k| sample_keys(k, t - self.start)).map_or(self.props.pan, |v| within("pan", v));
+        [(1.0 - pan).min(1.0), (1.0 + pan).min(1.0)]
+    }
+
     /// Gain including keyframes and fades.
     pub fn gain_at(&self, t: Time) -> f32 {
         let rel = t - self.start;
@@ -912,6 +952,11 @@ pub fn sample_keys(keys: &[Key], t: Time) -> Option<f32> {
     keys.last().map(|k| k.v)
 }
 
+/// Whether the sound of a track among `tracks` plays.
+pub fn is_heard(tracks: &[Track], track: &Track) -> bool {
+    !track.muted && (track.solo || !tracks.iter().any(|t| t.solo))
+}
+
 impl Project {
     pub fn new(name: &str, width: u32, height: u32, fps: u32) -> Self {
         Project {
@@ -943,10 +988,10 @@ impl Project {
     /// All clips, also those joined into one, each with whether it can be seen and heard.
     pub fn every_clip(&self) -> impl Iterator<Item = (&Clip, bool, bool)> {
         self.tracks.iter().flat_map(|t| {
-            let (seen, heard) = (!t.hidden && t.kind != TrackKind::Audio, !t.muted);
+            let (seen, heard) = (!t.hidden && t.kind != TrackKind::Audio, is_heard(&self.tracks, t));
             t.clips.iter().flat_map(move |c| {
                 let inner: &[Track] = if let Content::Film { tracks, .. } = &c.content { tracks } else { &[] };
-                let inner = inner.iter().flat_map(move |t| t.clips.iter().map(move |c| (c, seen && !t.hidden && t.kind != TrackKind::Audio, heard && !t.muted)));
+                let inner = inner.iter().flat_map(move |t| t.clips.iter().map(move |c| (c, seen && !t.hidden && t.kind != TrackKind::Audio, heard && is_heard(inner, t))));
                 std::iter::once((c, seen, heard)).chain(inner)
             })
         })

@@ -574,7 +574,7 @@ impl Engine {
                     let count = |n: &mut u64| { *n += 1; *n };
                     let turn = count(self.covers.lock().unwrap().entry(p.id.clone()).or_default());
                     in_background(move || {
-                        let made = export::still(&p, &me.studies, p.cover.unwrap_or(0), 270);
+                        let made = export::still(&p, &me.studies, p.cover.unwrap_or(0), 270, false);
                         let covers = me.covers.lock().unwrap();
                         // Another moment may have been chosen since, and been quicker.
                         if let (Ok((png, _)), Ok(to), true) = (made, me.shelves.projects.cover(&p.id), covers.get(&p.id) == Some(&turn)) {
@@ -1380,7 +1380,7 @@ impl Engine {
                         "name": e.name, "file": e.file, "languages": e.languages, "size": e.size,
                         "added": crate::speech::extra(&self.data.join("speech"), e.name).is_some(),
                     })).collect::<Vec<_>>(), "fonts": crate::raster::font_families(),
-                    "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(), "hdr": export::hdr(), "screen": crate::screen::available(),
+                    "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(), "hdr": export::hdr(), "clear": export::clear(), "screen": crate::screen::available(),
                 })
             }
         })

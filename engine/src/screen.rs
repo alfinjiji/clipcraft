@@ -377,7 +377,7 @@ fn write(to: &Path, from: &mut dyn Source, sound: bool, state: &State) -> Res<()
     let k = (3840.0 / p.width.max(p.height) as f64).min(2160.0 / p.width.min(p.height) as f64).min(1.0);
     let side = |v: u32| (((v as f64 * k / 2.0).round() as u32) * 2).max(128);
     let (size, seen) = ((side(p.width), side(p.height)), (p.width, p.height));
-    let settings = Settings { short: size.0.min(size.1), fps: FPS, quality: "best".into(), codec: "h264".into(), path: to.to_path_buf(), at: 0, part: None, megabits: None };
+    let settings = Settings { short: size.0.min(size.1), fps: FPS, quality: "best".into(), codec: "h264".into(), path: to.to_path_buf(), at: 0, part: None, megabits: None, clear: false };
     let mut out = ff::format::output_as(to, "mp4").map_err(err("cannot save the recording"))?;
     let global = out.format().flags().contains(ff::format::flag::Flags::GLOBAL_HEADER);
     let VideoOut { enc: mut video, pixels, .. } = export::open_video(&settings, size, global)?;
@@ -506,22 +506,41 @@ mod tests {
         let state = Arc::new(State::default());
         let (to, s) = (d.join("Screen.mp4"), state.clone());
         let t = std::thread::spawn(move || write(&to, &mut FromDesktop, false, &s));
-        std::thread::sleep(Duration::from_millis(1100));
+        // Waits until the film has shown the newest picture for this long, and answers with a moment in it.
+        // Measured in the film: on a busy machine it lags behind the clock.
+        let began = Instant::now();
+        let shown = |millis: u64| {
+            let wait = |done: &dyn Fn() -> bool| {
+                while !done() {
+                    assert!(!t.is_finished() && began.elapsed().as_secs() < 60, "the recording stopped");
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            };
+            wait(&|| PUSHED.lock().unwrap().newest.is_none() && state.millis.load(SeqCst) > 0);
+            let end = state.millis.load(SeqCst) + millis;
+            wait(&|| state.millis.load(SeqCst) >= end);
+            let at = state.millis.load(SeqCst) as i64 - 500 / FPS as i64;
+            at * (FLICKS / 1000)
+        };
+        let blue = shown(1000);
         paint([20, 40, 200, 0], 641, 361);
-        std::thread::sleep(Duration::from_millis(500));
+        let red = shown(500);
         // The window became smaller.
         paint([30, 200, 30, 0], 320, 200);
-        std::thread::sleep(Duration::from_millis(500));
+        let green = shown(500);
         push(None);
         t.join().unwrap().unwrap();
+        let took = began.elapsed().as_secs_f64();
         let a = media::probe(d.join("Screen.mp4").to_str().unwrap()).unwrap();
         assert!((a.width.div_ceil(2), a.height.div_ceil(2)) == (321, 181) || (a.width, a.height) == (640, 360), "{a:?}");
-        assert!((1.9..2.6).contains(&seconds(a.duration)), "{}", seconds(a.duration));
+        let (long, film) = (seconds(a.duration), state.millis.load(SeqCst) as f64 / 1000.0);
+        assert!((long - film).abs() < 0.1 && (2.0..took + 0.1).contains(&long), "{long} of {film} in {took}");
         let near = |a: [u8; 3], b: [u8; 3]| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) < 14);
         let to = d.join("Screen.mp4");
-        assert!(near(color(&to, FLICKS / 2, 300, 100), [20, 40, 200]), "{:?}", color(&to, FLICKS / 2, 300, 100));
-        assert!(near(color(&to, FLICKS * 14 / 10, 300, 100), [200, 40, 20]));
-        assert!(near(color(&to, FLICKS * 19 / 10, 100, 100), [30, 200, 30]) && near(color(&to, FLICKS * 19 / 10, 500, 300), [0, 0, 0]));
+        for (t, x, y, is) in [(blue, 300, 100, [20, 40, 200]), (red, 300, 100, [200, 40, 20]), (green, 100, 100, [30, 200, 30]), (green, 500, 300, [0; 3])] {
+            let seen = color(&to, t, x, y);
+            assert!(near(seen, is), "{seen:?} instead of {is:?} after {} seconds", seconds(t));
+        }
         *PUSHED.lock().unwrap() = Pushed::default();
         std::fs::remove_dir_all(d).unwrap();
     }

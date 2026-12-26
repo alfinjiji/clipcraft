@@ -1304,6 +1304,65 @@ void main() {
     s.exportPhase.value = ExportPhase.idle;
   });
 
+  testWidgets('phone: corners, outlines, sides, slipping and motion blur', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    final id = s.tracks.first.clips.first.id;
+    s.selected = id;
+    await pump(t);
+    Future<void> drag(String label, [double by = 60]) async {
+      await t.ensureVisible(dialOf(label));
+      await pump(t);
+      await t.drag(dialOf(label), Offset(by, 0));
+      await pump(t);
+    }
+
+    double now(String prop) => s.clip!.prop(prop);
+    await tapOn(t, find.text('Picture'));
+    expect(find.text('Outline colour'), findsNothing);
+    for (final (label, prop) in [
+      ('Round corners', 'round'),
+      ('Outline', 'outline'),
+      ('Shadow', 'shade'),
+    ]) {
+      await drag(label);
+      expect(now(prop), greaterThan(0), reason: label);
+    }
+    expect(find.text('Outline colour'), findsOneWidget);
+    await tapOn(t, tip('Done'));
+
+    await tapOn(t, find.text('Sound'));
+    await drag('Left or right', -60);
+    expect(now('pan'), lessThan(0));
+    expect(find.textContaining('Left '), findsWidgets);
+    await tapOn(t, find.text('Hear only this track'));
+    expect(s.tracks.first.solo, isTrue);
+    await tapOn(t, find.text('Hear only this track'));
+    expect(s.tracks.first.solo, isFalse);
+    await tapOn(t, tip('Done'));
+
+    await tapOn(t, find.text('Motion'));
+    await drag('Motion blur');
+    expect(now('motion_blur'), greaterThan(0));
+    await tapOn(t, tip('Done'));
+
+    // Nothing to choose from while the whole file is shown.
+    await tapOn(t, find.text('Speed'));
+    expect(find.text('Begins in the file at'), findsNothing);
+    s.edit('trim', {'clip': id, 'end': flicks});
+    await pump(t);
+    final (start_, length) = (s.clip!.start, s.clip!.duration);
+    await drag('Begins in the file at', 300);
+    expect(s.clip!.sourceTime(start_), greaterThan(flicks ~/ 2));
+    expect((s.clip!.start, s.clip!.duration), (start_, length));
+    s.undo();
+    expect(s.clip!.sourceTime(start_), 0);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('every export format offers what it needs', (t) async {
     for (final size in [const Size(360, 740), const Size(1440, 900)]) {
       await start(t, size);
@@ -1313,6 +1372,8 @@ void main() {
       for (final (format, button, rate, resolution) in [
         ('GIF', 'Export GIF', 'Pictures a second', true),
         ('Sound', 'Export sound', '', false),
+        if (s.options['clear'] == true)
+          ('Transparent', 'Export video', 'Frame rate', true),
         ('Picture', 'Export picture', '', true),
         ('Video', 'Export video', 'Frame rate', true),
       ]) {
@@ -1324,6 +1385,11 @@ void main() {
           find.text('What to export').evaluate().isNotEmpty,
           format != 'Picture',
         );
+        // How ProRes looks is fixed.
+        if (format == 'Transparent') expect(find.text('Quality'), findsNothing);
+        if (format == 'Picture') {
+          expect(find.text('Leave out the background'), findsOneWidget);
+        }
         if (format == 'Video') {
           await tapOn(t, find.text('Own'));
           expect(find.textContaining('about 7 MB'), findsOneWidget);

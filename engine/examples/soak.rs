@@ -68,11 +68,12 @@ fn main() {
                     json!({ "op": "add_media", "asset": assets[random(assets.len())], "at": at, "overlay": random(2) == 0 })
                 }
                 0..3 => json!({ "op": "delete", "clips": [clip] }),
+                3 if random(2) == 0 => json!({ "op": "slip", "clip": clip, "from": at }),
                 3 => json!({ "op": "split", "clip": clip, "at": at }),
                 4 => json!({ "op": "speed", "clip": clip, "speed": (0.5 + random(4) as f32) }),
                 5 => json!({ "op": "props", "clip": clip, "patch": { "filter": filter } }),
                 6 => json!({ "op": "props", "clip": clip, "patch": { "effect": effect } }),
-                7 => json!({ "op": "props", "clip": clip, "patch": { "scale": 0.3 + random(20) as f32 / 10.0, "blur": random(2) } }),
+                7 => json!({ "op": "props", "clip": clip, "patch": { "scale": 0.3 + random(20) as f32 / 10.0, "blur": random(2), "rotation": random(90), "round": random(2), "outline": random(2), "shade": random(2), "motion_blur": random(2), "pan": random(3) as f32 - 1.0 } }),
                 8 => json!({ "op": "transition", "clip": clip, "kind": transition, "duration": SECOND / 2 }),
                 9 => json!({ "op": "add_text", "at": at, "style": { "text": format!("Text {}", random(100)) } }),
                 10 => json!({ "op": "wrap", "clips": [clip, other] }),

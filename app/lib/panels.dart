@@ -2906,6 +2906,7 @@ class Section extends StatelessWidget {
     dial(s, c, 'y', 'Down', -1, 1, percent, 0),
     dial(s, c, 'rotation', 'Rotation', -180, 180, (v) => '${v.round()}°', 0),
     dial(s, c, 'opacity', 'Opacity', 0, 1, percent, 1),
+    if (c.text == null) ..._edge(),
     ..._lean(),
     if (s.trackOf(c).id != s.tracks.first.id) ..._follow(),
     if (c.media != null) ...[
@@ -2948,6 +2949,19 @@ class Section extends StatelessWidget {
       ],
     ),
     _blend(),
+  ];
+
+  /// What goes around a picture.
+  List<Widget> _edge() => [
+    if (c.shape == null) dial(s, c, 'round', 'Round corners', 0, 1, percent, 0),
+    dial(s, c, 'outline', 'Outline', 0, 1, percent, 0),
+    if (c.prop('outline') > 0 || c.keys('outline').isNotEmpty)
+      ColorRow(
+        'Outline colour',
+        fromRgba(c.props['outline_color']),
+        (v) => _patch({'outline_color': rgba(v).take(3).toList()}),
+      ),
+    dial(s, c, 'shade', 'Shadow', 0, 1, percent, 0),
   ];
 
   Widget _replace() => Btn(
@@ -3363,11 +3377,23 @@ class Section extends StatelessWidget {
         : const SizedBox.shrink(),
   );
 
+  static String _side(double v) => switch ((v * 100).round()) {
+    0 => tr('Centre'),
+    final n when n < 0 => '${tr('Left')} ${-n}%',
+    final n => '${tr('Right')} $n%',
+  };
+
   List<Widget> _level() {
     final half = (secondsOf(c.duration) / 2).clamp(0.1, 10.0);
     final eq = [for (final v in c.props['eq'] as List) (v as num).toDouble()];
     return [
       dial(s, c, 'volume', 'Volume', 0, 2, percent, 1),
+      dial(s, c, 'pan', 'Left or right', -1, 1, _side, 0),
+      toggle(
+        'Hear only this track',
+        s.trackOf(c).solo,
+        (v) => s.edit('track_flags', {'track': s.trackOf(c).id, 'solo': v}),
+      ),
       _time(s, c, 'fade_in', 'Fade in', half),
       _time(s, c, 'fade_out', 'Fade out', half),
       const Label('Equaliser'),
@@ -3595,6 +3621,17 @@ class Section extends StatelessWidget {
         (v) => s.edit('speed', {'clip': c.id, 'speed': v}),
       ),
     ],
+    if ((s.assetOf(c)?.duration ?? 0) - c.used > s.frame)
+      Dial(
+        'Begins in the file at',
+        value: secondsOf(c.media!['source_in']),
+        min: 0,
+        max: secondsOf(s.assetOf(c)!.duration - c.used),
+        show: (v) => '${v.toStringAsFixed(1)} s',
+        group: s.group,
+        onChanged: (v, g) =>
+            s.edit('slip', {'clip': c.id, 'from': timeOf(v)}, g),
+      ),
     Btn(
       c.media!['reversed'] == true ? 'Play forwards' : 'Play in reverse',
       icon: 'reverse',
@@ -3650,6 +3687,7 @@ class Section extends StatelessWidget {
         if (v != 'none' && !s.playing.value) s.togglePlay();
       },
     ),
+    if (!c.isLayer) _plain('motion_blur', 'Motion blur', 0, 1, 0),
     if (c.animated)
       ValueListenableBuilder(
         valueListenable: s.playhead,
