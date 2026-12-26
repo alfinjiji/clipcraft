@@ -22,7 +22,7 @@ static FLAG: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// Which way brings out a kind of video right, by codec, size and depth.
 static KNOWN: LazyLock<Mutex<HashMap<Sort, Option<usize>>>> = LazyLock::new(Default::default);
 
-type Sort = (i32, u32, u32, i32);
+type Sort = (u8, u32, u32, i32);
 
 /// Lets hardware be used from now on, unless it ended the app the last time. Says whether it did.
 pub fn allow(on: bool, flag: PathBuf) -> bool {
@@ -99,21 +99,29 @@ impl Drop for Pass {
     }
 }
 
-/// How the hardware is reached: through FFmpeg's own decoder with a device, or a decoder by name.
+/// How the hardware is reached: through FFmpeg's own decoder with one of `KINDS`, or a decoder by name.
+#[derive(serde::Serialize, serde::Deserialize)]
 pub enum Way {
-    Device(ffi::AVPixelFormat),
-    Name(&'static str),
+    Device(usize),
+    Name(String),
 }
 
-struct Device(*mut ffi::AVBufferRef);
-unsafe impl Send for Device {}
+/// The kinds of video that hardware may know, counted from 1; 0 is any other.
+pub fn kind(id: ff::codec::Id) -> u8 {
+    use ff::codec::Id;
+    [Id::H264, Id::HEVC, Id::VP9, Id::AV1].iter().position(|i| *i == id).map_or(0, |i| i as u8 + 1)
+}
 
-/// The devices of this machine, opened once.
-fn devices() -> Vec<(ffi::AVPixelFormat, *mut ffi::AVBufferRef)> {
+/// The hardware fell over with such a video: it is not used for others like it.
+pub fn distrust((kind, depth): (u8, i32), (w, h): (u32, u32)) {
+    KNOWN.lock().unwrap().insert((kind, w, h, depth), None);
+}
+
+/// What FFmpeg calls the drivers of each system, and the pictures they give.
+const KINDS: &[(ffi::AVHWDeviceType, ffi::AVPixelFormat)] = {
     use ffi::AVHWDeviceType::*;
     use ffi::AVPixelFormat::*;
-    static OPEN: Mutex<Option<Vec<(ffi::AVPixelFormat, Device)>>> = Mutex::new(None);
-    let kinds: &[(ffi::AVHWDeviceType, ffi::AVPixelFormat)] = if cfg!(target_os = "linux") {
+    if cfg!(target_os = "linux") {
         &[(AV_HWDEVICE_TYPE_VAAPI, AV_PIX_FMT_VAAPI), (AV_HWDEVICE_TYPE_CUDA, AV_PIX_FMT_CUDA)]
     } else if cfg!(target_os = "windows") {
         &[(AV_HWDEVICE_TYPE_D3D11VA, AV_PIX_FMT_D3D11)]
@@ -121,15 +129,23 @@ fn devices() -> Vec<(ffi::AVPixelFormat, *mut ffi::AVBufferRef)> {
         &[(AV_HWDEVICE_TYPE_VIDEOTOOLBOX, AV_PIX_FMT_VIDEOTOOLBOX)]
     } else {
         &[]
-    };
+    }
+};
+
+struct Device(*mut ffi::AVBufferRef);
+unsafe impl Send for Device {}
+
+/// The devices of this machine, opened once.
+fn devices() -> Vec<(usize, *mut ffi::AVBufferRef)> {
+    static OPEN: Mutex<Option<Vec<(usize, Device)>>> = Mutex::new(None);
     let mut open = OPEN.lock().unwrap();
     let list = open.get_or_insert_with(|| {
         let mut list = vec![];
-        for (kind, format) in kinds {
+        for (i, (kind, _)) in KINDS.iter().enumerate() {
             let mut d = std::ptr::null_mut();
             // Safety: makes a new reference that is kept until the app ends.
             if unsafe { ffi::av_hwdevice_ctx_create(&mut d, *kind, std::ptr::null(), std::ptr::null_mut(), 0) } >= 0 && !d.is_null() {
-                list.push((*format, Device(d)));
+                list.push((i, Device(d)));
             }
         }
         list
@@ -160,8 +176,9 @@ pub fn open(parameters: ff::codec::Parameters, base: ff::Rational, way: &Way) ->
     unsafe { (*ctx.as_mut_ptr()).pkt_timebase = base.into() };
     match way {
         Way::Name(name) => ctx.decoder().open_as(ff::decoder::find_by_name(name)?).ok()?.video().ok(),
-        Way::Device(format) => {
-            let device = devices().into_iter().find(|d| d.0 == *format)?.1;
+        Way::Device(i) => {
+            let (_, format) = KINDS.get(*i)?;
+            let device = devices().into_iter().find(|d| d.0 == *i)?.1;
             ctx.set_threading(ff::codec::threading::Config { kind: ff::codec::threading::Type::None, count: 1 });
             // Safety: the context owns the new reference; the callback only reads `opaque`.
             unsafe {
@@ -180,7 +197,8 @@ pub fn fetch(f: ff::frame::Video, way: &Way) -> Option<ff::frame::Video> {
     match way {
         // These are already in ordinary memory.
         Way::Name(_) => Some(f),
-        Way::Device(format) => unsafe {
+        Way::Device(i) => unsafe {
+            let (_, format) = KINDS.get(*i)?;
             if (*f.as_ptr()).format != *format as i32 {
                 return None;
             }
@@ -194,22 +212,18 @@ pub fn fetch(f: ff::frame::Video, way: &Way) -> Option<ff::frame::Video> {
 }
 
 /// How this machine might decode such a video.
-fn ways(id: ff::codec::Id) -> Vec<Way> {
-    use ff::codec::Id;
+fn ways(kind: u8) -> Vec<Way> {
+    if kind == 0 {
+        return vec![];
+    }
     if cfg!(target_os = "android") {
-        let name = match id {
-            Id::H264 => "h264_mediacodec",
-            Id::HEVC => "hevc_mediacodec",
-            Id::VP9 => "vp9_mediacodec",
-            Id::AV1 => "av1_mediacodec",
-            _ => return vec![],
-        };
-        return vec![Way::Name(name)];
+        return vec![Way::Name(["h264", "hevc", "vp9", "av1"][kind as usize - 1].to_string() + "_mediacodec")];
     }
-    match id {
-        Id::H264 | Id::HEVC | Id::VP9 | Id::AV1 => devices().into_iter().map(|d| Way::Device(d.0)).collect(),
-        _ => vec![],
+    if crate::reader::is_apart() {
+        // Drivers are not let into this process, not even to ask which there are.
+        return (0..KINDS.len()).map(Way::Device).collect();
     }
+    devices().into_iter().map(|d| Way::Device(d.0)).collect()
 }
 
 /// The same moments and nearly the same pictures.
@@ -225,7 +239,7 @@ pub fn alike(a: &[(i64, Arc<Image>)], b: &[(i64, Arc<Image>)]) -> bool {
 
 /// Tries every way on the first pictures of this video, in their full size: made smaller, they may
 /// look right although they are not. Which way is right, if any.
-fn trial(path: &str, size: (u32, u32), id: ff::codec::Id) -> Option<usize> {
+fn trial(path: &str, size: (u32, u32), id: u8) -> Option<usize> {
     (0..ways(id).len()).find(|i| {
         let Some(mut hard) = hardened(path, size, false, id, *i) else { return false };
         let Ok(mut soft) = VideoDecoder::open(path, size.0, size.1) else { return false };
@@ -246,7 +260,7 @@ fn trial(path: &str, size: (u32, u32), id: ff::codec::Id) -> Option<usize> {
     })
 }
 
-fn hardened(path: &str, bound: (u32, u32), keep: bool, id: ff::codec::Id, way: usize) -> Option<VideoDecoder> {
+fn hardened(path: &str, bound: (u32, u32), keep: bool, id: u8, way: usize) -> Option<VideoDecoder> {
     let pass = Pass::take()?;
     let mut d = VideoDecoder::open(path, bound.0, bound.1).ok()?;
     d.keep = keep;
@@ -260,10 +274,10 @@ pub fn decoder(path: &str, bound: (u32, u32), keep: bool) -> Result<VideoDecoder
     let (id, depth) = soft.kind();
     // Phones hand over deep pictures in ways that differ from maker to maker.
     let deep = depth > 8 && cfg!(target_os = "android");
-    if !ON.load(SeqCst) || soft.source.0 * soft.source.1 < LEAST || deep || LIVE.load(SeqCst) >= MOST {
+    if !ON.load(SeqCst) || soft.source.0 * soft.source.1 < LEAST || deep || id == 0 || LIVE.load(SeqCst) >= MOST {
         return Ok(soft);
     }
-    let sort = (id as i32, soft.source.0, soft.source.1, depth);
+    let sort = (id, soft.source.0, soft.source.1, depth);
     let known = || KNOWN.lock().unwrap().get(&sort).copied();
     let way = known().unwrap_or_else(|| {
         static TRYING: Mutex<()> = Mutex::new(());

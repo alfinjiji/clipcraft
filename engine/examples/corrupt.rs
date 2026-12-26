@@ -58,6 +58,8 @@ fn main() {
     ffmpeg_next::init().unwrap();
     ffmpeg_next::log::set_level(ffmpeg_next::log::Level::Quiet);
     if args[0] == "batch" {
+        // A crash in a process of its own would go unnoticed.
+        clipcraft_engine::reader::stay_here();
         let first: u64 = args[2].parse().unwrap();
         (first..first + 20).for_each(|seed| one(&args[1], seed));
         return;

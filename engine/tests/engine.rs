@@ -1834,7 +1834,7 @@ fn hardware_that_gives_up_is_replaced_without_a_trace() {
     b[mid..mid + long].fill(0xff);
     std::fs::write(&broken, b).unwrap();
     // Any other decoder stands in for a chip: it is asked by name, and may not stumble.
-    let chip = |p: &Path| VideoDecoder::open(p.to_str().unwrap(), 320, 180).unwrap().harden(Way::Name("h264"), Pass::take().unwrap()).unwrap();
+    let chip = |p: &Path| VideoDecoder::open(p.to_str().unwrap(), 320, 180).unwrap().harden(Way::Name("h264".into()), Pass::take().unwrap()).unwrap();
     let plain = |p: &Path| VideoDecoder::open(p.to_str().unwrap(), 320, 180).unwrap();
     for (file, lost) in [(&whole, false), (&broken, true)] {
         let (mut a, mut b) = (chip(file), plain(file));
@@ -1957,4 +1957,46 @@ fn words_after_a_pause_are_timed_where_they_are_said() {
         let first = words.iter().find(|w| w["start"].as_i64().unwrap() > onset - FLICKS).unwrap();
         assert!((first["start"].as_i64().unwrap() - onset).abs() < FLICKS / 2, "{words:?}");
     }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn files_are_read_by_a_process_that_may_fall_over() {
+    use clipcraft_engine::hard::{Pass, Way};
+    assert!(clipcraft_engine::reader::is_apart(), "clipcraft-reader is not where it should be");
+    let path = media().join("bars.mp4");
+    let path = path.to_str().unwrap();
+    let kill = |d: &VideoDecoder| assert!(Command::new("kill").args(["-9", &d.process().unwrap().to_string()]).status().unwrap().success());
+    let open = || VideoDecoder::open(path, 320, 180).unwrap();
+    // Also when named from where the app was started, as in a terminal.
+    let near = "tests/media/bars.mp4";
+    assert!(Path::new(near).exists() && clipcraft_engine::media::probe(near).unwrap().path == near);
+    // Reading fails, the app does not, and other films go on.
+    let (mut a, mut b) = (open(), open());
+    assert_ne!(a.process(), b.process());
+    let first = a.frame_at(FLICKS).unwrap();
+    // The same frame is the same picture and is not sent twice.
+    assert_eq!(first.id, a.frame_at(FLICKS + 5).unwrap().id);
+    for i in 1..=3 {
+        kill(&a);
+        assert_eq!(a.frame_at(FLICKS * i).unwrap().data, b.frame_at(FLICKS * i).unwrap().data);
+    }
+    kill(&a);
+    assert!(a.frame_at(FLICKS * 2).is_err_and(|e| e.contains("stop")) && a.step().is_err());
+    assert_eq!(b.frame_at(FLICKS).unwrap().data, first.data);
+    // With a graphics chip its driver is the first suspect: software goes on at the same place.
+    let mut a = open().harden(Way::Name("h264".into()), Pass::take().unwrap()).unwrap();
+    let mut b = open();
+    for i in 0..60 {
+        if i == 25 {
+            kill(&a);
+        }
+        let ((t, x), (u, y)) = (a.step().unwrap().unwrap(), b.step().unwrap().unwrap());
+        assert!(t == u && x.data == y.data, "frame {i}");
+        assert_eq!(a.is_hard(), i < 25);
+    }
+    // Nothing is left behind.
+    let id = a.process().unwrap();
+    drop(a);
+    assert!(!Path::new(&format!("/proc/{id}")).exists());
 }
