@@ -1859,6 +1859,14 @@ fn hardware_that_gives_up_is_replaced_without_a_trace() {
     let mut b = VideoDecoder::open(p, 1280, 720).unwrap();
     let list = |d: &mut VideoDecoder| (0..40).map(|_| d.step().unwrap().unwrap()).map(|(t, i)| (t, Arc::new(i))).collect::<Vec<_>>();
     println!("decoded by hardware here: {}, {:?}", a.is_hard(), clipcraft_engine::hard::works());
-    assert!(clipcraft_engine::hard::alike(&list(&mut a), &list(&mut b)));
+    let (got, right) = (list(&mut a), list(&mut b));
+    let wrong: Vec<_> = (0..40).filter(|&i| !clipcraft_engine::hard::alike(&got[i..=i], &right[i..=i])).map(|i| {
+        let ((t, x), (u, y)) = (&got[i], &right[i]);
+        let off = |y: &clipcraft_engine::media::Image| x.data.iter().zip(&y.data).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / x.data.len() as f64;
+        let nearest = (0..40).min_by(|a, b| off(&right[*a].1).total_cmp(&off(&right[*b].1))).unwrap();
+        format!("{i}: at {:.3}, not {:.3}; {:?}, not {:?}; off by {:.2}, least from picture {nearest} ({:.2})",
+            seconds(*t), seconds(*u), (x.width, x.height), (y.width, y.height), off(y), off(&right[nearest].1))
+    }).collect();
+    assert!(wrong.is_empty(), "still in hardware: {}\n{}", a.is_hard(), wrong.join("\n"));
     assert!(!flag.exists());
 }
