@@ -52,6 +52,12 @@ pub fn is_apart() -> bool {
     false
 }
 
+static HERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// From now on everything is read by this process: for tests that want to see it fall over.
+pub fn stay_here() {
+    HERE.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// What is known about a file.
 pub fn probe(path: &str) -> Res<Asset> {
     #[cfg(target_os = "linux")]
@@ -329,6 +335,9 @@ mod apart {
 
     /// The program beside the engine, if there is one that can be started.
     pub fn program() -> Option<PathBuf> {
+        if HERE.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
         static FOUND: Mutex<Option<Option<PathBuf>>> = Mutex::new(None);
         FOUND.lock().unwrap().get_or_insert_with(|| {
             let mut info: libc::Dl_info = unsafe { std::mem::zeroed() };
