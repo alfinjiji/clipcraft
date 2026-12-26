@@ -97,13 +97,16 @@ pub struct Track {
     pub hidden: bool,
     #[serde(default)]
     pub locked: bool,
+    /// Holds captions of what is said, which move along when pauses or words are cut out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub captions: bool,
     #[serde(default)]
     pub clips: Vec<Clip>,
 }
 
 impl Track {
     pub fn new(kind: TrackKind) -> Self {
-        Track { id: new_id(), kind, muted: false, hidden: false, locked: false, clips: vec![] }
+        Track { id: new_id(), kind, muted: false, hidden: false, locked: false, captions: false, clips: vec![] }
     }
 }
 
