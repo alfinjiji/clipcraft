@@ -54,6 +54,8 @@ Flutter interface, Rust engine.
   a cover you choose, or several projects one after the other.
 - **Fast:** videos are decoded by the graphics chip or the phone's video hardware where that works, and otherwise
   without it. On a phone that gets hot or short of memory, the preview gets smaller; exports never do.
+- **Safe:** on Linux, each media file is opened by a small process of its own that can read this one file of yours,
+  and can neither write, go online nor start programs. A broken file, or a graphics driver that crashes while decoding, does not take the app down.
 - **Your way:** menus in English, Hindi or Malayalam, and keyboard shortcuts you can change.
 - **Keep:** save a project with all its files as one `.clipcraft` file, as a backup or to go on
   with it on another device. Lines on the preview show what other apps cover.
