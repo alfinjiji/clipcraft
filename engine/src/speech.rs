@@ -459,6 +459,7 @@ pub fn listen(sound: &[f32], language: Option<&str>, words: bool, dir: &Path, st
     }
     let mut out = spoken_only(out);
     tighten(&mut out, sound);
+    unstick(&mut out);
     if words {
         // Each word lasts until the next one starts, unless there is a pause.
         for i in 1..out.len() {
@@ -505,6 +506,26 @@ fn spoken_only(words: Vec<Line>) -> Vec<Line> {
     out
 }
 
+fn ends_sentence(text: &str) -> bool {
+    text.trim_end().ends_with(['.', '!', '?', '\u{2026}', '\u{3002}', '\u{ff1f}', '\u{ff01}'])
+}
+
+/// The model may time the first word after a long pause as if it followed the sentence before.
+/// Such a word goes to the words it belongs with.
+fn unstick(words: &mut [Line]) {
+    for i in (1..words.len().saturating_sub(1)).rev() {
+        let (before, rest) = words.split_at_mut(i);
+        let (last, rest) = (&before[i - 1], rest.split_at_mut(1));
+        let (word, next) = (&mut rest.0[0], &mut rest.1[0]);
+        let stuck = ends_sentence(&last.text) && word.start - last.end < FLICKS / 4 && next.start - word.end >= FLICKS;
+        if stuck && !word.text.trim_end().ends_with(|c: char| c.is_ascii_punctuation() || ends_sentence(&word.text)) {
+            word.start = next.start;
+            word.end = next.start + (FLICKS / 5).min((next.end - next.start) / 2);
+            next.start = word.end;
+        }
+    }
+}
+
 /// Puts words into lines. A line ends with its sentence, before a pause and when it is full.
 fn rows(words: Vec<Line>) -> Vec<Line> {
     let mut out: Vec<Line> = vec![];
@@ -512,7 +533,7 @@ fn rows(words: Vec<Line>) -> Vec<Line> {
         match out.last_mut() {
             Some(l)
                 if w.start - l.end < FLICKS / 2
-                    && !l.text.ends_with(['.', '!', '?', '\u{2026}', '\u{3002}', '\u{ff1f}', '\u{ff01}'])
+                    && !ends_sentence(&l.text)
                     && l.text.chars().count() + w.text.trim_end().chars().count() <= LINE as usize =>
             {
                 l.text += w.text.trim_end();
@@ -628,6 +649,19 @@ mod tests {
         assert_eq!(l.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["Yes.", "No more."]);
         let l = rows(timed(&[(0.0, 0.3, "\u{4eca}\u{65e5}"), (0.3, 0.6, "\u{306f}\u{3002}")]));
         assert_eq!((l.len(), l[0].text.as_str()), (1, "\u{4eca}\u{65e5}\u{306f}\u{3002}"));
+    }
+
+    #[test]
+    fn a_word_stuck_to_the_sentence_before_goes_after_the_pause() {
+        let mut words = timed(&[(7.6, 8.06, " editor."), (8.06, 8.22, " 7"), (10.45, 11.0, " apples"), (11.0, 11.4, " fell.")]);
+        unstick(&mut words);
+        let l = rows(words);
+        assert_eq!(l.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["editor.", "7 apples fell."]);
+        assert_eq!(l[1].start, (10.45 * FLICKS as f64) as Time);
+        // A whole utterance of one word stays where it is.
+        let mut words = timed(&[(0.0, 0.5, " Go."), (0.5, 0.8, " Now."), (3.0, 3.5, " Stop.")]);
+        unstick(&mut words);
+        assert_eq!(words[1].start, FLICKS / 2);
     }
 
     #[test]
