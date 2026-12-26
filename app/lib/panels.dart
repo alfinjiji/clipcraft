@@ -1617,7 +1617,19 @@ class _WordCutterState extends State<WordCutter> {
 
   void _cut() {
     final spans = WordCutter.spans(widget.words, gone);
-    if (widget.s.edit('cut_out', {'clip': widget.c.id, 'spans': spans})) {
+    final said = [
+      for (final i in gone)
+        {
+          'start': widget.words[i].start,
+          'end': widget.words[i].end,
+          'text': widget.words[i].text,
+        },
+    ];
+    if (widget.s.edit('cut_out', {
+      'clip': widget.c.id,
+      'spans': spans,
+      'said': said,
+    })) {
       Navigator.pop(context);
     }
   }
