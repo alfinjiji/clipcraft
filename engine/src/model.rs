@@ -443,7 +443,9 @@ pub const MOVING: &[&str] = &[
 ];
 /// Everything, or only voices, or all but voices.
 pub const KEEPS: &[&str] = &["all", "voice", "music"];
-pub const VOICES: &[&str] = &["none", "deep", "high", "robot", "telephone", "hall", "echo"];
+pub const VOICES: &[&str] = &[
+    "none", "clear", "deep", "high", "giant", "tiny", "robot", "alien", "telephone", "megaphone", "underwater", "choir", "hall", "echo",
+];
 pub const REVEALS: &[&str] = &["none", "typewriter", "words", "highlight"];
 pub const KEYFRAMED: &[&str] = &[
     "x", "y", "scale", "rotation", "tilt_x", "tilt_y", "opacity", "volume", "blur", "mask_x", "mask_y", "mask_size", "mask_rotation",
@@ -730,7 +732,8 @@ pub struct Clip {
     /// Beat markers in source time, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beats: Vec<Time>,
-    /// The cameras this moment was filmed with, if there are several. The clip shows one of them.
+    /// The cameras this moment was filmed with, or the takes of a sound, if there are several. The
+    /// clip shows one of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub angles: Vec<Angle>,
     /// Clips with the same one are selected and moved together.
@@ -1092,7 +1095,9 @@ impl Project {
         if c.group.as_ref().is_some_and(|g| !valid_id(g)) {
             return Err("invalid group".into());
         }
-        let known = |a: &Angle| self.assets.get(&a.asset).is_some_and(|a| a.kind == AssetKind::Video) && (-MAX_TIME..=MAX_TIME).contains(&a.shift);
+        // Videos have cameras, sounds have takes.
+        let own = if let Content::Media { asset, .. } = &c.content { self.assets.get(asset).map(|a| a.kind) } else { None };
+        let known = |a: &Angle| self.assets.get(&a.asset).is_some_and(|a| a.kind != AssetKind::Image && Some(a.kind) == own) && (-MAX_TIME..=MAX_TIME).contains(&a.shift);
         let twice = |i: usize| c.angles[..i].iter().any(|a| a.asset == c.angles[i].asset);
         if c.angles.len() > ANGLES || !c.angles.iter().all(known) || (0..c.angles.len()).any(twice) {
             return Err("invalid cameras".into());

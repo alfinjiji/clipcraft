@@ -3282,6 +3282,12 @@ class Section extends StatelessWidget {
         c.props['keep'] as String,
         (v) => _patch({'keep': v}),
       ),
+    Btn(
+      _clear ? 'Speech as it was' : 'Clearer speech',
+      icon: _clear ? 'x' : 'mic',
+      onTap: () =>
+          _patch({'denoise': !_clear, 'voice': _clear ? 'none' : 'clear'}),
+    ),
     _toggle('Remove background noise', 'denoise'),
     Pick(
       'Voice',
@@ -3343,7 +3349,7 @@ class Section extends StatelessWidget {
         icon: 'x',
         onTap: () => s.edit('beats', {'clip': c.id, 'beats': <int>[]}),
       ),
-    if (isSound(s, c)) _replace(),
+    if (isSound(s, c)) ...[_takes(), _replace()],
     if (!isSound(s, c))
       Btn(
         'Move sound to its own track',
@@ -3351,6 +3357,33 @@ class Section extends StatelessWidget {
         onTap: () => s.edit('detach_audio', {'clip': c.id}),
       ),
   ];
+
+  bool get _clear => c.props['denoise'] == true && c.props['voice'] == 'clear';
+
+  /// The same moment recorded several times, one of which plays.
+  Widget _takes() => Builder(
+    builder: (context) => column([
+      if (c.cameras.isNotEmpty) ...[
+        const Label('Takes'),
+        Seg(
+          {for (var i = 0; i < c.cameras.length; i++) i: '${i + 1}'},
+          c.cameras.indexOf(c.media!['asset'] as String),
+          (i) => s.edit('take', {'clip': c.id, 'take': i}),
+        ),
+      ],
+      if (c.cameras.length < 9)
+        Btn(
+          'Record another take',
+          icon: 'mic',
+          onTap: () async {
+            final hush = (s.project!['tracks'] as List).length > 1;
+            if (await s.record(silent: hush, again: c) && context.mounted) {
+              await showRecorder(context, s);
+            }
+          },
+        ),
+    ]),
+  );
 
   /// Cuts by reading instead of listening.
   Widget _words() => ValueListenableBuilder(
@@ -3764,7 +3797,7 @@ class Section extends StatelessWidget {
 
 /// Sections offered for a clip, in order, with their labels.
 Map<String, String> sectionsFor(Session s, Clip c) => {
-  if (c.cameras.isNotEmpty) 'cameras': 'Cameras',
+  if (c.cameras.isNotEmpty && !isSound(s, c)) 'cameras': 'Cameras',
   if (c.text != null) 'style': 'Text',
   if (c.shape != null) 'style': 'Colour',
   if (!isSound(s, c)) 'picture': c.isLayer ? 'Layer' : 'Picture',

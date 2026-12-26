@@ -70,6 +70,8 @@ pub struct Shared {
     pub watched: Mutex<Option<Instant>>,
     pub on_frame: Mutex<Option<Box<dyn Fn() + Send>>>,
     pub bounds: Mutex<Vec<Bounds>>,
+    /// How loud the left and right got since somebody last asked, as bits of numbers.
+    pub loud: [AtomicU32; 2],
     pub errors: Mutex<Vec<String>>,
     pub info: Mutex<String>,
     /// Requested preview short edge; 0 adapts to the machine.
@@ -137,7 +139,12 @@ fn output(shared: Arc<Shared>) -> Option<cpal::Stream> {
                     *a = ((first - (latency.as_secs_f64() * RATE as f64) as i64).max(0), Instant::now());
                 }
                 match c.session.try_lock().as_deref() {
-                    Ok(Some((p, s))) if !c.hush.load(SeqCst) => audio::mix(p, s, first, out),
+                    Ok(Some((p, s))) if !c.hush.load(SeqCst) => {
+                        for (v, to) in audio::mix(p, s, first, out).into_iter().zip(&shared.loud) {
+                            // Bits of numbers from 0 up are in the order of the numbers.
+                            to.fetch_max(v.to_bits(), SeqCst);
+                        }
+                    }
                     _ => out.fill(0.0),
                 }
                 // Short ramp avoids a click when starting mid-wave.
@@ -174,6 +181,7 @@ impl Player {
             watched: Default::default(),
             on_frame: Default::default(),
             bounds: Default::default(),
+            loud: Default::default(),
             errors: Default::default(),
             info: Default::default(),
             quality: AtomicU32::new(0),

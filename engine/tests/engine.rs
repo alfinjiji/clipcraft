@@ -364,10 +364,19 @@ fn whole_journey() {
     };
     shown(0);
     app.call(json!({ "cmd": "play" }));
-    std::thread::sleep(Duration::from_millis(1500));
+    // How soon a sound device starts is up to the system; from then on it has to keep time.
+    let now = || (Instant::now(), seconds(app.call(json!({ "cmd": "poll" }))["t"].as_i64().unwrap()));
+    let pressed = Instant::now();
+    while now().1 < 1.1 {
+        assert!(pressed.elapsed() < Duration::from_secs(2), "playback does not start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let from = now();
+    std::thread::sleep(Duration::from_millis(1400));
+    let to = now();
+    let (real, played) = ((to.0 - from.0).as_secs_f64(), to.1 - from.1);
+    assert!((real - played).abs() < 0.1, "{played} s in {real} s");
     let s = app.call(json!({ "cmd": "poll" }));
-    let t = seconds(s["t"].as_i64().unwrap());
-    assert!((2.3..2.7).contains(&t), "{t}");
     assert_eq!(s["errors"], json!([]));
     shown(5); // Counted from the start of playback.
     app.call(json!({ "cmd": "pause" }));

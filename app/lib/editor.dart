@@ -278,6 +278,38 @@ class _EditorPageState extends State<EditorPage>
     ),
   );
 
+  /// How loud the film is while it plays, and whether it was more than can be played.
+  Widget _meter() => ValueListenableBuilder(
+    valueListenable: s.tooLoud,
+    builder: (_, over, _) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          label: 'Loudness',
+          child: CustomPaint(
+            size: const Size(72, 8),
+            painter: LoudPainter(s.loud),
+          ),
+        ),
+        if (over)
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: Tooltip(
+              message: 'Some of it is louder than can be played, and is squeezed. Lower the volume of a clip.',
+              triggerMode: TooltipTriggerMode.tap,
+              child: Text(
+                'Too loud',
+                style: small.copyWith(
+                  color: C.danger,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
   Widget _play({double size = 40}) => ValueListenableBuilder(
     valueListenable: s.playing,
     builder: (context, on, _) => Container(
@@ -317,7 +349,13 @@ class _EditorPageState extends State<EditorPage>
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Row(
               children: [
-                Expanded(child: _clock()),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [_clock(), const SizedBox(height: 4), _meter()],
+                  ),
+                ),
                 IconBtn('prev', 'To the start', onTap: () => s.seek(0)),
                 _play(),
                 IconBtn('next', 'To the end', onTap: () => s.seek(s.duration)),
@@ -720,7 +758,13 @@ class _EditorPageState extends State<EditorPage>
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [
-                  Expanded(child: _clock()),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [_clock(), const SizedBox(height: 4), _meter()],
+                    ),
+                  ),
                   ValueListenableBuilder(
                     valueListenable: s.playing,
                     builder: (context, on, _) => IconBtn(
@@ -964,4 +1008,55 @@ class PreviewNote extends StatelessWidget {
       );
     },
   );
+}
+
+/// Two bars, from silence to as loud as can be; the last part is red.
+class LoudPainter extends CustomPainter {
+  LoudPainter(this.loud) : super(repaint: loud);
+  final ValueNotifier<(double, double)> loud;
+  double _left = 0, _right = 0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Falls slowly, so that short peaks can be seen.
+    _left = math.max(
+      _at(loud.value.$1),
+      loud.value == (0.0, 0.0) ? 0 : _left - .12,
+    );
+    _right = math.max(
+      _at(loud.value.$2),
+      loud.value == (0.0, 0.0) ? 0 : _right - .12,
+    );
+    final h = (size.height - 2) / 2;
+    for (final (y, v) in [(0.0, _left), (h + 2, _right)]) {
+      final bar = RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, y, size.width, h),
+        const Radius.circular(1.5),
+      );
+      canvas.drawRRect(bar, Paint()..color = C.raised);
+      canvas.save();
+      canvas.clipRRect(bar);
+      for (final (from, to, color) in [
+        (0.0, .8, C.accent),
+        (.8, 1.0, C.danger),
+      ]) {
+        final end = math.min(v, to);
+        if (end > from) {
+          canvas.drawRect(
+            Rect.fromLTRB(from * size.width, y, end * size.width, y + h),
+            Paint()..color = color,
+          );
+        }
+      }
+      canvas.restore();
+    }
+  }
+
+  /// Hearing is even in decibels: 48 below full is the left end, full is at 0.8.
+  static double _at(double v) => v <= 0
+      ? 0
+      : ((20 * math.log(v) / math.ln10 + 48) / 48 * .8).clamp(0.0, 1.0);
+
+  @override
+  bool shouldRepaint(LoudPainter old) => old.loud != loud;
 }

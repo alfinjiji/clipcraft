@@ -114,7 +114,8 @@ enum Command {
     AddLanguage { path: String },
     RemoveLanguage { language: String },
     /// Starts the microphone and, if there is something to play, playback.
-    Record { silent: bool },
+    /// `again` is the sound clip it is another take of.
+    Record { silent: bool, #[serde(default)] again: Option<String> },
     StopRecording { #[serde(default)] discard: bool },
 }
 
@@ -158,6 +159,8 @@ struct Inner {
     /// Music that is being composed to be tried out.
     wanted: Option<String>,
     transcript: Option<Arc<Transcript>>,
+    /// The clip that the running recording is another take of.
+    again: Option<String>,
     /// The recording of the screen.
     screen: Option<crate::screen::Capture>,
     /// The project file being written or read: how to end it, and how far it is.
@@ -632,6 +635,7 @@ impl Engine {
                     "t": self.player.position(), "playing": self.player.playing(),
                     "events": std::mem::take(&mut *self.events.lock().unwrap()),
                     "bounds": *s.bounds.lock().unwrap(), "errors": *s.errors.lock().unwrap(),
+                    "loud": s.loud.each_ref().map(|v| f32::from_bits(v.swap(0, SeqCst))),
                     "short": s.short.load(SeqCst), "shown": s.shown.load(SeqCst),
                     "dropped": s.dropped.load(SeqCst), "render_us": s.render_us.load(SeqCst),
                     "packing": inner.packing.as_ref().map(|p| p.1),
@@ -1260,19 +1264,27 @@ impl Engine {
                 }
                 Value::Null
             }
-            Command::Record { silent } => {
+            Command::Record { silent, again } => {
                 let mut slot = self.recorder.lock().unwrap();
                 if slot.is_some() || inner.export.is_some() {
                     return Err("finish what is running first".into());
                 }
-                let film = inner.editor.as_ref().ok_or(none)?.project.duration() > 0;
+                let p = &inner.editor.as_ref().ok_or(none)?.project;
+                let film = p.duration() > 0;
+                let from = match &again {
+                    Some(id) => Some(p.clip(id).ok_or("that clip no longer exists")?.start),
+                    None => None,
+                };
                 self.player.pause();
+                if let Some(t) = from {
+                    self.player.seek(t);
+                }
                 // `media` is where unused files are cleared out; see Store::tidy.
                 let dir = self.data.join("media").join(new_id());
                 std::fs::create_dir_all(&dir).map_err(|e| format!("cannot save a recording: {e}"))?;
                 let r = Recording::start(dir.join("Voice.wav"), self.player.shared.clone(), film);
                 match r {
-                    Ok(r) => *slot = Some(r),
+                    Ok(r) => (*slot, inner.again) = (Some(r), again),
                     Err(e) => {
                         let _ = std::fs::remove_dir_all(dir);
                         return Err(e);
@@ -1317,6 +1329,7 @@ impl Engine {
                 self.player.hush(false);
                 let path = r.path.clone();
                 let result = r.stop();
+                let again = inner.again.take();
                 let ed = inner.editor.as_mut().ok_or(none)?;
                 let made = result.and_then(|at| {
                     if discard {
@@ -1326,7 +1339,12 @@ impl Engine {
                     let n = ed.project.assets.values().filter(|a| a.name.starts_with("Voice ")).count();
                     a.name = format!("Voice {}", n + 1);
                     ed.add_asset(a.clone());
-                    let select = ed.apply(Edit::AddMedia { asset: a.id.clone(), at, overlay: false }, "")?;
+                    // If the first was deleted meanwhile, this one stands alone.
+                    let edit = match again.filter(|id| ed.project.clip(id).is_some()) {
+                        Some(clip) => Edit::AddTake { clip, asset: a.id.clone(), at },
+                        None => Edit::AddMedia { asset: a.id.clone(), at, overlay: false },
+                    };
+                    let select = ed.apply(edit, "")?;
                     self.changed(ed);
                     self.analyse(a);
                     Ok(Some(Self::state(ed, select)))

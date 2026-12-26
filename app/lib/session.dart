@@ -307,6 +307,12 @@ class Session extends ChangeNotifier {
   /// Seconds recorded and loudness 0..1 while the microphone is on.
   final recording = ValueNotifier<(double, double)?>(null);
 
+  /// How loud the left and right are now; above 1 is more than can be played.
+  final loud = ValueNotifier<(double, double)>((0, 0));
+
+  /// Whether anything was too loud since playback began or this was looked at.
+  final tooLoud = ValueNotifier(false);
+
   /// Whether better sound is still being worked out for the preview.
   final preparing = ValueNotifier<bool>(false);
   final findingBeats = ValueNotifier<bool>(false);
@@ -877,12 +883,14 @@ class Session extends ChangeNotifier {
   }
 
   void togglePlay() {
+    if (!playing.value) tooLoud.value = false;
     run(playing.value ? 'pause' : 'play');
     poll();
   }
 
-  /// Starts a voice-over at the playhead. [silent] mutes the film meanwhile.
-  Future<bool> record({required bool silent}) async {
+  /// Starts a voice-over at the playhead, or another take of [again]. [silent] mutes the film
+  /// meanwhile.
+  Future<bool> record({required bool silent, Clip? again}) async {
     try {
       if (!await allowMicrophone()) {
         say('Allow the microphone for ClipCraft in the phone settings first');
@@ -894,7 +902,7 @@ class Session extends ChangeNotifier {
     }
     if (project == null || recording.value != null) return false;
     try {
-      engine.call('record', {'silent': silent});
+      engine.call('record', {'silent': silent, 'again': again?.id});
     } on EngineError catch (e) {
       say(_sentence(e.message));
       return false;
@@ -1455,6 +1463,13 @@ class Session extends ChangeNotifier {
       trial.value = s['trial'];
       studying.value = (s['studying'] as num?)?.toDouble();
       transcribing.value = (s['transcribing'] as num?)?.toDouble();
+      if (playing.value) {
+        final now = [for (final v in s['loud'] as List) (v as num).toDouble()];
+        loud.value = (now[0], now[1]);
+        if (math.max(now[0], now[1]) > 1) tooLoud.value = true;
+      } else if (loud.value != (0.0, 0.0)) {
+        loud.value = (0, 0);
+      }
       if (s['screen'] case [final num at, final bool ended]
           when screen.value != null) {
         screen.value = at.toDouble();

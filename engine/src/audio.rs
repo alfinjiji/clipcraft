@@ -62,8 +62,9 @@ impl Tone {
     }
 }
 
-/// Adds nothing outside clips: `out` is interleaved stereo, overwritten.
-pub fn mix(p: &Project, sounds: &Bank, first: i64, out: &mut [f32]) {
+/// Adds nothing outside clips: `out` is interleaved stereo, overwritten. Answers how loud the left
+/// and right got; above 1 the sound had to be squeezed.
+pub fn mix(p: &Project, sounds: &Bank, first: i64, out: &mut [f32]) -> [f32; 2] {
     out.fill(0.0);
     if p.tracks.iter().flat_map(|t| &t.clips).any(|c| matches!(c.content, Content::Film { .. })) {
         for (i, part) in out.chunks_mut(LONGEST * 2).enumerate() {
@@ -72,7 +73,14 @@ pub fn mix(p: &Project, sounds: &Bank, first: i64, out: &mut [f32]) {
     } else {
         add(&p.tracks, sounds, first, out);
     }
-    out.iter_mut().for_each(|s| *s = limit(*s));
+    let mut peak = [0f32; 2];
+    for s in out.chunks_exact_mut(2) {
+        for (v, m) in s.iter_mut().zip(&mut peak) {
+            *m = m.max(v.abs());
+            *v = limit(*v);
+        }
+    }
+    peak
 }
 
 fn add(tracks: &[Track], sounds: &Bank, first: i64, out: &mut [f32]) {
@@ -347,8 +355,13 @@ mod tests {
         mix(&e.project, &s, RATE as i64 * 2 + 10, &mut b);
         assert!(b[0] > b[2], "reversed ramp must fall");
         let track = e.project.tracks[1].id.clone();
-        go(&mut e, json!({"op":"track_flags","track":track,"muted":true}));
+        go(&mut e, json!({"op":"track_flags","track":track.clone(),"muted":true}));
         assert_eq!(probe(&e, RATE as i64 * 2, &mut b), 0.0);
+        go(&mut e, json!({"op":"track_flags","track":track,"muted":false}));
+        let one = mix(&e.project, &s, RATE as i64 * 2, &mut b);
+        go(&mut e, json!({"op":"props","clip":id,"patch":{"volume":2.0}}));
+        let two = mix(&e.project, &s, RATE as i64 * 2, &mut b);
+        assert!(one[1] > 0.1 && (two[1] - one[1] * 2.0).abs() < 1e-3, "{one:?} {two:?}");
         assert!(limit(50.0) <= 1.0 && limit(-50.0) >= -1.0 && limit(0.5) == 0.5);
     }
 }
