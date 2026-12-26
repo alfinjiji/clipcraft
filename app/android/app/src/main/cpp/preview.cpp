@@ -1,4 +1,5 @@
-// Copies engine frames into the surface behind a Flutter texture.
+// Gives the engine the surface behind a Flutter texture to draw into. Where that does not work,
+// copies the engine's frames there.
 #include <android/native_window_jni.h>
 #include <jni.h>
 
@@ -11,6 +12,8 @@ void cc_android_init(void* vm, void* context);
 void cc_on_frame(void (*callback)(void*), void* user);
 const void* cc_frame(const uint8_t** data, uint32_t* width, uint32_t* height);
 void cc_frame_release(const void* frame);
+bool cc_window(ANativeWindow* window, uint32_t width, uint32_t height);
+bool cc_straight();
 }
 
 namespace {
@@ -39,7 +42,7 @@ void draw() {
     std::lock_guard<std::mutex> hold(lock);
     if (window == nullptr || w != surface_w || h != surface_h) {
       resize = true;
-    } else {
+    } else if (!cc_straight()) {
       ANativeWindow_Buffer out;
       if (ANativeWindow_lock(window, &out, nullptr) == 0) {
         auto* to = static_cast<uint8_t*>(out.bits);
@@ -78,13 +81,16 @@ extern "C" JNIEXPORT void JNICALL
 Java_dev_clipcraft_clipcraft_Native_setSurface(JNIEnv* env, jclass, jobject surface, jint w, jint h) {
   {
     std::lock_guard<std::mutex> hold(lock);
-    if (window != nullptr) ANativeWindow_release(window);
+    ANativeWindow* old = window;
     window = surface == nullptr ? nullptr : ANativeWindow_fromSurface(env, surface);
     surface_w = w;
     surface_h = h;
     if (window != nullptr) {
       ANativeWindow_setBuffersGeometry(window, w, h, WINDOW_FORMAT_RGBA_8888);
     }
+    // Returns when the engine has let go of the old one.
+    cc_window(window, w, h);
+    if (old != nullptr) ANativeWindow_release(old);
   }
   if (surface != nullptr) draw();
 }

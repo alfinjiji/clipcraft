@@ -598,6 +598,11 @@ fn mask_alpha(uv: vec2f) -> f32 {
 struct Blur { step: vec4f }  // texel step x, y
 @group(0) @binding(0) var<uniform> b: Blur;
 
+// As it is, for a window of the system.
+@fragment fn fs_show(in: Vs) -> @location(0) vec4f {
+  return vec4f(textureSampleLevel(src, smp, in.uv, 0.0).rgb, 1.0);
+}
+
 @fragment fn fs_blur(in: Vs) -> @location(0) vec4f {
   var sum = vec4f(0.0);
   var w = 0.0;

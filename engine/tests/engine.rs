@@ -1803,3 +1803,52 @@ fn colours_are_improved_and_matched_and_a_draft_is_cut() {
     assert_eq!(app.wait("made", 1)[0]["cancelled"], true);
     assert!(app.raw(json!({ "cmd": "draft", "name": "x", "width": 1080, "height": 1920, "fps": 30, "paths": [], "length": FLICKS })).get("error").is_some());
 }
+
+#[test]
+fn hardware_that_gives_up_is_replaced_without_a_trace() {
+    use clipcraft_engine::hard::{Pass, Way};
+    let whole = media().join("bars.mp4");
+    let broken = std::env::temp_dir().join(format!("clipcraft-{}.mp4", new_id()));
+    let mut b = std::fs::read(&whole).unwrap();
+    // The size of a piece in the middle makes no sense.
+    let mid = b.len() / 2;
+    let long = b.len() / 10;
+    b[mid..mid + long].fill(0xff);
+    std::fs::write(&broken, b).unwrap();
+    // Any other decoder stands in for a chip: it is asked by name, and may not stumble.
+    let chip = |p: &Path| VideoDecoder::open(p.to_str().unwrap(), 320, 180).unwrap().harden(Way::Name("h264"), Pass::take().unwrap()).unwrap();
+    let plain = |p: &Path| VideoDecoder::open(p.to_str().unwrap(), 320, 180).unwrap();
+    for (file, lost) in [(&whole, false), (&broken, true)] {
+        let (mut a, mut b) = (chip(file), plain(file));
+        assert!(a.is_hard());
+        let (mut n, mut other) = (0, 0);
+        while let Some((t, i)) = b.step().unwrap() {
+            let (u, j) = a.step().unwrap().expect("fewer frames");
+            assert_eq!(t, u);
+            other += (i.data != j.data) as u32;
+            n += 1;
+        }
+        assert!(a.step().unwrap().is_none() && n > 60, "{n}");
+        assert_eq!(a.is_hard(), !lost);
+        // Going back to look for whole pictures may leave a few damaged ones different.
+        assert!(other <= if lost { 60 } else { 0 }, "{other} of {n} differ");
+        // Jumping about, as when scrubbing.
+        let (mut a, mut b) = (chip(file), plain(file));
+        for i in [90, 5, 70, 71, 69, 119, 0, 60] {
+            let t = i * FLICKS / 30;
+            let (x, y) = (a.frame_at(t).unwrap(), b.frame_at(t).unwrap());
+            assert!(lost || x.data == y.data, "frame {i}");
+        }
+    }
+    let _ = std::fs::remove_file(broken);
+    // Whatever this machine has, asking for it never fails, and gives the same pictures.
+    let flag = std::env::temp_dir().join(format!("clipcraft-{}.try", new_id()));
+    clipcraft_engine::hard::allow(true, flag.clone());
+    let p = whole.to_str().unwrap();
+    let mut a = clipcraft_engine::hard::decoder(p, (1280, 720), false).unwrap();
+    let mut b = VideoDecoder::open(p, 1280, 720).unwrap();
+    let list = |d: &mut VideoDecoder| (0..40).map(|_| d.step().unwrap().unwrap()).map(|(t, i)| (t, Arc::new(i))).collect::<Vec<_>>();
+    println!("decoded by hardware here: {}, {:?}", a.is_hard(), clipcraft_engine::hard::works());
+    assert!(clipcraft_engine::hard::alike(&list(&mut a), &list(&mut b)));
+    assert!(!flag.exists());
+}

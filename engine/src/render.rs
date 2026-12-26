@@ -218,7 +218,51 @@ impl Drop for Renderer {
     }
 }
 
+/// A window of the system that finished pictures go to without leaving the graphics memory.
+/// Whoever sets it sees to it that the window lives until this is dropped.
+pub struct Screen {
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    window: std::ptr::NonNull<std::ffi::c_void>,
+    pub size: (u32, u32),
+    /// The surface on it, and the renderer that made it.
+    made: Option<(u64, wgpu::Surface<'static>)>,
+    pub failed: bool,
+}
+// SAFETY: windows are counted objects that any thread may use; a lock keeps it to one at a time.
+unsafe impl Send for Screen {}
+
+impl Screen {
+    pub fn new(window: std::ptr::NonNull<std::ffi::c_void>, size: (u32, u32)) -> Self {
+        Screen { window, size, made: None, failed: false }
+    }
+    /// Lets go of the window, so that others can draw into it.
+    pub fn rest(&mut self) {
+        self.made = None;
+    }
+    pub fn give_up(&mut self) {
+        (self.made, self.failed) = (None, true);
+    }
+    /// What the graphics library calls this window.
+    fn target(&self) -> Option<wgpu::SurfaceTargetUnsafe> {
+        #[cfg(target_os = "android")]
+        return Some(wgpu::SurfaceTargetUnsafe::RawHandle {
+            raw_display_handle: Some(wgpu::rwh::AndroidDisplayHandle::new().into()),
+            raw_window_handle: wgpu::rwh::AndroidNdkWindowHandle::new(self.window).into(),
+        });
+        #[cfg(not(target_os = "android"))]
+        None
+    }
+}
+
 pub struct Painter {
+    instance: wgpu::Instance,
+    chosen: wgpu::Adapter,
+    /// Tells renderers apart: surfaces belong to the one that made them.
+    number: u64,
+    /// Draws the finished picture into a window.
+    show: wgpu::RenderPipeline,
+    /// Which target has the finished picture.
+    done: usize,
     device: wgpu::Device,
     queue: wgpu::Queue,
     pub adapter: String,
@@ -387,7 +431,7 @@ impl Renderer {
         let layout2 = bgl(&[tex(2)]);
         let layout4 = bgl(&[tex(2), tex(3), tex(4)]);
         let layout_layer = bgl(&[tex(2), tex(5), tex(6), tex(7), tex(8), tex(9), tex(10), tex(11), tex(12), tex(13)]);
-        let pipe = |entry: &str, l: &wgpu::BindGroupLayout| {
+        let pipe_to = |entry: &str, l: &wgpu::BindGroupLayout, format: wgpu::TextureFormat| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
                 bind_group_layouts: &[Some(l)],
@@ -415,12 +459,17 @@ impl Renderer {
                 cache: None,
             })
         };
+        let pipe = |entry: &str, l: &wgpu::BindGroupLayout| pipe_to(entry, l, format);
+        static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             ..Default::default()
         });
         Ok(Renderer(ManuallyDrop::new(Painter {
+            show: pipe_to("fs_show", &layout2, FORMAT),
+            number: NUMBER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
+            done: 0,
             layer: pipe("fs_layer", &layout_layer),
             behind: pipe("fs_behind", &layout_layer),
             blur: pipe("fs_blur", &layout2),
@@ -429,6 +478,7 @@ impl Renderer {
             screen: screen || !deep,
             adapter: format!("{} ({:?})", info.name, info.backend),
             software: info.device_type == wgpu::DeviceType::Cpu,
+            chosen: adapter, instance,
             device, queue, sampler, layout2, layout4, layout_layer,
             raster: Raster::default(),
             uploads: HashMap::new(),
@@ -446,6 +496,12 @@ impl Renderer {
 }
 
 impl Painter {
+    /// Lets go of pictures that can be made or read again.
+    pub fn forget(&mut self) {
+        self.uploads.clear();
+        self.raster = Raster::default();
+    }
+
     fn resize(&mut self, w: u32, h: u32) -> Res<()> {
         if w > self.max_side || h > self.max_side {
             return Err(format!("this graphics card is limited to {} pixels per side", self.max_side));
@@ -879,6 +935,12 @@ impl Painter {
     /// Renders the project at `t`. `step` is the distance to the expected next frame
     /// (0 when scrubbing). Clips that cannot be read are skipped and reported.
     pub fn render(&mut self, p: &Project, t: Time, size: (u32, u32), pool: &mut FramePool, step: Time) -> Res<(Frame, Vec<String>)> {
+        let errors = self.paint(p, t, size, pool, step)?;
+        Ok((self.read()?, errors))
+    }
+
+    /// The same, but the picture stays in the graphics memory, for `read` or `show`.
+    pub fn paint(&mut self, p: &Project, t: Time, size: (u32, u32), pool: &mut FramePool, step: Time) -> Res<Vec<String>> {
         let turn = Turn::take(self.software);
         self.resize(size.0, size.1)?;
         drop(turn);
@@ -895,7 +957,60 @@ impl Painter {
             self.pass(&mut enc, last, 1 - acc, &[0; 16], &[(2, &self.targets[acc])]);
             acc = 1 - acc;
         }
-        let (buf, row) = self.out.as_ref().unwrap();
+        self.queue.submit([enc.finish()]);
+        self.done = acc;
+        let tick = self.tick;
+        self.uploads.retain(|_, u| u.used + 30 > tick);
+        Ok(errors)
+    }
+
+    /// Shows what was painted in a window of the system.
+    pub fn show(&mut self, screen: &mut Screen) -> Res<()> {
+        let bad = |e: &str| format!("cannot draw into the window: {e}");
+        if screen.made.as_ref().is_none_or(|m| m.0 != self.number) {
+            screen.made = None;
+            let target = screen.target().ok_or(bad("not on this system"))?;
+            // SAFETY: the window outlives `screen`, see there.
+            let surface = unsafe { self.instance.create_surface_unsafe(target) }.map_err(|e| bad(&e.to_string()))?;
+            let can = surface.get_capabilities(&self.chosen);
+            if !can.formats.contains(&FORMAT) || !can.usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT) {
+                return Err(bad("unsupported"));
+            }
+            let mut config = surface.get_default_config(&self.chosen, screen.size.0, screen.size.1).ok_or(bad("unsupported"))?;
+            config.format = FORMAT;
+            // Never wait for the screen: the clock says when a picture is due.
+            if can.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+                config.present_mode = wgpu::PresentMode::Mailbox;
+            }
+            let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+            surface.configure(&self.device, &config);
+            if let Some(e) = pollster::block_on(scope.pop()) {
+                return Err(bad(&e.to_string()));
+            }
+            screen.made = Some((self.number, surface));
+        }
+        use wgpu::CurrentSurfaceTexture as Got;
+        let picture = match screen.made.as_ref().unwrap().1.get_current_texture() {
+            Got::Success(t) | Got::Suboptimal(t) => t,
+            // Nobody is looking right now.
+            Got::Timeout | Got::Occluded => return Ok(()),
+            _ => return Err(bad("it was lost")),
+        };
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.pass_to(&mut enc, &self.show, &picture.texture.create_view(&Default::default()), &[0; 16], &[(2, &self.targets[self.done])]);
+        self.queue.submit([enc.finish()]);
+        self.queue.present(picture);
+        // So that it is known how long pictures take, and they do not pile up.
+        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| bad(&e.to_string()))?;
+        Ok(())
+    }
+
+    /// The painted picture, in ordinary memory.
+    pub fn read(&mut self) -> Res<Frame> {
+        let _turn = Turn::take(self.software);
+        let (size, acc) = (self.size, self.done);
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let (buf, row) = self.out.as_ref().ok_or("nothing was drawn")?;
         enc.copy_texture_to_buffer(
             self.output[acc].as_image_copy(),
             wgpu::TexelCopyBufferInfo {
@@ -923,9 +1038,7 @@ impl Painter {
             }
         }
         buf.unmap();
-        let tick = self.tick;
-        self.uploads.retain(|_, u| u.used + 30 > tick);
-        Ok((Frame { width: size.0, height: size.1, data }, errors))
+        Ok(Frame { width: size.0, height: size.1, data })
     }
 }
 

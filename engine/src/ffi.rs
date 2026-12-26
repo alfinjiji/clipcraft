@@ -125,3 +125,27 @@ pub unsafe extern "C" fn cc_screen(data: *const u8, width: u32, height: u32, str
         }));
     });
 }
+
+/// Sets the window that the preview is drawn into straight from the graphics memory, or null for
+/// none. When this returns, the one before is no longer used. False if frames have to be copied.
+/// # Safety
+/// `window` must be an `ANativeWindow` that lives until another one is set.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cc_window(window: *mut c_void, width: u32, height: u32) -> bool {
+    let Some(e) = ENGINE.get() else { return false };
+    let made = std::ptr::NonNull::new(window).map(|w| crate::render::Screen::new(w, (width, height)));
+    let there = made.is_some();
+    *e.player.shared.screen.lock().unwrap_or_else(|e| e.into_inner()) = made;
+    if there {
+        e.player.refresh();
+    }
+    there
+}
+
+/// Whether frames go straight into the window now.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "C" fn cc_straight() -> bool {
+    crate::hard::on() && ENGINE.get().is_some_and(|e| e.player.shared.screen.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|s| !s.failed))
+}

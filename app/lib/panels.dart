@@ -3920,4 +3920,19 @@ List<Widget> previewSettings(Session s) => [
     ),
   ),
   const Empty('Exports always use the originals at full quality.'),
+  ValueListenableBuilder(
+    valueListenable: s.hard,
+    builder: (_, on, _) => toggle(
+      Platform.isAndroid
+          ? 'Decode and show videos with the phone’s video chip'
+          : 'Decode videos with the graphics chip',
+      on,
+      s.setHard,
+    ),
+  ),
+  Empty(
+    s.hardWorks == false
+        ? 'Tried on your videos: this device decodes them without it.'
+        : 'Faster and cooler with large videos. Turns itself off if it causes trouble.',
+  ),
 ];

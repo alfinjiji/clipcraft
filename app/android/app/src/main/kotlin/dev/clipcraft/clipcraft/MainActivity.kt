@@ -11,6 +11,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.speech.tts.TextToSpeech
@@ -36,8 +37,10 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "clipcraft/preview")
-            .setMethodCallHandler { call, result ->
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "clipcraft/preview")
+        runner = channel
+        power().addThermalStatusListener(mainExecutor, heat)
+        channel.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "attach" -> result.success(Native.attach(flutterEngine.renderer))
                     "paths" -> result.success(listOf(filesDir.path, cacheDir.path))
@@ -81,7 +84,28 @@ class MainActivity : FlutterActivity() {
             }
     }
 
+    private var runner: MethodChannel? = null
+
+    private fun power() = getSystemService(PowerManager::class.java)
+
+    /** Before the phone slows everything down, the preview gets lighter. */
+    private val heat = PowerManager.OnThermalStatusChangedListener { status ->
+        val level = when {
+            status >= PowerManager.THERMAL_STATUS_SEVERE -> 2
+            status >= PowerManager.THERMAL_STATUS_MODERATE -> 1
+            else -> 0
+        }
+        runner?.invokeMethod("heat", level)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        runner?.invokeMethod("memory", null)
+    }
+
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        power().removeThermalStatusListener(heat)
+        runner = null
         Native.detach()
         super.cleanUpFlutterEngine(flutterEngine)
     }

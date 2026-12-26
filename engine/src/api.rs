@@ -33,7 +33,9 @@ enum Command {
     UseTemplate { id: String, name: String, paths: Vec<String> },
     SaveTemplate { name: String },
     DeleteTemplate { id: String },
-    Settings { #[serde(default)] quality: Option<u32>, #[serde(default)] proxies: Option<bool> },
+    Settings { #[serde(default)] quality: Option<u32>, #[serde(default)] proxies: Option<bool>, #[serde(default)] hard: Option<bool> },
+    /// What the system says about heat, 0 to 2, and whether it wants memory back.
+    Strain { #[serde(default)] heat: Option<u8>, #[serde(default)] memory: bool },
     Storage,
     ClearCache,
     State,
@@ -171,10 +173,12 @@ struct Prefs {
     /// Preview short edge, 0 to adapt.
     quality: u32,
     proxies: bool,
+    /// Let the graphics chip decode videos.
+    hard: bool,
 }
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { quality: 0, proxies: true }
+        Prefs { quality: 0, proxies: true, hard: true }
     }
 }
 
@@ -192,7 +196,12 @@ impl Engine {
         let shelves = Arc::new(Shelves::new(&data)?);
         // Read once now, so that drawing never waits for a file.
         crate::lut::list(&data.join("looks"));
-        let prefs: Prefs = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut prefs: Prefs = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if crate::hard::allow(prefs.hard, data.join("hard.try")) && prefs.hard {
+            // The app ended while the graphics chip was being tried: do without it from now on.
+            prefs.hard = false;
+            let _ = std::fs::write(data.join("settings.json"), json!(prefs).to_string());
+        }
         let sounds = Sounds::default();
         let studies = Studies::default();
         let events: Events = Default::default();
@@ -290,7 +299,7 @@ impl Engine {
     fn make_light(&self) {
         let busy = |id: &str| {
             let i = self.inner.lock().unwrap();
-            !i.prefs.proxies || i.export.is_some() || i.editor.as_ref().is_none_or(|e| e.project.id != id)
+            !i.prefs.proxies || crate::strain::hot() || i.export.is_some() || i.editor.as_ref().is_none_or(|e| e.project.id != id)
         };
         let Some(p) = self.open_project() else { return };
         for a in p.assets.values().filter(|a| crate::proxy::wanted(a) && Path::new(&a.path).is_file()) {
@@ -494,18 +503,35 @@ impl Engine {
                 self.shelves.templates.delete(&id)?;
                 Value::Null
             }
-            Command::Settings { quality, proxies } => {
+            Command::Settings { quality, proxies, hard } => {
                 let mut p = inner.prefs.clone();
                 p.quality = quality.unwrap_or(p.quality);
                 p.proxies = proxies.unwrap_or(p.proxies);
+                p.hard = hard.unwrap_or(p.hard);
                 if p.quality != 0 && !(120..=2160).contains(&p.quality) {
                     return Err("unsupported preview quality".into());
                 }
-                if quality.is_some() || proxies.is_some() {
+                if quality.is_some() || proxies.is_some() || hard.is_some() {
                     std::fs::write(self.data.join("settings.json"), json!(p).to_string()).map_err(|e| format!("cannot save the settings: {e}"))?;
                     self.set_prefs(&mut inner, p.clone());
+                    if let Some(on) = hard {
+                        crate::hard::choose(on);
+                    }
                 }
-                json!(p)
+                let mut v = json!(p);
+                v["hard_works"] = json!(crate::hard::works());
+                v
+            }
+            Command::Strain { heat, memory } => {
+                if let Some(h) = heat {
+                    crate::strain::heat(h);
+                    let _ = self.lighten.send(());
+                }
+                if memory {
+                    crate::strain::give_back();
+                }
+                self.player.refresh();
+                Value::Null
             }
             Command::Storage => json!({ "cache": size(&self.cache), "media": size(&self.data.join("media")) }),
             Command::ClearCache => {
@@ -621,6 +647,7 @@ impl Engine {
                 Value::Null
             }
             Command::Scopes => {
+                *self.player.shared.watched.lock().unwrap() = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
                 let f = self.player.shared.frame.lock().unwrap().clone();
                 f.map_or(Value::Null, |f| json!(crate::scopes::measure(&f.data, f.width, f.height)))
             }

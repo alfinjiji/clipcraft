@@ -232,6 +232,10 @@ class Session extends ChangeNotifier {
     final chosen = engine.call('settings') as Map;
     previewQuality = ValueNotifier(chosen['quality']);
     lightCopies = ValueNotifier(chosen['proxies']);
+    hard = ValueNotifier(chosen['hard']);
+    onStrain(({heat, memory = false}) {
+      run('strain', {'heat': heat, 'memory': memory}, true);
+    });
     _readLooks();
     _timer = Timer.periodic(const Duration(milliseconds: 120), (_) => poll());
     screenRecorder(options['screen'] == true).then((by) {
@@ -259,6 +263,10 @@ class Session extends ChangeNotifier {
   /// Settings, kept by the engine.
   late final ValueNotifier<int> previewQuality;
   late final ValueNotifier<bool> lightCopies;
+
+  /// Whether the graphics chip may decode videos, and whether it could, if that is known.
+  late final ValueNotifier<bool> hard;
+  bool? get hardWorks => (run('settings') as Map?)?['hard_works'];
   final exportPhase = ValueNotifier(ExportPhase.idle);
   final exportProgress = ValueNotifier<double>(0);
   String exportNote = '';
@@ -1413,6 +1421,10 @@ class Session extends ChangeNotifier {
 
   void setLightCopies(bool on) {
     if (run('settings', {'proxies': on}) != null) lightCopies.value = on;
+  }
+
+  void setHard(bool on) {
+    if (run('settings', {'hard': on}) != null) hard.value = on;
   }
 
   void useTemplate(String id, String name, List<String> paths) {

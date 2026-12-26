@@ -3,6 +3,7 @@
 //! allowed and dimensions are bounded before any buffer is allocated.
 
 use crate::model::*;
+use crate::{hard, strain};
 use crate::sound::{Bank, clean_name, part_name, stretched, warp_key};
 use ffmpeg_next as ff;
 use ff::ffi;
@@ -196,11 +197,30 @@ pub struct VideoDecoder {
     coming: Option<(Time, Arc<Image>)>,
     /// Recent frames kept while stepping backwards.
     back: VecDeque<(Time, Arc<Image>)>,
+    /// Set while the graphics chip decodes.
+    hard: Option<(hard::Way, hard::Pass)>,
+    /// A packet that the hardware had no room for.
+    waiting: Option<ff::Packet>,
+    /// When the last frame that came out began.
+    at: Option<Time>,
 }
+
+/// Said when the hardware gave up. Software goes on from there.
+const LOST: &str = "the graphics chip gave up";
 
 /// Timestamps in millisecond containers are rounded; accept frames this much early.
 pub const SLOP: Time = FLICKS / 1000;
 const BACK_BYTES: usize = 128 << 20;
+
+fn soft(parameters: ff::codec::Parameters, base: ff::Rational) -> Res<ff::decoder::Video> {
+    let mut ctx = ff::codec::context::Context::from_parameters(parameters).map_err(err("decoder"))?;
+    ctx.set_threading(ff::codec::threading::Config { kind: ff::codec::threading::Type::Frame, count: 0 });
+    unsafe {
+        (*ctx.as_mut_ptr()).max_pixels = MAX_SIDE as i64 * MAX_SIDE as i64;
+        (*ctx.as_mut_ptr()).pkt_timebase = base.into();
+    }
+    ctx.decoder().video().map_err(err("this video format cannot be decoded"))
+}
 
 impl VideoDecoder {
     pub fn open(path: &str, max_w: u32, max_h: u32) -> Res<Self> {
@@ -209,13 +229,7 @@ impl VideoDecoder {
         let (stream, base, turns) = (s.index(), s.time_base(), stream_turns(&s));
         let origin = unsafe { (*input.as_ptr()).start_time };
         let start = if origin == ffi::AV_NOPTS_VALUE { 0 } else { to_flicks(origin, ff::Rational(1, 1_000_000)) };
-        let mut ctx = ff::codec::context::Context::from_parameters(s.parameters()).map_err(err("decoder"))?;
-        ctx.set_threading(ff::codec::threading::Config { kind: ff::codec::threading::Type::Frame, count: 0 });
-        unsafe {
-            (*ctx.as_mut_ptr()).max_pixels = MAX_SIDE as i64 * MAX_SIDE as i64;
-            (*ctx.as_mut_ptr()).pkt_timebase = base.into();
-        }
-        let decoder = ctx.decoder().video().map_err(err("this video format cannot be decoded"))?;
+        let decoder = soft(s.parameters(), base)?;
         let source = (decoder.width(), decoder.height());
         if source.0 == 0 || source.1 == 0 || source.0 > MAX_SIDE || source.1 > MAX_SIDE {
             return Err("the picture is too large".into());
@@ -226,37 +240,81 @@ impl VideoDecoder {
             scaler: None, hdr: None, keep: false, next: None, current: None, draining: false, ended: false,
             coming: None,
             back: VecDeque::new(),
+            hard: None, waiting: None, at: None,
         })
     }
 
+    /// The kind of video, and how many bits its colours have.
+    pub fn kind(&self) -> (ff::codec::Id, i32) {
+        let d = unsafe { ffi::av_pix_fmt_desc_get(self.decoder.format().into()).as_ref() };
+        (self.decoder.id(), d.map_or(8, |d| d.comp[0].depth))
+    }
+    pub fn is_hard(&self) -> bool {
+        self.hard.is_some()
+    }
+    /// The same, decoded by the graphics chip.
+    pub fn harden(mut self, way: hard::Way, pass: hard::Pass) -> Option<Self> {
+        self.decoder = hard::open(self.input.stream(self.stream)?.parameters(), self.base, &way)?;
+        self.hard = Some((way, pass));
+        Some(self)
+    }
+    /// Goes on in software.
+    fn soften(&mut self) -> Res<()> {
+        self.decoder = soft(self.input.stream(self.stream).ok_or("no video in this file")?.parameters(), self.base)?;
+        self.hard = None;
+        self.back.clear();
+        Ok(())
+    }
+
     fn pull(&mut self) -> Res<Option<(Time, ff::frame::Video)>> {
+        let again = ff::Error::Other { errno: ff::error::EAGAIN };
         let mut f = ff::frame::Video::empty();
+        let mut idle = 0;
         loop {
             match self.decoder.receive_frame(&mut f) {
                 Ok(()) => {
                     let t = f.timestamp().map_or(0, |ts| to_flicks(ts, self.base) - self.start);
+                    let f = match &self.hard {
+                        Some((way, _)) => hard::fetch(f, way).ok_or(LOST)?,
+                        None => f,
+                    };
+                    self.at = Some(t);
                     return Ok(Some((t, f)));
                 }
                 Err(ff::Error::Eof) => return Ok(None),
-                Err(ff::Error::Other { errno: ff::error::EAGAIN }) => {}
+                Err(e) if e != again && self.hard.is_some() => return Err(LOST.into()),
                 Err(_) => {} // Damaged frame: keep going with later packets.
             }
             if self.draining {
-                return Ok(None);
+                // Hardware may need a moment for its last frames.
+                if self.hard.is_none() || idle > 200 {
+                    return Ok(None);
+                }
+                idle += 1;
+                std::thread::sleep(std::time::Duration::from_millis(2));
+                continue;
             }
             loop {
-                match self.input.packets().next() {
-                    Some((s, p)) if s.index() == self.stream => {
-                        let _ = self.decoder.send_packet(&p);
-                        break;
+                let packet = self.waiting.take().or_else(|| {
+                    self.input.packets().find(|(s, _)| s.index() == self.stream).map(|(_, p)| p)
+                });
+                let Some(p) = packet else {
+                    let _ = self.decoder.send_eof();
+                    self.draining = true;
+                    break;
+                };
+                match self.decoder.send_packet(&p) {
+                    Err(e) if self.hard.is_some() => {
+                        if e != again || idle > 500 {
+                            return Err(LOST.into());
+                        }
+                        idle += 1;
+                        self.waiting = Some(p);
+                        std::thread::sleep(std::time::Duration::from_millis(1));
                     }
-                    Some(_) => {}
-                    None => {
-                        let _ = self.decoder.send_eof();
-                        self.draining = true;
-                        break;
-                    }
+                    _ => idle = 0,
                 }
+                break;
             }
         }
     }
@@ -269,12 +327,22 @@ impl VideoDecoder {
         }
         self.decoder.flush();
         (self.next, self.current, self.coming) = (None, None, None);
-        (self.draining, self.ended) = (false, false);
+        (self.draining, self.ended, self.waiting, self.at) = (false, false, None, None);
         Ok(())
     }
 
     /// The frame on screen at source time `t`; clamps to the first and last frame.
     pub fn frame_at(&mut self, t: Time) -> Res<Arc<Image>> {
+        let r = self.find_frame(t);
+        if r.is_err() && self.hard.is_some() {
+            self.soften()?;
+            self.seek(t)?;
+            return self.find_frame(t);
+        }
+        r
+    }
+
+    fn find_frame(&mut self, t: Time) -> Res<Arc<Image>> {
         let t = t.max(0) + SLOP;
         if let (Some((ct, img)), next) = (&self.current, &self.next)
             && *ct <= t
@@ -317,7 +385,7 @@ impl VideoDecoder {
                 && backwards
             {
                 let img = Arc::new(self.convert(&hf)?);
-                let max = (BACK_BYTES / img.data.len().max(1)).max(2);
+                let max = (strain::share(BACK_BYTES) / img.data.len().max(1)).max(2);
                 self.back.push_back((ht, img));
                 while self.back.len() > max {
                     self.back.pop_front();
@@ -353,8 +421,20 @@ impl VideoDecoder {
     }
 
     /// The next frame in the file, whatever was asked for before.
-    fn step(&mut self) -> Res<Option<(Time, Image)>> {
-        let Some((t, f)) = self.pull()? else { return Ok(None) };
+    pub fn step(&mut self) -> Res<Option<(Time, Image)>> {
+        let had = self.at;
+        let mut next = self.pull();
+        if next.is_err() && self.hard.is_some() {
+            self.soften()?;
+            self.seek(had.unwrap_or(0))?;
+            next = loop {
+                match self.pull()? {
+                    Some((t, _)) if had.is_some_and(|h| t <= h) => {}
+                    other => break Ok(other),
+                }
+            };
+        }
+        let Some((t, f)) = next? else { return Ok(None) };
         Ok(Some((t, self.convert(&f)?)))
     }
 
@@ -499,7 +579,7 @@ impl Hdr {
 
 /// Decodes from `from` up to `to`, in order. `see` returns whether to go on; so does this.
 pub fn frames(path: &str, bound: (u32, u32), from: Time, to: Time, see: &mut dyn FnMut(Time, Image) -> Res<bool>) -> Res<bool> {
-    let mut d = VideoDecoder::open(path, bound.0, bound.1)?;
+    let mut d = hard::decoder(path, bound, false)?;
     if from > 0 {
         d.seek(from)?;
     }
@@ -568,7 +648,7 @@ fn worker(path: String, bound: (u32, u32), keep: bool, rx: Receiver<Request>) {
     let mut queued: Option<Request> = None;
     loop {
         let Some(rq) = queued.take().or_else(|| rx.recv().ok()) else { return };
-        let d = dec.get_or_insert_with(|| VideoDecoder::open(&path, bound.0, bound.1).map(|d| VideoDecoder { keep, ..d }));
+        let d = dec.get_or_insert_with(|| hard::decoder(&path, bound, keep));
         let flowing = rq.flowing;
         let mut get = |t: Time| -> Res<Shot> {
             let d = d.as_mut().map_err(|e| e.clone())?;
@@ -621,6 +701,12 @@ impl FramePool {
         }
     }
 
+    /// Lets go of everything that can be read again.
+    pub fn forget(&mut self) {
+        self.workers.clear();
+        self.stills.clear();
+    }
+
     fn path(&self, a: &Asset) -> String {
         let small = self.bound.0.min(self.bound.1) <= crate::proxy::SHORT;
         let proxy = self.proxies.as_ref().filter(|_| small && crate::proxy::wanted(a)).map(|d| crate::proxy::path(d, &a.id));
@@ -639,7 +725,7 @@ impl FramePool {
         });
         w.used = self.tick;
         let _ = w.tx.send(rq);
-        while self.workers.len() > MAX_WORKERS {
+        while self.workers.len() > strain::share(MAX_WORKERS).max(2) {
             let old = self.workers.iter().min_by_key(|(_, w)| w.used).map(|(k, _)| k.clone()).unwrap();
             self.workers.remove(&old);
         }
@@ -657,7 +743,7 @@ impl FramePool {
             let r = VideoDecoder::open(&a.path, self.bound.0, self.bound.1).and_then(|d| VideoDecoder { keep: self.keep, ..d }.frame_at(0));
             if let Ok(img) = &r {
                 self.stills.insert(a.id.clone(), (self.tick, img.clone()));
-                if self.stills.len() > MAX_STILLS {
+                while self.stills.len() > strain::share(MAX_STILLS) {
                     let old = self.stills.iter().min_by_key(|(_, s)| s.0).map(|(k, _)| k.clone()).unwrap();
                     self.stills.remove(&old);
                 }
