@@ -38,6 +38,8 @@ struct Layer {
   plane: array<vec4f, 3>, // from pixels to the picture when it leans: three columns; w: 1 = it does, blur behind people
   behind: array<vec4f, 3>, // from the picture to the background and to what was painted: two moves; one over their sizes, 0 = none
   rows: array<vec4f, 2>, // top of the head, hip and ankle: where they were and where they go; w of the second: how round the corners are
+  wheels: array<vec4f, 3>, // what shadows, middle and highlights get; w: 1 = they do
+  keying: vec4f, // soft edge, how much spill is taken off
 }
 @group(0) @binding(0) var<uniform> u: Layer;
 @group(0) @binding(1) var smp: sampler;
@@ -603,9 +605,9 @@ fn mask_alpha(uv: vec2f) -> f32 {
     let cc = c - dot(c, LUMA);
     let kc = u.key.rgb - dot(u.key.rgb, LUMA);
     let r = u.adj2.w * 0.9;
-    a *= smoothstep(r * 0.6, r * 0.6 + 0.12, distance(cc, kc));
-    if (u.key.g > max(u.key.r, u.key.b)) { c.g = min(c.g, max(c.r, c.b)); }
-    if (u.key.b > max(u.key.r, u.key.g)) { c.b = min(c.b, max(c.r, c.g)); }
+    a *= smoothstep(r * 0.6, r * 0.6 + 0.12 + u.keying.x * 0.5, distance(cc, kc));
+    if (u.key.g > max(u.key.r, u.key.b)) { c.g = mix(c.g, min(c.g, max(c.r, c.b)), u.keying.y); }
+    if (u.key.b > max(u.key.r, u.key.g)) { c.b = mix(c.b, min(c.b, max(c.r, c.g)), u.keying.y); }
   }
 
   let fx = i32(u.flip.z);
@@ -671,6 +673,10 @@ fn mask_alpha(uv: vec2f) -> f32 {
   c += u.adj1.y * 0.35 * l * l + u.adj1.z * 0.35 * (1.0 - l) * (1.0 - l);
   c = saturate_by(c, 1.0 + u.adj0.z * select(1.0, 1.5, u.adj0.z > 0.0));
   if (u.more.w > 0.5) { c = curved(c); }
+  if (u.wheels[0].w > 0.5) {
+    let v = clamp(dot(c, LUMA), 0.0, 1.0);
+    c += u.wheels[0].rgb * (1.0 - v) * (1.0 - v) + u.wheels[1].rgb * 2.0 * v * (1.0 - v) + u.wheels[2].rgb * v * v;
+  }
   if (u.more.z > 0.5) { c = mixed(c); }
   c += vec3f(0.12, 0.0, -0.12) * u.adj0.w + vec3f(0.06, -0.10, 0.06) * u.adj1.x;
   if (u.mixer[0].w > 0.0) { c = mix(c, looked(c), u.mixer[0].w); }
@@ -996,6 +1002,8 @@ fn blend(b0: vec3f, s: vec3f) -> vec3f {
   if (m.a.x < -0.5) { top = textureSampleLevel(src, smp, in.uv, 0.0); } else { top = transition(in.uv); }
   let full = top.a + film.a * (1.0 - top.a);
   if (i32(m.a.z) == 0) { return vec4f(top.rgb + film.rgb * (1.0 - top.a), full); }
+  if (i32(m.a.z) == 14) { return film * top.a; }
+  if (i32(m.a.z) == 15) { return film * (1.0 - top.a); }
   let s = top.rgb / max(top.a, 0.0001);
   let a = beyond(under);
   let b = beyond(s);

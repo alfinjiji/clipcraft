@@ -62,6 +62,8 @@ struct LayerUniform {
     plane: [[f32; 4]; 3],
     behind: [[f32; 4]; 3],
     rows: [[f32; 4]; 2],
+    wheels: [[f32; 4]; 3],
+    keying: [f32; 4],
 }
 
 /// What one track shows at an instant.
@@ -834,6 +836,14 @@ impl Painter {
                 None => [[0.0; 4]; 3],
             },
             behind: d.gone.as_ref().map_or([[0.0; 4]; 3], |g| g.places),
+            wheels: std::array::from_fn(|i| {
+                let [x, y, light] = p.wheels[i];
+                // Red, green and blue, a third of a turn apart: together they add no light.
+                let to = |turn: f32| (x * turn.cos() + y * turn.sin()) * 0.25 + light * 0.3;
+                let third = std::f32::consts::TAU / 3.0;
+                [to(0.0), to(third), to(third * 2.0), (p.wheels != [[0.0; 3]; 3]) as u8 as f32]
+            }),
+            keying: [p.chroma_soft, p.chroma_spill, 0.0, 0.0],
             rows: {
                 let [was, mut to] = d.body.rows;
                 to[3] = p.round;

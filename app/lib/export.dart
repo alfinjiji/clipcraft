@@ -83,6 +83,11 @@ class _ExportViewState extends State<ExportView> {
       'Moves by itself in chats and pages. No sound, few colours, at most a minute.',
     ),
     'sound': ('Sound', 'm4a', 'Only the sound, as AAC.'),
+    'wave': (
+      'Sound without loss',
+      'wav',
+      'Only the sound, as a WAV in 24 bits. Large files, for other sound and video editors.',
+    ),
     'picture': ('Picture', 'png', 'What is at the playhead now, as a PNG.'),
   };
 
@@ -315,7 +320,7 @@ class _ExportViewState extends State<ExportView> {
       Btn(
         switch (codec) {
           'gif' => 'Export GIF',
-          'sound' => 'Export sound',
+          'sound' || 'wave' => 'Export sound',
           'picture' => 'Export picture',
           _ => 'Export video',
         },

@@ -473,6 +473,14 @@ class Session extends ChangeNotifier {
     if (edit('wrap', {'clips': ids})) picking.value = false;
   }
 
+  /// Shows the selected clips at the same time.
+  void arrange(String layout) {
+    final ids = [for (final c in selection) c.id];
+    if (!edit('arrange', {'clips': ids, 'layout': layout})) return;
+    final c = clip;
+    if (c != null) seek(c.start);
+  }
+
   void takeApart(Clip c) => edit('unwrap', {'clip': c.id});
 
   /// The combined clip whose own clips are being edited, as it was in the film.

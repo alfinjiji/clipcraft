@@ -721,4 +721,25 @@ Tap the colour in the preview that should go.|प्रीव्यू में
 Single words in another colour|कुछ शब्द दूसरे रंग में|ചില വാക്കുകൾ മറ്റൊരു നിറത്തിൽ
 Put stars around them in the text, *like this*.|टेक्स्ट में उनके दोनों ओर तारे लगाएँ, *इस तरह*।|ടെക്സ്റ്റിൽ അവയ്ക്കു ചുറ്റും നക്ഷത്രമിടുക, *ഇതുപോലെ*.
 Their colour|उनका रंग|അവയുടെ നിറം
+Colour wheels|रंग चक्र|കളർ വീലുകൾ
+Shadows: brightness|छायाएँ: चमक|നിഴലുകൾ: തെളിച്ചം
+Middle: brightness|मध्य: चमक|മധ്യഭാഗം: തെളിച്ചം
+Highlights: brightness|हाइलाइट: चमक|ഹൈലൈറ്റുകൾ: തെളിച്ചം
+No colour here|यहाँ कोई रंग नहीं|ഇവിടെ നിറം വേണ്ട
+Soft edge|नरम किनारा|മൃദുവായ അരിക്
+Take off green or blue light|हरी या नीली रोशनी हटाएँ|പച്ചയോ നീലയോ വെളിച്ചം നീക്കുക
+Inside|अंदर|ഉള്ളിൽ
+Outside|बाहर|പുറത്ത്
+What is beneath stays only inside this shape, or only outside it; the rest is black. To put the result over something else, combine the two into one clip.|नीचे की चीज़ केवल इस आकार के अंदर, या केवल बाहर दिखती है; बाकी काला रहता है। इसे किसी और चीज़ के ऊपर रखने के लिए दोनों को एक क्लिप में मिलाएँ।|താഴെയുള്ളത് ഈ രൂപത്തിനുള്ളിൽ മാത്രമോ പുറത്തു മാത്രമോ കാണാം; ബാക്കി കറുപ്പ്. ഇത് മറ്റൊന്നിനു മുകളിൽ വയ്ക്കാൻ രണ്ടും ഒരു ക്ലിപ്പാക്കി ചേർക്കുക.
+Track back|ट्रैक पीछे|ട്രാക്ക് പിന്നിൽ
+Track front|ट्रैक आगे|ട്രാക്ക് മുന്നിൽ
+Split screen|स्प्लिट स्क्रीन|സ്പ്ലിറ്റ് സ്ക്രീൻ
+All become as long as the shortest of them.|सभी सबसे छोटे क्लिप जितने लंबे हो जाते हैं।|എല്ലാം ഏറ്റവും ചെറിയ ക്ലിപ്പിന്റെ നീളമാകും.
+Show at the same time|एक साथ दिखाएँ|ഒരേ സമയം കാണിക്കുക
+Side by side|अगल-बगल|വശങ്ങളിലായി
+Stacked|ऊपर-नीचे|മുകളിലും താഴെയും
+In a grid|ग्रिड में|ഗ്രിഡിൽ
+In corners|कोनों में|മൂലകളിൽ
+Sound without loss|बिना नुकसान की आवाज़|നഷ്ടമില്ലാത്ത ശബ്ദം
+Only the sound, as a WAV in # bits. Large files, for other sound and video editors.|केवल आवाज़, # बिट WAV में। बड़ी फ़ाइलें, दूसरे ऑडियो और वीडियो एडिटर के लिए।|ശബ്ദം മാത്രം, # ബിറ്റ് WAV ആയി. വലിയ ഫയലുകൾ, മറ്റ് ശബ്ദ, വീഡിയോ എഡിറ്ററുകൾക്കായി.
 ''';

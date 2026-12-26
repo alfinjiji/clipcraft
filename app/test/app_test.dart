@@ -1595,6 +1595,74 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('phone: wheels, a filled shape, tracks and split screens', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    final first = s.tracks.first.clips.first;
+    s.edit('split', {'clip': first.id, 'at': first.duration ~/ 2});
+    s.selected = first.id;
+    await pump(t);
+    await tapOn(t, find.text('Filters'));
+    await tapOn(t, find.text('Adjust'));
+    await t.ensureVisible(find.byType(Wheels));
+    await pump(t);
+    final pad = find.descendant(
+      of: find.byType(Wheels),
+      matching: find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.size == const Size.square(180),
+      ),
+    );
+    await t.ensureVisible(pad);
+    await pump(t);
+    await t.tapAt(t.getCenter(pad) + const Offset(40, 0));
+    await pump(t);
+    List wheel(int i) => (s.find(first.id)!.props['wheels'] as List)[i];
+    expect(wheel(0)[0], closeTo(40 / 78, 0.01));
+    await t.ensureVisible(find.text('No colour here'));
+    await tapOn(t, find.text('No colour here'));
+    expect(wheel(0), [0, 0, 0]);
+    await tapOn(t, tip('Done'));
+
+    // Two tracks above the film change places, and one of them cuts it out.
+    for (final x in ['heart', 'star']) {
+      s.edit('add_shape', {
+        'at': 0,
+        'shape': x,
+        'color': [1.0, 0.0, 0.0, 1.0],
+      });
+    }
+    final top = s.tracks[2].id;
+    s.selected = s.tracks[2].clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Picture'));
+    await t.ensureVisible(find.text('Track back'));
+    await tapOn(t, find.text('Track back'));
+    expect(s.tracks[1].id, top);
+    s.edit('props', {
+      'clip': s.selected!,
+      'patch': {'blend': 'inside'},
+    });
+    await pump(t);
+    expect(find.textContaining('stays only inside'), findsOneWidget);
+    await tapOn(t, tip('Done'));
+    s.edit('delete', {
+      'clips': [for (final x in s.tracks.skip(1)) x.clips.first.id],
+    });
+
+    s.selected = first.id;
+    s.toggle(s.tracks.first.clips[1].id);
+    await pump(t);
+    await tapOn(t, find.text('Split screen'));
+    await t.ensureVisible(find.text('Side by side'));
+    await tapOn(t, find.text('Side by side'));
+    expect(s.tracks.length, 2);
+    expect(s.tracks[1].clips.single.start, s.tracks[0].clips.first.start);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('a project reopens as it was and can be deleted', (t) async {
     await start(t, const Size(1440, 900));
     await tapOn(t, find.text('Start empty'));

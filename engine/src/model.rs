@@ -313,6 +313,9 @@ pub struct Props {
     pub mixer: [[f32; 3]; 6],
     /// Brightness that 0, 1/4, 1/2, 3/4 and 1 become, for all light, red, green and blue.
     pub curves: [[f32; 5]; 4],
+    /// Shadows, middle and highlights: towards which colour, right being red and down between
+    /// yellow and green, and how much lighter.
+    pub wheels: [[f32; 3]; 3],
     pub filter: String,
     pub filter_amount: f32,
     /// A look from a file, by id; empty is none.
@@ -352,6 +355,10 @@ pub struct Props {
     pub chroma: bool,
     pub chroma_color: [f32; 3],
     pub chroma_range: f32,
+    /// How gently what stays ends.
+    pub chroma_soft: f32,
+    /// How much green or blue light is taken off what stays.
+    pub chroma_spill: f32,
 
     pub anim_in: String,
     pub anim_in_time: Time,
@@ -410,6 +417,7 @@ impl Default for Props {
             smooth: 0.0,
             mixer: [[0.0; 3]; 6],
             curves: [STRAIGHT; 4],
+            wheels: [[0.0; 3]; 3],
             filter: "none".into(),
             filter_amount: 1.0,
             lut: String::new(),
@@ -435,6 +443,8 @@ impl Default for Props {
             chroma: false,
             chroma_color: [0.0, 1.0, 0.0],
             chroma_range: 0.3,
+            chroma_soft: 0.0,
+            chroma_spill: 1.0,
             anim_in: "none".into(),
             anim_in_time: FLICKS / 2,
             anim_out: "none".into(),
@@ -461,7 +471,9 @@ pub const STRAIGHT: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 pub const BLENDS: &[&str] =
     &["normal", "multiply", "screen", "overlay", "add", "darken", "lighten", "difference",
-    "soft_light", "hard_light", "dodge", "burn", "exclusion", "subtract"];
+    "soft_light", "hard_light", "dodge", "burn", "exclusion", "subtract",
+    // Not mixtures: what is beneath stays only inside, or only outside.
+    "inside", "outside"];
 pub const FILTERS: &[&str] = &[
     "none", "ember", "glacier", "noir", "meadow", "dusk", "faded", "punch", "sepia",
     "mint", "rose", "amber", "cobalt", "matte", "chrome", "velvet", "bleach",
@@ -548,12 +560,17 @@ impl Props {
             ("mask_rotation", self.mask_rotation, -360.0, 360.0),
             ("stabilise", self.stabilise, 0.0, 1.0),
             ("chroma_range", self.chroma_range, 0.0, 1.0),
+            ("soft edge", self.chroma_soft, 0.0, 1.0),
+            ("colour spill", self.chroma_spill, 0.0, 1.0),
         ];
         for (name, v, lo, hi) in ranges {
             check(name, v, lo, hi)?;
         }
         for c in self.crop.iter().chain(&self.chroma_color).chain(&self.outline_color) {
             check("crop/colour", *c, 0.0, 1.0)?;
+        }
+        for v in self.wheels.iter().flatten() {
+            check("colour wheel", *v, -1.0, 1.0)?;
         }
         for v in self.mixer.iter().flatten() {
             check("colour mixer", *v, -1.0, 1.0)?;
