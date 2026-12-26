@@ -1912,6 +1912,9 @@ fn files_are_read_by_a_process_that_may_fall_over() {
     let path = path.to_str().unwrap();
     let kill = |d: &VideoDecoder| assert!(Command::new("kill").args(["-9", &d.process().unwrap().to_string()]).status().unwrap().success());
     let open = || VideoDecoder::open(path, 320, 180).unwrap();
+    // Also when named from where the app was started, as in a terminal.
+    let near = "tests/media/bars.mp4";
+    assert!(Path::new(near).exists() && clipcraft_engine::media::probe(near).unwrap().path == near);
     // Reading fails, the app does not, and other films go on.
     let (mut a, mut b) = (open(), open());
     assert_ne!(a.process(), b.process());

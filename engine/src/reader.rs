@@ -366,7 +366,9 @@ mod apart {
             // Hours of sound take their time.
             let _ = p.talk.set_read_timeout(None);
         }
-        let r = send(&mut p.talk, &(path, &job)).and_then(|_| receive::<Reply>(&mut p.talk));
+        // It starts in another folder.
+        let whole = std::path::absolute(path).ok().and_then(|p| p.into_os_string().into_string().ok());
+        let r = send(&mut p.talk, &(whole.as_deref().unwrap_or(path), &job)).and_then(|_| receive::<Reply>(&mut p.talk));
         Some(r.map(|r| (p, r.said)).map_err(|_| GONE.into()))
     }
 
