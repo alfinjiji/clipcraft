@@ -1863,6 +1863,8 @@ fn hardware_that_gives_up_is_replaced_without_a_trace() {
     let flag = std::env::temp_dir().join(format!("clipcraft-{}.try", new_id()));
     clipcraft_engine::hard::allow(true, flag.clone());
     let p = whole.to_str().unwrap();
+    // Asked for small pictures first, it must not be trusted with large ones because of that.
+    clipcraft_engine::hard::decoder(p, (320, 180), false).unwrap();
     let mut soft = VideoDecoder::open(p, 1280, 720).unwrap();
     let right: Vec<_> = (0..60).map(|_| soft.step().unwrap().unwrap()).map(|(t, i)| (t, Arc::new(i))).collect();
     let hard = clipcraft_engine::hard::decoder(p, (1280, 720), false).unwrap().is_hard();

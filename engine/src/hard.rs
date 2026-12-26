@@ -223,18 +223,26 @@ pub fn alike(a: &[(i64, Arc<Image>)], b: &[(i64, Arc<Image>)]) -> bool {
     })
 }
 
-/// The first pictures of a video.
-fn first(d: &mut VideoDecoder) -> Vec<(i64, Arc<Image>)> {
-    (0..4).map_while(|_| d.step().ok().flatten()).map(|(t, i)| (t, Arc::new(i))).collect()
-}
-
-/// Tries every way on the first pictures of this video. Which one is right, if any.
-fn trial(path: &str, bound: (u32, u32), id: ff::codec::Id) -> Option<usize> {
-    let right = first(&mut VideoDecoder::open(path, bound.0, bound.1).ok()?);
+/// Tries every way on the first pictures of this video, in their full size: made smaller, they may
+/// look right although they are not. Which way is right, if any.
+fn trial(path: &str, size: (u32, u32), id: ff::codec::Id) -> Option<usize> {
     (0..ways(id).len()).find(|i| {
-        let Some(mut d) = hardened(path, bound, false, id, *i) else { return false };
-        let got = first(&mut d);
-        d.is_hard() && alike(&got, &right)
+        let Some(mut hard) = hardened(path, size, false, id, *i) else { return false };
+        let Ok(mut soft) = VideoDecoder::open(path, size.0, size.1) else { return false };
+        for n in 0..4 {
+            // Two pictures at a time, since they may be large.
+            match (hard.step().ok().flatten(), soft.step().ok().flatten()) {
+                (Some((t, a)), Some((u, b))) => {
+                    if !hard.is_hard() || !alike(&[(t, Arc::new(a))], &[(u, Arc::new(b))]) {
+                        return false;
+                    }
+                }
+                // Shorter than that.
+                (None, None) => return n > 0 && hard.is_hard(),
+                _ => return false,
+            }
+        }
+        true
     })
 }
 
@@ -262,7 +270,7 @@ pub fn decoder(path: &str, bound: (u32, u32), keep: bool) -> Result<VideoDecoder
         let _turn = TRYING.lock().unwrap_or_else(|e| e.into_inner());
         known().unwrap_or_else(|| {
             let mark = Mark::new();
-            let way = trial(path, bound, id);
+            let way = trial(path, soft.source, id);
             drop(mark);
             KNOWN.lock().unwrap().insert(sort, way);
             way
