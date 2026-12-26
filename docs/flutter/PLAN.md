@@ -112,7 +112,7 @@ In place:
   run in the tests, and the `soak` example uses the whole engine at random while watching memory.
 - On Linux each media file is read by a small process of its own. It may read that one file and system
   libraries, and can neither write, reach a network, start programs nor signal others (Landlock and seccomp).
-  Its answers are checked, a file that makes it stop or hang is reported, and if the driver of a graphics chip
+  Its answers are checked, a file that makes it stop again and again is reported, and if the driver of a graphics chip
   takes it down, software goes on at the same place. The app itself never loads such a driver to decode.
 
 To do: the same on Android, Windows and Macs, where files are still read inside the app. There, the systems

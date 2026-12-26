@@ -27,9 +27,16 @@ pub struct VideoDecoder {
     /// When the last frame of `step` began.
     #[cfg(target_os = "linux")]
     at: Option<Time>,
+    /// How often another process may still take over: the system may have ended one for want of memory.
+    #[cfg(target_os = "linux")]
+    lives: u8,
     /// Set while the graphics chip decodes.
     pass: Option<Pass>,
 }
+
+/// More often than this, it is the file.
+#[cfg(target_os = "linux")]
+const LIVES: u8 = 3;
 
 enum How {
     Here(Box<Decoder>),
@@ -78,7 +85,7 @@ impl VideoDecoder {
         #[cfg(target_os = "linux")]
         if let Some(r) = apart::Reader::open(path, bound, None) {
             let (how, (source, kind)) = r?;
-            return Ok(VideoDecoder { source, keep: false, kind, how: How::Apart(how), path: path.into(), bound, at: None, pass: None });
+            return Ok(VideoDecoder { source, keep: false, kind, how: How::Apart(how), path: path.into(), bound, at: None, lives: LIVES, pass: None });
         }
         let d = Decoder::open(path, bound.0, bound.1)?;
         Ok(VideoDecoder {
@@ -92,6 +99,8 @@ impl VideoDecoder {
             bound,
             #[cfg(target_os = "linux")]
             at: None,
+            #[cfg(target_os = "linux")]
+            lives: 0,
             pass: None,
         })
     }
@@ -134,13 +143,16 @@ impl VideoDecoder {
         }
     }
 
-    /// Asks the other process. If it fell over with the hardware, another goes on in software.
+    /// Asks the other process. If it fell over, another goes on, and in software.
     #[cfg(target_os = "linux")]
     fn ask(&mut self, what: apart::Ask) -> Res<apart::Told> {
         let How::Apart(r) = &mut self.how else { unreachable!() };
         let mut told = r.ask(&what);
-        if r.gone && self.pass.take().is_some() {
-            hard::distrust(self.kind, self.source);
+        if r.gone && self.lives > 0 && (self.pass.is_some() || !r.stuck) {
+            self.lives -= 1;
+            if self.pass.take().is_some() {
+                hard::distrust(self.kind, self.source);
+            }
             let (mut next, _) = apart::Reader::open(&self.path, self.bound, None).ok_or("the file cannot be read any more")??;
             // Decoding in order goes on where it was.
             if let (apart::Ask::Step { keep }, Some(h)) = (&what, self.at) {
@@ -406,6 +418,8 @@ mod apart {
         pub hard: bool,
         /// It stopped, by itself or because it made no sense.
         pub gone: bool,
+        /// It took far too long, as it would again.
+        pub stuck: bool,
     }
 
     type Size = ((u32, u32), (u8, i32));
@@ -435,7 +449,7 @@ mod apart {
             let hard = way.is_some();
             Some(begin(path, Job::Video { bound, way }, f.into())?.and_then(|(process, said)| match said? {
                 Said::Opened(s, kind) if s.0 > 0 && s.1 > 0 && s.0 <= media::MAX_SIDE && s.1 <= media::MAX_SIDE => {
-                    Ok((Reader { process, memory, held: VecDeque::new(), hard, gone: false }, (s, kind)))
+                    Ok((Reader { process, memory, held: VecDeque::new(), hard, gone: false, stuck: false }, (s, kind)))
                 }
                 _ => Err(NONSENSE.into()),
             }))
@@ -473,10 +487,14 @@ mod apart {
                 return Err(GONE.into());
             }
             let talk = &mut self.process.talk;
-            let Ok(r) = send(talk, what).and_then(|_| receive::<Reply>(talk)) else {
-                self.gone = true;
-                let _ = self.process.child.kill();
-                return Err(GONE.into());
+            let r = match send(talk, what).and_then(|_| receive::<Reply>(talk)) {
+                Ok(r) => r,
+                Err(e) => {
+                    self.gone = true;
+                    self.stuck = matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut);
+                    let _ = self.process.child.kill();
+                    return Err(GONE.into());
+                }
             };
             self.hard &= r.hard;
             Ok(match r.said? {

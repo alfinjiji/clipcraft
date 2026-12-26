@@ -1921,6 +1921,10 @@ fn files_are_read_by_a_process_that_may_fall_over() {
     let first = a.frame_at(FLICKS).unwrap();
     // The same frame is the same picture and is not sent twice.
     assert_eq!(first.id, a.frame_at(FLICKS + 5).unwrap().id);
+    for i in 1..=3 {
+        kill(&a);
+        assert_eq!(a.frame_at(FLICKS * i).unwrap().data, b.frame_at(FLICKS * i).unwrap().data);
+    }
     kill(&a);
     assert!(a.frame_at(FLICKS * 2).is_err_and(|e| e.contains("stop")) && a.step().is_err());
     assert_eq!(b.frame_at(FLICKS).unwrap().data, first.data);
@@ -1935,8 +1939,6 @@ fn files_are_read_by_a_process_that_may_fall_over() {
         assert!(t == u && x.data == y.data, "frame {i}");
         assert_eq!(a.is_hard(), i < 25);
     }
-    kill(&b);
-    assert!(b.step().is_err());
     // Nothing is left behind.
     let id = a.process().unwrap();
     drop(a);
