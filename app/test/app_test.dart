@@ -979,6 +979,8 @@ void main() {
       await tapOn(t, find.text('Picture'));
       await tapOn(t, find.text('Move the corners'));
       expect(s.pinning.value, clip);
+      // Known once the clip has been drawn, which takes a while on a slow machine.
+      await until(t, () => s.bounds.value.any((b) => b['id'] == clip));
       final b = s.bounds.value.firstWhere((b) => b['id'] == clip);
       double n(String k) => (b[k] as num).toDouble();
       final corner = Offset(n('x') + n('w') / 2, n('y') - n('h') / 2);
