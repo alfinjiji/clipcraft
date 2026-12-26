@@ -1238,7 +1238,8 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             }
             for &(from, to) in spans.iter().rev() {
                 let mut i = ci;
-                if to < end {
+                // Stretches may touch: then the clip already ends here.
+                if to < p.tracks[ti].clips[ci].end() {
                     split_at(p, ti, ci, to)?;
                 }
                 if from > start {
