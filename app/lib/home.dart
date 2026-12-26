@@ -219,7 +219,9 @@ class _HomeState extends State<Home> {
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
                               // On a phone they come in from its edge.
-                              clipBehavior: phone ? ui.Clip.none : ui.Clip.hardEdge,
+                              clipBehavior: phone
+                                  ? ui.Clip.none
+                                  : ui.Clip.hardEdge,
                               itemCount: templates.length,
                               separatorBuilder: (_, _) =>
                                   const SizedBox(width: 12),
@@ -738,9 +740,7 @@ class _SettingsState extends State<Settings> {
           ...previewSettings(widget.s),
           const Label('Storage'),
           Text(
-            tr(
-              'Media copied into ClipCraft: ${_size(used['media'])}\nPreviews and light copies: ${_size(used['cache'])}',
-            ),
+            '${tr('Media copied into ClipCraft: ${_size(used['media'])}')}\n${tr('Previews and light copies: ${_size(used['cache'])}')}',
             style: const TextStyle(fontSize: 13, height: 1.6),
           ),
           Btn(

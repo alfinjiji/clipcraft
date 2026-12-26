@@ -1373,15 +1373,14 @@ class Session extends ChangeNotifier {
       }
       if (edit('cut_out', {'clip': id, 'spans': spans})) {
         say(
-          'Cut out ${_count(spans.length, 'pause')}, '
-          '${secondsOf(gone).toStringAsFixed(1)} s in all',
+          'Pauses cut out: ${spans.length}, ${secondsOf(gone).toStringAsFixed(1)} s in all',
         );
       }
     }
     if (e['times'] case final List times) {
       if (times.isEmpty) return say('This clip is one single shot');
       if (edit('split_many', {'clip': id, 'times': times})) {
-        say('Split into ${_count(times.length + 1, 'shot')}');
+        say('Split at every new shot. Shots: ${times.length + 1}');
       }
     }
     if (e['volumes'] case final Map volumes) {
@@ -1393,11 +1392,9 @@ class Session extends ChangeNotifier {
           'patch': {'volume': v},
         }, g);
       });
-      say('Set the volume of ${_count(volumes.length, 'clip')}');
+      say('Volume evened out. Clips: ${volumes.length}');
     }
   }
-
-  static String _count(int n, String what) => '$n $what${n == 1 ? '' : 's'}';
 
   /// Removes all keyframes of these properties.
   void clearKeys(Clip c, List<String> props, [String group = '']) =>

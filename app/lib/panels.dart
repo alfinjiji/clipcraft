@@ -1081,7 +1081,7 @@ class CaptionsPanel extends StatelessWidget {
   List get _lacking => s.options['more_speech'] as List;
 
   Widget _addLanguage(String code) =>
-      _add(_fileFor(code)!, '${languages[code]} needs one extra file');
+      _add(_fileFor(code)!, 'This language needs one extra file');
 
   /// The file that a language needs, or that it was added with.
   Map? _fileFor(String code) => (s.options['files'] as List)
@@ -1099,12 +1099,12 @@ class CaptionsPanel extends StatelessWidget {
     valueListenable: s.adding,
     builder: (_, busy, _) => column([
       Btn(
-        busy ? 'Checking the file…' : 'Add ${file['file']}',
+        busy ? 'Checking the file…' : 'Add the extra file',
         icon: 'plus',
         onTap: busy ? null : _pickLanguage,
       ),
       Empty(
-        '$why of ${_mb(file)}. Download ${file['file']} once from "Language files" on the release page of ClipCraft, then add it here.',
+        '${tr(why)} (${_mb(file)}).\n${tr('Download it once from “Language files” on the release page of ClipCraft, then add it here.')}\n${file['file']}',
       ),
     ]),
   );

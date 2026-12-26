@@ -582,7 +582,9 @@ class _EditorPageState extends State<EditorPage>
     String label,
     bool on,
     VoidCallback tap, {
-    double width = 76,
+
+    /// Null where there is room to scroll: as wide as the label, which is never made smaller.
+    double? width = 76,
   }) => Semantics(
     selected: on,
     button: true,
@@ -592,9 +594,13 @@ class _EditorPageState extends State<EditorPage>
       child: InkWell(
         borderRadius: BorderRadius.circular(10),
         onTap: tap,
-        child: SizedBox(
+        child: Container(
           width: width,
           height: 54,
+          constraints: width == null
+              ? const BoxConstraints(minWidth: 68)
+              : null,
+          padding: EdgeInsets.symmetric(horizontal: width == null ? 7 : 2),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
@@ -925,7 +931,7 @@ class _EditorPageState extends State<EditorPage>
     builder: (context, _) {
       final c = s.clip;
       Widget item(String icon, String label, VoidCallback tap) =>
-          _railItem(icon, label, false, tap, width: 68);
+          _railItem(icon, label, false, tap, width: null);
       VoidCallback go(String name) =>
           () => setState(() => sheet = name);
       final items = c == null

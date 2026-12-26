@@ -955,11 +955,11 @@ void main() {
     if ((s.options['more_speech'] as List).contains('ml')) {
       spoken.value = 'ml';
       await pump(t);
-      expect(find.text('Add clipcraft-captions-ml.bin'), findsOne);
+      expect(find.textContaining('clipcraft-captions-ml.bin'), findsOne);
       s.addLanguage('${dir.path}/one.mp4');
       await until(t, () => !s.adding.value);
       expect(s.adding.value, isFalse);
-      expect(find.text('Add clipcraft-captions-ml.bin'), findsOne);
+      expect(find.textContaining('clipcraft-captions-ml.bin'), findsOne);
       spoken.value = '';
       await pump(t);
       expect(find.textContaining('Write captions'), findsOne);
@@ -1006,7 +1006,7 @@ void main() {
     });
     await pump(t);
     expect(find.text('Translate'), findsOne);
-    expect(find.text('Add clipcraft-translation.bin'), findsOne);
+    expect(find.textContaining('clipcraft-translation.bin'), findsOne);
     expect(find.text('Translate these captions'), findsNothing);
 
     s.selected = null;

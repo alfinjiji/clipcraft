@@ -394,7 +394,6 @@ class MainActivity : FlutterActivity() {
         true
     }
 
-    /** Moves a finished export to where the phone keeps such files, which needs no storage permission. */
     /** What was published last, and its kind. */
     private var latest: Pair<Uri, String>? = null
 
@@ -417,6 +416,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** Moves a finished export to where the phone keeps such files, which needs no storage permission. */
     private fun publish(file: File, result: MethodChannel.Result) = thread {
         val on = MediaStore.VOLUME_EXTERNAL_PRIMARY
         val (type, place, collection) = when (file.extension) {
