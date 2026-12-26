@@ -43,6 +43,8 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        // An export that an interface before this one began has ended with it.
+        ExportNotice.show(this, "", null)
         val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "clipcraft/preview")
         runner = channel
         power().addThermalStatusListener(mainExecutor, heat)
@@ -61,6 +63,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "exporting" -> {
                         val (title, percent) = call.arguments as List<*>
+                        if (percent != null) mayTell()
                         ExportNotice.show(this, title as String, percent as Int?)
                         result.success(null)
                     }
@@ -148,8 +151,21 @@ class MainActivity : FlutterActivity() {
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE)
     }
 
+    private var askedToTell = false
+
+    /** Asks once whether an export may show how far it is. It goes on whatever the answer. */
+    private fun mayTell() {
+        if (askedToTell || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        askedToTell = true
+        // While something else is asked, this would be refused.
+        if (asking != null || showing != null) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), EXPORT_NOTES)
+    }
+
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (requestCode == NOTES) return askForScreen()
+        if (requestCode == EXPORT_NOTES) return
         if (requestCode != MICROPHONE) return super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         asking?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         asking = null
@@ -467,5 +483,6 @@ class MainActivity : FlutterActivity() {
         const val MICROPHONE = 74
         const val SCREEN = 76
         const val NOTES = 77
+        const val EXPORT_NOTES = 78
     }
 }
