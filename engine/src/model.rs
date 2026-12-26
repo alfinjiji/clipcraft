@@ -180,6 +180,32 @@ pub struct TextStyle {
     pub bend: f32,
     /// The word being said, for "highlight".
     pub reveal_color: [f32; 4],
+    /// The colour of what stands between two stars, `*like this*`; transparent leaves stars alone.
+    pub accent: [f32; 4],
+}
+
+impl TextStyle {
+    /// The text without the stars, and which bytes of it stood between them.
+    pub fn marked(&self) -> (String, Vec<std::ops::Range<usize>>) {
+        if self.accent[3] <= 0.0 {
+            return (self.text.clone(), vec![]);
+        }
+        let parts: Vec<&str> = self.text.split('*').collect();
+        let (mut text, mut marked) = (String::new(), vec![]);
+        for (i, t) in parts.iter().enumerate() {
+            let from = text.len();
+            // A star without another is a star.
+            let open = i % 2 == 1;
+            if open && i + 1 == parts.len() {
+                text.push('*');
+            }
+            text.push_str(t);
+            if open && i + 1 < parts.len() && !t.is_empty() {
+                marked.push(from..text.len());
+            }
+        }
+        (text, marked)
+    }
 }
 
 impl Default for TextStyle {
@@ -205,6 +231,7 @@ impl Default for TextStyle {
             glow: 0.0,
             glow_color: [0.35, 0.6, 1.0, 1.0],
             bend: 0.0,
+            accent: [0.0; 4],
         }
     }
 }
@@ -1125,7 +1152,7 @@ impl Project {
                 check("reveal time", s.reveal_by, 0.05, 1.0)?;
                 check("glow", s.glow, 0.0, 1.0)?;
                 check("bend", s.bend, -1.0, 1.0)?;
-                for v in s.color2.iter().chain(&s.glow_color) {
+                for v in s.color2.iter().chain(&s.glow_color).chain(&s.accent) {
                     check("colour", *v, 0.0, 1.0)?;
                 }
                 if !REVEALS.contains(&s.reveal.as_str()) {

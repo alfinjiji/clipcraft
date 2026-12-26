@@ -135,6 +135,14 @@ impl Store {
     pub fn load(&self, id: &str) -> Result<Project, String> {
         read(&self.path(id, "json")?).or_else(|first| read(&self.path(id, "bak")?).map_err(|_| first))
     }
+    /// Another project just like this one, under a new name.
+    pub fn copy(&self, id: &str, name: &str) -> Result<String, String> {
+        let p = Project { id: new_id(), name: name.into(), ..self.load(id)? };
+        p.validate()?;
+        self.save(&p)?;
+        let _ = fs::copy(self.cover(id)?, self.cover(&p.id)?);
+        Ok(p.id)
+    }
     pub fn delete(&self, id: &str) -> Result<(), String> {
         for ext in ["json", "bak", "tmp", "png"] {
             match fs::remove_file(self.path(id, ext)?) {

@@ -185,9 +185,11 @@ impl Raster {
 
     /// `at` is how much of the clip has played, 0..1.
     pub fn text(&mut self, s: &TextStyle, short: f32, wrap: f32, at: f32) -> Arc<Image> {
+        let (text, marked) = s.marked();
+        let s = &TextStyle { text, ..s.clone() };
         let part = reveal(s, at);
-        let key = format!("{}|{short}|{wrap}|{part:?}", serde_json::to_string(s).unwrap_or_default());
-        self.cached(key, |r| r.draw_text(s, short, wrap, part))
+        let key = format!("{}|{short}|{wrap}|{part:?}|{marked:?}", serde_json::to_string(s).unwrap_or_default());
+        self.cached(key, |r| r.draw_text(s, short, wrap, part, &marked))
     }
 
     pub fn shape(&mut self, shape: &str, color: [f32; 4], side: u32) -> Arc<Image> {
@@ -201,12 +203,12 @@ impl Raster {
         self.cached(format!("{name}|{color:?}|{side}|{step}"), |_| draw(name, color, side.clamp(8, 1024), step as f32 / STEPS as f32))
     }
 
-    fn draw_text(&mut self, s: &TextStyle, short: f32, wrap: f32, part: Reveal) -> Image {
-        let flat = self.draw_flat(s, short, wrap, part);
+    fn draw_text(&mut self, s: &TextStyle, short: f32, wrap: f32, part: Reveal, marked: &[std::ops::Range<usize>]) -> Image {
+        let flat = self.draw_flat(s, short, wrap, part, marked);
         if s.bend.abs() < 0.01 { flat } else { bend(&flat, s.bend) }
     }
 
-    fn draw_flat(&mut self, s: &TextStyle, short: f32, wrap: f32, part: Reveal) -> Image {
+    fn draw_flat(&mut self, s: &TextStyle, short: f32, wrap: f32, part: Reveal, marked: &[std::ops::Range<usize>]) -> Image {
         let px = (s.size * short).max(2.0);
         let mut buf = Buffer::new(&mut self.fonts, Metrics::new(px, px * s.leading));
         buf.set_wrap(Wrap::WordOrGlyph);
@@ -261,7 +263,7 @@ impl Raster {
         let mut ink = vec![0u8; w * h * 4];
         let mut cover = vec![0u8; w * h];
         let (ox, oy) = ((pad - x0).round() as i32, pad as i32);
-        let ([red, green, blue, a], [lr, lg, lb, _]) = (s.color.map(to8), s.reveal_color.map(to8));
+        let ([red, green, blue, a], [lr, lg, lb, _], [mr, mg, mb, _]) = (s.color.map(to8), s.reveal_color.map(to8), s.accent.map(to8));
         // Glyphs count bytes from the start of their line.
         let lines: Vec<usize> = std::iter::once(0).chain(s.text.match_indices('\n').map(|m| m.0 + 1)).collect();
         let count = s.text.chars().count() as f32;
@@ -272,8 +274,9 @@ impl Raster {
                 if from >= part.shown {
                     continue;
                 }
-                let color = if (part.lit.0..part.lit.1).contains(&from) { Color::rgb(lr, lg, lb) } else { Color::rgb(red, green, blue) };
-                let fade = s.color2[3] > 0.0 && !(part.lit.0..part.lit.1).contains(&from) && !pictures.iter().any(|r| r.contains(&from));
+                let (lit, special) = ((part.lit.0..part.lit.1).contains(&from), marked.iter().any(|r| r.contains(&from)));
+                let color = if lit { Color::rgb(lr, lg, lb) } else if special { Color::rgb(mr, mg, mb) } else { Color::rgb(red, green, blue) };
+                let fade = s.color2[3] > 0.0 && !lit && !special && !pictures.iter().any(|r| r.contains(&from));
                 // How far away this letter still is, 1 to 0.
                 let away = part.come.map_or(0.0, |c| {
                     let i = s.text[..from.min(s.text.len())].chars().count() as f32;
@@ -590,6 +593,24 @@ mod tests {
         let lit = r.text(&TextStyle { reveal_color: [1.0, 0.0, 0.0, 1.0], ..s("highlight", "ab\ncd") }, 300.0, 900.0, 0.9);
         let red: Vec<usize> = lit.data.chunks_exact(4).enumerate().filter(|(_, p)| p[0] > 200 && p[1] < 50).map(|x| x.0 / lit.width as usize).collect();
         assert!(!red.is_empty() && red.iter().all(|y| *y > lit.height as usize / 2));
+    }
+
+    #[test]
+    fn single_words_have_their_own_colour() {
+        let s = |text: &str, on: f32| TextStyle { text: text.into(), accent: [1.0, 0.0, 0.0, on], ..Default::default() };
+        assert_eq!(s("a *b c* d*", 0.0).marked(), ("a *b c* d*".into(), vec![]));
+        assert_eq!(s("a *b c* d*", 1.0).marked(), ("a b c d*".into(), vec![2..5]));
+        assert_eq!(s("**അ*ആ*", 1.0).marked(), ("അആ".into(), vec![3..6]));
+        let mut r = Raster::default();
+        let mut draw = |t: TextStyle| r.text(&t, 300.0, 900.0, 0.0);
+        let (a, b) = (draw(s("ab\n*cd*", 1.0)), draw(TextStyle { text: "ab\ncd".into(), ..Default::default() }));
+        assert_eq!((a.width, a.height), (b.width, b.height));
+        let red: Vec<usize> = a.data.chunks_exact(4).enumerate().filter(|(_, p)| p[0] > 200 && p[1] < 50).map(|x| x.0 / a.width as usize).collect();
+        assert!(!red.is_empty() && red.iter().all(|y| *y > a.height as usize / 2));
+        // The word being said is seen among them, too.
+        let lit = draw(TextStyle { reveal: "highlight".into(), reveal_color: [0.0, 1.0, 0.0, 1.0], ..s("*ab cd*", 1.0) });
+        let count = |f: fn(&[u8]) -> bool| lit.data.chunks_exact(4).filter(|p| f(p)).count();
+        assert!(count(|p| p[1] > 200 && p[0] < 50) > 20 && count(|p| p[0] > 200 && p[1] < 50) > 20);
     }
 
     #[test]

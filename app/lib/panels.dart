@@ -965,6 +965,48 @@ Widget _language(
 
 String? _code(ValueNotifier<String> v) => v.value.isEmpty ? null : v.value;
 
+/// Other words for some, in every caption of a track.
+class _Reword extends StatefulWidget {
+  const _Reword(this.s, this.track);
+  final Session s;
+  final Track track;
+  @override
+  State<_Reword> createState() => _RewordState();
+}
+
+class _RewordState extends State<_Reword> {
+  String find = '', instead = '';
+  @override
+  Widget build(BuildContext context) => column([
+    const Label('Find and replace'),
+    Field(
+      find,
+      (v) => find = v,
+      label: 'Words to find',
+      hint: 'Words to find',
+      onChanged: (v) => setState(() => find = v),
+    ),
+    Field(
+      instead,
+      (v) => instead = v,
+      label: 'Words to write instead',
+      hint: 'Words to write instead',
+      onChanged: (v) => instead = v,
+    ),
+    Btn(
+      'Replace in all captions',
+      icon: 'check',
+      onTap: find.isEmpty
+          ? null
+          : () => widget.s.edit('reword', {
+              'track': widget.track.id,
+              'find': find,
+              'with': instead,
+            }),
+    ),
+  ]);
+}
+
 class CaptionsPanel extends StatelessWidget {
   const CaptionsPanel(this.s, {super.key});
   final Session s;
@@ -1141,9 +1183,7 @@ class CaptionsPanel extends StatelessWidget {
     try {
       final done = await saveText(
         '${s.name}.srt',
-        writeSrt([
-          for (final c in t.clips) Cue(c.start, c.end, c.text!['text']),
-        ]),
+        writeSrt([for (final c in t.clips) Cue(c.start, c.end, c.words)]),
       );
       if (done) s.say('Captions saved');
     } on FileSystemException {
@@ -1202,6 +1242,7 @@ class CaptionsPanel extends StatelessWidget {
             ],
           ),
         Btn('Export SRT', icon: 'down', onTap: () => _export(t)),
+        _Reword(s, t),
         _translate(t),
       ],
     ]);
@@ -1282,6 +1323,24 @@ class _StickerPanelState extends State<StickerPanel> {
   ]);
 }
 
+/// Moves the cut before [c]; everything else stays where it is.
+Widget cutMover(Session s, Clip c) => column([
+  const Label('Move the cut, in frames'),
+  Row(
+    children: [
+      for (final n in const [-10, -1, 1, 10]) ...[
+        if (n != -10) const SizedBox(width: 8),
+        Expanded(
+          child: Btn(
+            n < 0 ? '−${-n}' : '+$n',
+            onTap: () => s.edit('roll', {'clip': c.id, 'by': n * s.frame}),
+          ),
+        ),
+      ],
+    ],
+  ),
+]);
+
 class TransitionPanel extends StatelessWidget {
   const TransitionPanel(this.s, {super.key});
   final Session s;
@@ -1307,6 +1366,7 @@ class TransitionPanel extends StatelessWidget {
       Empty(
         'For the cut at ${short(c.start)}. Tap the square between two clips to pick another.',
       ),
+      if (s.before(c) != null) cutMover(s, c),
       if (now != null) ...[
         Dial(
           'Length',
@@ -3337,6 +3397,26 @@ class Section extends StatelessWidget {
         fromRgba(c.props['chroma_color']),
         (v) => _patch({'chroma_color': rgba(v).take(3).toList()}),
       ),
+      if (!isSound(s, c) && c.media != null)
+        ListenableBuilder(
+          listenable: Listenable.merge([s.choosing, s.colouring]),
+          builder: (_, _) => s.choosing.value == c.id
+              ? column([
+                  const Empty('Tap the colour in the preview that should go.'),
+                  Btn(
+                    'Cancel',
+                    icon: 'x',
+                    onTap: () => s.choosing.value = null,
+                  ),
+                ])
+              : Btn(
+                  s.colouring.value
+                      ? 'Looking at the colours…'
+                      : 'Pick it in the picture',
+                  icon: 'target',
+                  onTap: s.colouring.value ? null : () => s.startPicking(c),
+                ),
+        ),
       _plain('chroma_range', 'Range', 0, 1, 0.3),
     ],
   ];
@@ -3632,6 +3712,7 @@ class Section extends StatelessWidget {
         onChanged: (v, g) =>
             s.edit('slip', {'clip': c.id, 'from': timeOf(v)}, g),
       ),
+    if (s.before(c) != null) cutMover(s, c),
     Btn(
       c.media!['reversed'] == true ? 'Play forwards' : 'Play in reverse',
       icon: 'reverse',
@@ -3843,6 +3924,21 @@ class Section extends StatelessWidget {
           (v) => _style({'reveal_color': rgba(v)}),
         ),
       ColorRow('Fill', fromRgba(t['color']), (v) => _style({'color': rgba(v)})),
+      toggle(
+        'Single words in another colour',
+        fromRgba(t['accent'] ?? _off).a > 0,
+        (v) => _style({
+          'accent': v ? const [1.0, 0.8, 0.1, 1.0] : _off,
+        }),
+      ),
+      if (fromRgba(t['accent'] ?? _off).a > 0) ...[
+        const Empty('Put stars around them in the text, *like this*.'),
+        ColorRow(
+          'Their colour',
+          fromRgba(t['accent']),
+          (v) => _style({'accent': rgba(v)}),
+        ),
+      ],
       toggle(
         'Fade to a second colour',
         fromRgba(t['color2']).a > 0,
@@ -4129,3 +4225,5 @@ List<Widget> previewSettings(Session s) => [
         : 'Faster and cooler with large videos. Turns itself off if it causes trouble.',
   ),
 ];
+
+const _off = [0.0, 0.0, 0.0, 0.0];

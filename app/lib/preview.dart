@@ -113,9 +113,13 @@ class _PreviewState extends State<Preview> {
     (p.dy / size.height - 0.5).clamp(-0.6, 0.6),
   );
 
-  bool get _byHand => s.painting.value != null || s.pinning.value != null;
+  bool get _byHand =>
+      s.painting.value != null ||
+      s.pinning.value != null ||
+      s.choosing.value != null;
 
   void _handTap(Offset p, Size size) {
+    if (s.choosing.value != null) return s.pickColour(_onCanvas(p, size));
     if (s.painting.value == null) return;
     _paint = null;
     if (s.painted.value.length >= 40) return;
