@@ -4,6 +4,7 @@
 
 use crate::model::*;
 use crate::{hard, strain};
+pub use crate::reader::{VideoDecoder, probe};
 use crate::sound::{Bank, clean_name, part_name, stretched, warp_key};
 use ffmpeg_next as ff;
 use ff::ffi;
@@ -18,7 +19,7 @@ use std::sync::{Arc, Mutex};
 pub const RATE: u32 = 48_000;
 /// Flicks per 48 kHz sample.
 pub const SAMPLE: i64 = FLICKS / RATE as i64;
-const MAX_SIDE: u32 = 8192;
+pub(crate) const MAX_SIDE: u32 = 8192;
 /// Decoded audio is cached uncompressed on disk; cap it at six hours per file.
 const MAX_AUDIO_SAMPLES: u64 = RATE as u64 * 3600 * 6;
 pub const PEAKS_PER_SECOND: i64 = 50;
@@ -42,9 +43,12 @@ pub struct Image {
 
 impl Image {
     pub fn new(width: u32, height: u32, quarter_turns: u32, data: Vec<u8>) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         debug_assert_eq!(data.len(), (width * height * 4) as usize);
-        Image { id: NEXT.fetch_add(1, Ordering::Relaxed), width, height, quarter_turns, deep: false, data }
+        Image::made(width, height, quarter_turns, false, data)
+    }
+    pub(crate) fn made(width: u32, height: u32, quarter_turns: u32, deep: bool, data: Vec<u8>) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        Image { id: NEXT.fetch_add(1, Ordering::Relaxed), width, height, quarter_turns, deep, data }
     }
 
     pub fn upright(self) -> Self {
@@ -126,7 +130,12 @@ fn has_alpha(f: ff::format::Pixel) -> bool {
         || f == ff::format::Pixel::PAL8
 }
 
-pub fn probe(path: &str) -> Res<Asset> {
+pub(crate) fn name_of(path: &str) -> String {
+    Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+
+/// What `probe` finds out, in this process.
+pub(crate) fn probe_here(path: &str) -> Res<Asset> {
     let ictx = open(path)?;
     let audio = ictx.streams().best(ff::media::Type::Audio).is_some();
     // Cover art in music files is not video.
@@ -137,7 +146,7 @@ pub fn probe(path: &str) -> Res<Asset> {
     let mut asset = Asset {
         id: new_id(),
         path: path.into(),
-        name: Path::new(path).file_name().unwrap_or_default().to_string_lossy().into_owned(),
+        name: name_of(path),
         kind: AssetKind::Audio,
         duration: (ictx.duration().max(0) as i128 * FLICKS as i128 / 1_000_000) as Time,
         width: 0,
@@ -153,7 +162,7 @@ pub fn probe(path: &str) -> Res<Asset> {
         let sar = unsafe { (*(*s.as_ptr()).codecpar).sample_aspect_ratio };
         drop(ictx);
         // Decoding one frame proves the file is usable and reveals EXIF rotation.
-        let mut d = VideoDecoder::open(path, 64, 64)?;
+        let mut d = Decoder::open(path, 64, 64)?;
         let f = d.frame_at(0)?;
         let (mut w, h) = d.source;
         if sar.num > 0 && sar.den > 0 && sar.num != sar.den {
@@ -174,8 +183,8 @@ pub fn probe(path: &str) -> Res<Asset> {
     Ok(asset)
 }
 
-/// Decodes one video stream, scaled to fit a bound, to the frame visible at a time.
-pub struct VideoDecoder {
+/// What `VideoDecoder` does, in this process.
+pub struct Decoder {
     input: ff::format::context::Input,
     stream: usize,
     base: ff::Rational,
@@ -198,7 +207,7 @@ pub struct VideoDecoder {
     /// Recent frames kept while stepping backwards.
     back: VecDeque<(Time, Arc<Image>)>,
     /// Set while the graphics chip decodes.
-    hard: Option<(hard::Way, hard::Pass)>,
+    hard: Option<hard::Way>,
     /// A packet that the hardware had no room for.
     waiting: Option<ff::Packet>,
     /// When the last frame that came out began.
@@ -222,7 +231,7 @@ fn soft(parameters: ff::codec::Parameters, base: ff::Rational) -> Res<ff::decode
     ctx.decoder().video().map_err(err("this video format cannot be decoded"))
 }
 
-impl VideoDecoder {
+impl Decoder {
     pub fn open(path: &str, max_w: u32, max_h: u32) -> Res<Self> {
         let input = open(path)?;
         let s = input.streams().best(ff::media::Type::Video).ok_or("no video in this file")?;
@@ -234,7 +243,7 @@ impl VideoDecoder {
         if source.0 == 0 || source.1 == 0 || source.0 > MAX_SIDE || source.1 > MAX_SIDE {
             return Err("the picture is too large".into());
         }
-        Ok(VideoDecoder {
+        Ok(Decoder {
             input, stream, base, start, decoder, turns, source,
             bound: (max_w.max(2), max_h.max(2)),
             scaler: None, hdr: None, keep: false, next: None, current: None, draining: false, ended: false,
@@ -245,17 +254,17 @@ impl VideoDecoder {
     }
 
     /// The kind of video, and how many bits its colours have.
-    pub fn kind(&self) -> (ff::codec::Id, i32) {
+    pub fn kind(&self) -> (u8, i32) {
         let d = unsafe { ffi::av_pix_fmt_desc_get(self.decoder.format().into()).as_ref() };
-        (self.decoder.id(), d.map_or(8, |d| d.comp[0].depth))
+        (hard::kind(self.decoder.id()), d.map_or(8, |d| d.comp[0].depth))
     }
     pub fn is_hard(&self) -> bool {
         self.hard.is_some()
     }
     /// The same, decoded by the graphics chip.
-    pub fn harden(mut self, way: hard::Way, pass: hard::Pass) -> Option<Self> {
+    pub fn harden(mut self, way: hard::Way) -> Option<Self> {
         self.decoder = hard::open(self.input.stream(self.stream)?.parameters(), self.base, &way)?;
-        self.hard = Some((way, pass));
+        self.hard = Some(way);
         Some(self)
     }
     /// Goes on in software.
@@ -275,7 +284,7 @@ impl VideoDecoder {
                 Ok(()) => {
                     let t = f.timestamp().map_or(0, |ts| to_flicks(ts, self.base) - self.start);
                     let f = match &self.hard {
-                        Some((way, _)) => hard::fetch(f, way).ok_or(LOST)?,
+                        Some(way) => hard::fetch(f, way).ok_or(LOST)?,
                         None => f,
                     };
                     self.at = Some(t);
@@ -319,7 +328,7 @@ impl VideoDecoder {
         }
     }
 
-    fn seek(&mut self, t: Time) -> Res<()> {
+    pub fn seek(&mut self, t: Time) -> Res<()> {
         let us = ((t.max(0) + self.start) as i128 * 1_000_000 / FLICKS as i128) as i64;
         if self.input.seek(us, ..us + 1).is_err() {
             // Some containers have no index: start over from the beginning.
@@ -406,7 +415,7 @@ impl VideoDecoder {
     }
 
     /// After `frame_at(t)`: when that frame began, and the one that follows it.
-    fn around(&mut self, t: Time) -> Option<(Time, Time, Arc<Image>)> {
+    pub fn around(&mut self, t: Time) -> Option<(Time, Time, Arc<Image>)> {
         let t = t.max(0) + SLOP;
         if let Some(i) = self.back.iter().rposition(|(bt, _)| *bt <= t).filter(|&i| i + 1 < self.back.len()) {
             return Some((self.back[i].0, self.back[i + 1].0, self.back[i + 1].1.clone()));
@@ -488,7 +497,7 @@ impl VideoDecoder {
             premultiply(&mut data);
         }
         if deep {
-            return Ok(Image { deep, data, ..Image::new(ow as u32, oh as u32, turns, vec![0; ow * oh * 4]) });
+            return Ok(Image::made(ow as u32, oh as u32, turns, true, data));
         }
         Ok(Image::new(ow as u32, oh as u32, turns, data))
     }
@@ -740,7 +749,10 @@ impl FramePool {
                 *used = self.tick;
                 return Pending::Ready(Ok((img.clone(), None)));
             }
-            let r = VideoDecoder::open(&a.path, self.bound.0, self.bound.1).and_then(|d| VideoDecoder { keep: self.keep, ..d }.frame_at(0));
+            let r = VideoDecoder::open(&a.path, self.bound.0, self.bound.1).and_then(|mut d| {
+                d.keep = self.keep;
+                d.frame_at(0)
+            });
             if let Ok(img) = &r {
                 self.stills.insert(a.id.clone(), (self.tick, img.clone()));
                 while self.stills.len() > strain::share(MAX_STILLS) {
@@ -822,15 +834,25 @@ pub fn cache_audio(a: &Asset, cache: &Path) -> Res<()> {
     if to.exists() {
         return Ok(());
     }
-    let mut input = open(&a.path)?;
+    let tmp = to.with_extension("pcm.tmp");
+    let out = File::create(&tmp).map_err(err("cannot write the cache"))?;
+    let done = crate::reader::sound(&a.path, out);
+    if done.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    done.and_then(|_| publish(&tmp, &to))
+}
+
+/// Writes the sound of a file as 48 kHz stereo, in this process.
+pub(crate) fn sound_here(path: &str, out: File) -> Res<()> {
+    let mut input = open(path)?;
     let s = input.streams().best(ff::media::Type::Audio).ok_or("no audio in this file")?;
     let (index, base) = (s.index(), s.time_base());
     let origin = unsafe { (*input.as_ptr()).start_time };
     let start = if origin == ffi::AV_NOPTS_VALUE { 0 } else { to_flicks(origin, ff::Rational(1, 1_000_000)) };
     let ctx = ff::codec::context::Context::from_parameters(s.parameters()).map_err(err("decoder"))?;
     let mut dec = ctx.decoder().audio().map_err(err("this audio format cannot be decoded"))?;
-    let tmp = to.with_extension("pcm.tmp");
-    let mut out = BufWriter::with_capacity(1 << 20, File::create(&tmp).map_err(err("cannot write the cache"))?);
+    let mut out = BufWriter::with_capacity(1 << 20, out);
     let mut written: u64 = 0;
     let mut swr: Option<(ff::software::resampling::Context, ff::format::Sample, u32, u16)> = None;
     let stereo = ff::ChannelLayout::STEREO;
@@ -891,8 +913,7 @@ pub fn cache_audio(a: &Asset, cache: &Path) -> Res<()> {
             }
         }
     }
-    out.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(err("cannot write the cache"))?;
-    publish(&tmp, &to)
+    out.into_inner().map_err(|e| e.to_string())?.sync_all().map_err(err("cannot write the cache"))
 }
 
 /// Loudest sample per 1/50 s as one byte each, for waveforms.

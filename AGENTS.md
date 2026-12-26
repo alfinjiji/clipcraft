@@ -11,7 +11,7 @@ Scope and status: `docs/flutter/PLAN.md`.
   measures camera motion, `flow` works out moments between frames, `scopes` measures colours for charts, `follow` follows objects, `face` finds, reshapes and makes up faces, `body` finds and reshapes bodies, `erase` takes things out of pictures, `plane` leans pictures, `tone` improves colours, `stickers` draws moving stickers,
   `split` parts voices from music, `screen` records the screen, `align` lines up cameras by their sound, `find` finds pauses, new shots and loudness,
   `draft` makes first cuts, `music` composes tunes, `lut` keeps colour looks from files, `speech` writes captions, `translate` translates them, `proxy`
-  makes light copies for the preview. `api` and `ffi` are the only boundary.
+  makes light copies for the preview, `reader` reads media in processes of their own on Linux. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
   `Session.edit`. The interface never decides editing rules.
 - `app/lib/words.dart`: the menus' texts in Hindi and Malayalam; `keys.dart`: keyboard shortcuts.
@@ -36,6 +36,8 @@ Scope and status: `docs/flutter/PLAN.md`.
 - Nothing slow on the interface thread, and nothing that waits in the audio callback.
 - Treat media, captions and project files as hostile. Keep the limits.
 - Kotlin called by name from C++ needs `@Keep`; release builds strip it otherwise.
+- Open media only through `VideoDecoder`, `probe` and `cache_audio`. What `clipcraft-reader` answers is as
+  untrusted as the file; what it may do is in `reader::cage`, and grows only for a reason.
 - No network access but the update button's, and only when pressed. No control in the interface before it works.
 - A new filter, effect, transition or shape goes in the list in `model.rs`, then the shader or
   raster code, then regenerate its picture with the `looks` example. Same for a new template.
@@ -50,7 +52,7 @@ Scope and status: `docs/flutter/PLAN.md`.
 engine/models/fetch.sh                  # once
 cd engine && cargo test                 # needs ffmpeg tools, espeak-ng and a Vulkan device
 cd engine && CC_SOUND=1 cargo test voice     # recording; needs a speaker and a microphone hearing something
-cd engine && cargo build --release --lib
+cd engine && cargo build --release --lib --bins
 cd engine && cargo run --example corrupt -- 60 tests/media/ramp.mp4 tests/media/tone.mp3   # after parser changes
 cd engine && cargo run --example soak -- 300 tests/media/*.*   # after changes to threads or memory
 cd app && flutter analyze && flutter test   # uses the release engine

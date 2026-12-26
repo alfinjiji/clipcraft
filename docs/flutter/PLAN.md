@@ -47,13 +47,14 @@ engine/  Rust: model, edits and undo, media (FFmpeg), GPU compositor (wgpu),
 | Decision | Reason |
 | --- | --- |
 | Rust engine | It parses untrusted media settings and project files; memory safety matters |
+| On Linux, media files are read by processes that may do nothing else, one for each | A file made to break FFmpeg gets nothing, and a crash costs one clip instead of the app |
 | One wgpu renderer for preview and export | What you see is what you export |
 | FFmpeg on every native platform, using its wrappers for hardware codecs | One code path to test. Replaces the earlier idea of an adapter per platform |
 | Engine owns the project; Dart holds a snapshot | Two models would drift |
 | Time in integer flicks, snapped to frames | No rounding drift at any frame rate |
 | One JSON file per project, written atomically with a backup | Simple to inspect and recover |
 | On Android with Vulkan the preview goes from graphics memory straight to the screen; elsewhere it is copied through memory | Copying works on every driver, so it is also the fallback |
-| The graphics chip decodes videos only after it gave the same pictures as the processor, and is dropped if it ever crashes | Such drivers differ by vendor and cannot all be tested |
+| The graphics chip decodes videos only after it gave the same pictures as the processor in full size, and is dropped if it ever crashes | Such drivers differ by vendor and cannot all be tested |
 
 The Ubuntu package links to the system's FFmpeg, a GPL build that includes x264, and does not
 contain it. The Android, Windows and Mac apps contain an LGPL build without it.
@@ -109,8 +110,13 @@ In place:
   Files for more languages and for translating are added by hand and refused unless their hash is known.
 - Damaged media and project files are run through the parsers with the `corrupt` example. Thousands of random edits
   run in the tests, and the `soak` example uses the whole engine at random while watching memory.
+- On Linux each media file is read by a small process of its own. It may read that one file and system
+  libraries, and can neither write, reach a network, start programs nor signal others (Landlock and seccomp).
+  Its answers are checked, a file that makes it stop or hang is reported, and if the driver of a graphics chip
+  takes it down, software goes on at the same place. The app itself never loads such a driver to decode.
 
-To do: run FFmpeg in a separate low-privilege process.
+To do: the same on Android, Windows and Macs, where files are still read inside the app. There, the systems
+offer other means (an isolated service, an app container, a sandbox profile).
 
 ## 7. Testing
 

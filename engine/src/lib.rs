@@ -26,6 +26,7 @@ pub mod plane;
 pub mod player;
 pub mod proxy;
 pub mod raster;
+pub mod reader;
 pub mod record;
 pub mod render;
 pub mod scopes;
