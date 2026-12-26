@@ -196,14 +196,19 @@ class _TimelineState extends State<Timeline> {
     if (d.pointerCount > 1 || d.kind == PointerDeviceKind.trackpad) {
       return _begin(_Drag.pan);
     }
+    // A finger on a wide screen scrolls, since there is no wheel; a selected clip it moves.
+    final finger = !phone && d.kind == PointerDeviceKind.touch;
     final hit = _hit(_down);
     if (hit != null && !hit.$2.track.locked) {
       final e = _edge(_down, hit.$1);
       if (e != _Drag.none) return _begin(e, hit.$1);
-      if (!phone) return _begin(_Drag.move, hit.$1);
+      if (!phone && (!finger || s.isSelected(hit.$1.id))) {
+        return _begin(_Drag.move, hit.$1);
+      }
     }
-    _begin(phone ? _Drag.pan : _Drag.scrub);
-    if (!phone) s.seek(_timeAt(_down.dx));
+    final pan = phone || finger && _down.dy >= _ruler;
+    _begin(pan ? _Drag.pan : _Drag.scrub);
+    if (!pan) s.seek(_timeAt(_down.dx));
   }
 
   void _scaleUpdate(ScaleUpdateDetails d) {

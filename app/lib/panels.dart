@@ -2969,7 +2969,11 @@ class Section extends StatelessWidget {
     if (c.props['chroma'] == true) ...[
       Seg(
         const {'g': 'Green', 'b': 'Blue'},
-        null,
+        switch (fromRgba(c.props['chroma_color'])) {
+          final k when k == const Color(0xFF00FF00) => 'g',
+          final k when k == const Color(0xFF0000FF) => 'b',
+          _ => null,
+        },
         (v) => _patch({
           'chroma_color': v == 'g' ? [0, 1, 0] : [0, 0, 1],
         }),
