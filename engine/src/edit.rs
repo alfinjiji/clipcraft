@@ -322,6 +322,7 @@ pub fn clip(content: Content, start: Time, duration: Time) -> Clip {
         transition: None,
         beats: vec![],
         group: None,
+        kept: None,
     }
 }
 
@@ -514,7 +515,24 @@ fn pan(path: &[(Time, f32)]) -> Vec<Key> {
 
 /// Plays the same source in `ratio` times the time, moving keyframes along.
 fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time>) {
-    let d = ((c.duration as f64 * ratio + 0.5) as Time).div_euclid(frame) * frame;
+    // How fast the source went by until now, and whether the clip used it to the end.
+    let new = c.source_offset(c.duration) / c.duration as f64;
+    let old = ratio * new;
+    let to_end = match (source, &c.content) {
+        (Some(len), Content::Media { source_in, .. }) => (len - source_in) as f64 - c.duration as f64 * old <= old * frame as f64 + 1.0,
+        _ => false,
+    };
+    let now = c.duration as f64 * old;
+    // Trusted only while it is within a frame of what the clip uses, as after rounding.
+    let used = match c.kept {
+        Some([d, a]) if d == c.duration && (a as f64 - now).abs() <= old * frame as f64 => a as f64,
+        _ => now,
+    };
+    let mut d = ((used / new + 0.5) as Time).div_euclid(frame) * frame;
+    if to_end && let (Some(len), Content::Media { source_in, .. }) = (source, &c.content) {
+        // Whole frames rarely fit a speed exactly; without this each change could lose the last one.
+        d = d.max(((len - source_in) as f64 / new / frame as f64 - 0.01).ceil() as Time * frame);
+    }
     c.duration = d.min(next - c.start).max(frame);
     // Rounding up never reaches more than a frame past the end of the source.
     if let (Some(len), Content::Media { source_in, .. }) = (source, &c.content) {
@@ -522,9 +540,42 @@ fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time
         let most = ((len - source_in) as f64 / average / frame as f64).ceil() as Time * frame;
         c.duration = c.duration.min(most).max(frame);
     }
+    c.kept = Some([c.duration, used.round() as Time]);
     for keys in c.keys.values_mut() {
         keys.iter_mut().for_each(|k| k.t = (k.t as f64 * ratio).round() as Time);
         keys.dedup_by_key(|k| k.t);
+    }
+}
+
+/// Keeps captions with what is said after `spans` were cut from a clip that ended at `end`.
+/// With `ripple`, as on the main track, everything later moved up too.
+fn follow_cuts(p: &mut Project, spans: &[(Time, Time)], end: Time, ripple: bool) {
+    let Some(start) = spans.first().map(|s| s.0) else { return };
+    let shortest = p.frame() * 2;
+    let moved = |t: Time| {
+        if t <= start || (t > end && !ripple) {
+            return t;
+        }
+        t - spans.iter().map(|&(from, to)| (t.min(to) - from).max(0)).sum::<Time>()
+    };
+    for track in p.tracks.iter_mut().filter(|t| t.captions && !t.locked) {
+        track.clips.retain_mut(|c| {
+            let (from, to) = (moved(c.start), moved(c.end()));
+            if (from, to) == (c.start, c.end()) {
+                return true;
+            }
+            (c.start, c.duration) = (from, to - from);
+            c.keys.values_mut().for_each(|k| k.retain(|k| k.t <= to - from));
+            c.keys.retain(|_, k| !k.is_empty());
+            to - from >= shortest
+        });
+        // One that reached past the cut clip stays clear of the next.
+        for i in 1..track.clips.len() {
+            let next = track.clips[i].start;
+            let before = &mut track.clips[i - 1];
+            before.duration = before.duration.min(next - before.start);
+        }
+        track.clips.retain(|c| c.duration > 0);
     }
 }
 
@@ -624,7 +675,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             if items.is_empty() || items.len() > 2_000 {
                 return Err("the caption file has no usable captions".into());
             }
-            let mut track = Track::new(TrackKind::Text);
+            let mut track = Track { captions: true, ..Track::new(TrackKind::Text) };
             for i in items {
                 let start = p.snap(i.start.clamp(0, MAX_TIME)).max(track.clips.last().map_or(0, Clip::end));
                 let end = p.snap(i.end.clamp(0, MAX_TIME)).max(start + p.frame());
@@ -1064,7 +1115,8 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
                 return Err("a transition needs another clip directly before this one".into());
             }
             let longest = cs[ci].duration.min(cs[ci - 1].duration);
-            let d = p.snap(duration.unwrap_or(FLICKS / 2)).clamp(p.frame() * 2, longest.max(p.frame() * 2));
+            let old = cs[ci].transition.as_ref().map(|t| t.duration);
+            let d = p.snap(duration.or(old).unwrap_or(FLICKS / 2)).clamp(p.frame() * 2, longest.max(p.frame() * 2));
             p.tracks[ti].clips[ci].transition = kind.map(|kind| Transition { kind, duration: d });
         }
         Edit::TrackFlags { track, muted, hidden, locked } => {
@@ -1192,9 +1244,10 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             if spans.iter().map(|s| s.1 - s.0).sum::<Time>() >= end - start {
                 return Err("that would leave nothing of the clip".into());
             }
-            for (from, to) in spans.into_iter().rev() {
+            for &(from, to) in spans.iter().rev() {
                 let mut i = ci;
-                if to < end {
+                // Stretches may touch: then the clip already ends here.
+                if to < p.tracks[ti].clips[ci].end() {
                     split_at(p, ti, ci, to)?;
                 }
                 if from > start {
@@ -1207,6 +1260,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
                     c.start -= to - from;
                 }
             }
+            follow_cuts(p, &spans, end, ti == 0);
             select = p.tracks[ti].clips.get(ci).map(|c| c.id.clone());
         }
         Edit::SplitMany { clip, mut times } => {
@@ -1374,6 +1428,47 @@ mod tests {
             assert_eq!(src(&cs[0]).1, src(&cs[1]).0);
             let want = if reverse { (10 * FLICKS, 0) } else { (0, 10 * FLICKS) };
             assert_eq!((src(&cs[0]).0, src(&cs[1]).1), want);
+        }
+    }
+
+    #[test]
+    fn captions_move_with_what_is_cut_out() {
+        let (mut e, a) = editor();
+        let s = FLICKS;
+        let items: Vec<Value> = [(0, 2), (4, 5), (6, 8)].iter().map(|(a, b)| json!({"start":a*s,"end":b*s,"text":"x"})).collect();
+        go(&mut e, json!({"op":"add_captions","items":items})).unwrap();
+        go(&mut e, json!({"op":"cut_out","clip":a,"spans":[[2*s,4*s],[4*s,5*s]]})).unwrap();
+        let track = e.project.tracks.iter().find(|t| t.captions).unwrap();
+        assert_eq!(track.clips.iter().map(|c| (c.start / s, c.end() / s)).collect::<Vec<_>>(), [(0, 2), (3, 5)]);
+        assert!(e.undo());
+        assert_eq!(e.project.tracks.iter().find(|t| t.captions).unwrap().clips.len(), 3);
+    }
+
+    #[test]
+    fn another_transition_keeps_the_length() {
+        let (mut e, a) = editor();
+        let b = go(&mut e, json!({"op":"duplicate","clip":a})).unwrap();
+        go(&mut e, json!({"op":"transition","clip":b,"kind":"dissolve","duration":2*FLICKS})).unwrap();
+        go(&mut e, json!({"op":"transition","clip":b,"kind":"dissolve"})).unwrap();
+        assert_eq!(e.project.clip(&b).unwrap().transition.as_ref().unwrap().duration, 2 * FLICKS);
+    }
+
+    #[test]
+    fn a_curve_and_back_keeps_the_whole_source() {
+        let (mut e, c) = editor();
+        let before = e.project.clip(&c).unwrap().duration;
+        for points in [json!([[0, 2.5], [0.4, 0.4], [0.6, 0.4], [1, 2.5]]), json!([[0, 0.5], [1, 3.0]])] {
+            go(&mut e, json!({"op":"speed_curve","clip":c,"points":points})).unwrap();
+            go(&mut e, json!({"op":"speed","clip":c,"speed":1.0})).unwrap();
+            assert_eq!(e.project.clip(&c).unwrap().duration, before);
+        }
+        // The first part of a split stops short of the end of the source, and keeps its frames too.
+        go(&mut e, json!({"op":"split","clip":c,"at":before / 3})).unwrap();
+        let part = e.project.clip(&c).unwrap().duration;
+        for points in [json!([[0, 2.5], [0.4, 0.4], [0.6, 0.4], [1, 2.5]]), json!([[0, 4.0], [0.5, 0.7], [1, 0.5]])] {
+            go(&mut e, json!({"op":"speed_curve","clip":c,"points":points})).unwrap();
+            go(&mut e, json!({"op":"speed","clip":c,"speed":1.0})).unwrap();
+            assert_eq!(e.project.clip(&c).unwrap().duration, part);
         }
     }
 

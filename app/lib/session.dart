@@ -449,9 +449,11 @@ class Session extends ChangeNotifier {
   });
 
   /// Makes one clip of all that are selected, and the other way round.
-  void combine() => edit('wrap', {
-    'clips': [for (final c in selection) c.id],
-  });
+  void combine() {
+    final ids = [for (final c in selection) c.id];
+    if (edit('wrap', {'clips': ids})) picking.value = false;
+  }
+
   void takeApart(Clip c) => edit('unwrap', {'clip': c.id});
 
   /// The combined clip whose own clips are being edited, as it was in the film.
