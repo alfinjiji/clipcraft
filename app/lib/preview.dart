@@ -104,6 +104,98 @@ class _PreviewState extends State<Preview> {
     _line = null;
   }
 
+  // Putting corners in place, or painting over something: which corner, or the line so far.
+  int? _pin;
+  List<Offset>? _paint;
+
+  static Offset _onCanvas(Offset p, Size size) => Offset(
+    (p.dx / size.width - 0.5).clamp(-0.6, 0.6),
+    (p.dy / size.height - 0.5).clamp(-0.6, 0.6),
+  );
+
+  bool get _byHand => s.painting.value != null || s.pinning.value != null;
+
+  void _handTap(Offset p, Size size) {
+    if (s.painting.value == null) return;
+    _paint = null;
+    if (s.painted.value.length >= 40) return;
+    s.painted.value = [
+      ...s.painted.value,
+      (s.brush.value, [_onCanvas(p, size)]),
+    ];
+  }
+
+  void _handStart(Size size) {
+    if (s.painting.value != null) {
+      if (s.painted.value.length >= 40) return;
+      final line = _paint = [_onCanvas(_down, size)];
+      s.painted.value = [...s.painted.value, (s.brush.value, line)];
+      return;
+    }
+    final c = s.find(s.pinning.value), b = _boundsOf(s.pinning.value);
+    if (c == null || b == null) return;
+    final l = _local(b, _down, size), h = _half(b, size);
+    var reach = 30.0;
+    _pin = null;
+    for (final (i, q) in Session.cornersOf(c).indexed) {
+      final d = (_inClip(q, h) - l).distance;
+      if (d < reach) {
+        _pin = i;
+        reach = d;
+      }
+    }
+    _group = s.group();
+  }
+
+  void _handUpdate(Offset p, Size size) {
+    if (_paint case final line?) {
+      final at = _onCanvas(p, size);
+      final off = at - line.last;
+      final far = Offset(off.dx * size.width / size.height, off.dy).distance;
+      if (far < s.brush.value / 6 || line.length >= 400) return;
+      line.add(at);
+      s.painted.value = [...s.painted.value];
+      return;
+    }
+    final c = s.find(s.pinning.value), b = _boundsOf(s.pinning.value);
+    if (_pin == null || c == null || b == null) return;
+    final l = _local(b, p, size), h = _half(b, size);
+    final now = [...Session.cornersOf(c)];
+    now[_pin!] = Offset(
+      (l.dx / math.max(h.width, 1)).clamp(-10, 10),
+      (l.dy / math.max(h.height, 1)).clamp(-10, 10),
+    );
+    // Held back where the picture would fold over.
+    if (!_opens(now)) return;
+    s.setPropRaw(c, 'pin', [
+      for (final q in now) [q.dx, q.dy],
+    ], _group);
+  }
+
+  static bool _opens(List<Offset> q) => [0, 1, 2, 3].every((i) {
+    final u = q[(i + 1) % 4] - q[i], v = q[(i + 2) % 4] - q[(i + 1) % 4];
+    return u.dx * v.dy - u.dy * v.dx > 0.02;
+  });
+
+  /// The corners of a picture that leans or is pinned, in pixels.
+  static List<Offset>? _cornersOf(Map b, Size size) => switch (b['corners']) {
+    final List q => [
+      for (final p in q)
+        Offset((p[0] as num) * size.width, (p[1] as num) * size.height),
+    ],
+    _ => null,
+  };
+
+  /// Whether [p] is on the picture, or at most [near] pixels beside a small one.
+  static bool _on(Map b, Offset p, Size size, [double near = 0]) {
+    if (_cornersOf(b, size) case final q?) {
+      return (Path()..addPolygon(q, true)).contains(p);
+    }
+    final l = _local(b, p, size), h = _half(b, size);
+    return l.dx.abs() <= math.max(h.width, near) &&
+        l.dy.abs() <= math.max(h.height, near);
+  }
+
   Map<String, dynamic>? _boundsOf(String? id) =>
       s.bounds.value.where((b) => b['id'] == id).lastOrNull;
 
@@ -126,10 +218,7 @@ class _PreviewState extends State<Preview> {
     final t = s.playhead.value;
     final under = [
       for (final b in s.bounds.value.reversed)
-        if (_local(b, p, size) case final l
-            when l.dx.abs() <= math.max(_half(b, size).width, 14) &&
-                l.dy.abs() <= math.max(_half(b, size).height, 14))
-          ?s.find(b['id']),
+        if (_on(b, p, size, 14)) ?s.find(b['id']),
     ];
     // During a transition the leaving clip is drawn too; prefer the current one.
     return (under.where((c) => t >= c.start && t < c.end).firstOrNull ??
@@ -140,6 +229,9 @@ class _PreviewState extends State<Preview> {
   bool _onCorner(Offset p, Size size) {
     final b = _boundsOf(s.selected);
     if (b == null) return false;
+    if (_cornersOf(b, size) case final q?) {
+      return q.any((q) => (q - p).distance < 20);
+    }
     final l = _local(b, p, size), h = _half(b, size);
     return (Offset(l.dx.abs(), l.dy.abs()) - Offset(h.width, h.height))
             .distance <
@@ -169,11 +261,8 @@ class _PreviewState extends State<Preview> {
     _turn = c.propAt('rotation', t);
   }
 
-  bool _hitSelected(Offset p, Size size) {
-    final b = _boundsOf(s.selected)!;
-    final l = _local(b, p, size), h = _half(b, size);
-    return l.dx.abs() <= h.width && l.dy.abs() <= h.height;
-  }
+  bool _hitSelected(Offset p, Size size) =>
+      _on(_boundsOf(s.selected)!, p, size);
 
   void _update(ScaleUpdateDetails d, Size size) {
     final c = _held;
@@ -223,17 +312,25 @@ class _PreviewState extends State<Preview> {
                 onPointerDown: (e) => _down = e.localPosition,
                 child: GestureDetector(
                   behavior: HitTestBehavior.opaque,
-                  onTapUp: (d) => s.drawing.value != null
+                  onTapUp: (d) => _byHand
+                      ? _handTap(d.localPosition, size)
+                      : s.drawing.value != null
                       ? _drawTap(d.localPosition, size)
                       : s.selected = _hit(d.localPosition, size),
-                  onScaleStart: (d) => s.drawing.value != null
+                  onScaleStart: (d) => _byHand
+                      ? _handStart(size)
+                      : s.drawing.value != null
                       ? _drawStart(size)
                       : _start(d, size),
-                  onScaleUpdate: (d) => s.drawing.value != null
+                  onScaleUpdate: (d) => _byHand
+                      ? _handUpdate(d.localFocalPoint, size)
+                      : s.drawing.value != null
                       ? _drawUpdate(d.localFocalPoint, size)
                       : _update(d, size),
                   onScaleEnd: (_) => setState(() {
                     _drawEnd();
+                    _pin = null;
+                    _paint = null;
                     _held = null;
                     _midX = _midY = false;
                   }),
@@ -306,6 +403,9 @@ class _HandlePainter extends CustomPainter {
           t.s.guides,
           t.s.drawing,
           t.s.outline,
+          t.s.painting,
+          t.s.painted,
+          t.s.pinning,
         ]),
       );
   final _PreviewState t;
@@ -313,6 +413,7 @@ class _HandlePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (t.s.guides.value) _guides(canvas, size);
     if (t.s.drawing.value != null) return _drawing(canvas, size);
+    if (t.s.painting.value != null) return _painting(canvas, size);
     final b = t._boundsOf(t.s.selected);
     if (b == null || t.s.playing.value) return;
     final line = Paint()
@@ -336,6 +437,14 @@ class _HandlePainter extends CustomPainter {
         );
       }
     }
+    final corners = _PreviewState._cornersOf(b, size);
+    if (corners != null) {
+      canvas.drawPath(Path()..addPolygon(corners, true), line);
+      for (final p in corners) {
+        _handle(canvas, p);
+      }
+      return;
+    }
     final h = _PreviewState._half(b, size);
     canvas.translate(
       _PreviewState._n(b, 'x') * size.width,
@@ -354,14 +463,43 @@ class _HandlePainter extends CustomPainter {
       box.bottomLeft,
       box.bottomRight,
     ]) {
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(
-          Rect.fromCenter(center: p, width: 10, height: 10),
-          const Radius.circular(3),
-        ),
-        Paint()..color = C.accent,
+      _handle(canvas, p);
+    }
+  }
+
+  void _handle(Canvas canvas, Offset p) {
+    final size = t.s.pinning.value != null ? 16.0 : 10.0;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: p, width: size, height: size),
+        Radius.circular(size * 0.3),
+      ),
+      Paint()..color = C.accent,
+    );
+  }
+
+  /// What is painted over, seen through.
+  void _painting(Canvas canvas, Size size) {
+    canvas.saveLayer(
+      Offset.zero & size,
+      Paint()..color = const Color(0x8CFFFFFF),
+    );
+    for (final (width, points) in t.s.painted.value) {
+      final at = [
+        for (final p in points)
+          Offset((p.dx + 0.5) * size.width, (p.dy + 0.5) * size.height),
+      ];
+      canvas.drawPoints(
+        at.length == 1 ? ui.PointMode.points : ui.PointMode.polygon,
+        at,
+        Paint()
+          ..color = C.danger
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round
+          ..strokeWidth = width * size.height,
       );
     }
+    canvas.restore();
   }
 
   /// Thirds, and the part that no phone or app covers.

@@ -20,12 +20,12 @@ platform documentation, and general editing conventions (timeline, trim handles,
 
 | Area | Works today | Not built yet |
 | --- | --- | --- |
-| Timeline | Multi-track, trim, split, move, snap, selecting several clips to move, copy, delete or join, markers, layers that change what is beneath them, duplicate, copy and paste of clips and looks, replacing files, cutting out pauses, cutting by words, splitting at new shots, combining clips into one, several cameras lined up by their sound, cutting to the beat, freeze, reverse, speed curves, undo, autosave, templates, light copies of videos above 1080p, changing the clips inside combined ones | |
-| Picture | Scale, move, rotate, crop, flip, blend, 5 masks and drawn ones that move and turn, key colour, people cut-out, person in view, following objects that turn, change size or are hidden for a while, reshaping faces and bodies, make-up, steadying, 16 filters, 11 adjustments with sharpening and skin smoothing, looks from `.cube` files, tone curves, a mixer for 6 colours, blur, blurred picture behind, 29 effects, 26 transitions, 8 entrance and exit animations, 6 continuous ones, keyframes with 5 easings or a drawn curve for place, mask, light, colour and strength, smooth slow motion, guides, colour charts, HDR input and a preview of its bright light | |
-| Text | 11 styles, fonts, letter and line spacing, two-colour fills, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, SRT and VTT import, SRT export, 12 shape stickers, emoji, captions from speech in 14 languages, in 21 more and translated between 44 with files the user adds, reading aloud | |
-| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over with a text to read out, beat markers, noise removal, a three-part equaliser, 6 voice changers, lowering under other sound, equal loudness, natural pitch, 13 sound effects, 8 composed tunes of any length, listening before adding, taking voices and music apart | |
+| Timeline | Multi-track, trim, split, move, snap, selecting several clips to move, copy, delete or join, markers, layers that change what is beneath them, duplicate, copy and paste of clips and looks, replacing files, cutting out pauses, cutting by words, splitting at new shots, combining clips into one, several cameras lined up by their sound, cutting to the beat, freeze, reverse, speed curves, undo, autosave, 14 templates, a first cut made by itself, light copies of videos above 1080p, changing the clips inside combined ones | |
+| Picture | Scale, move, rotate, crop, flip, blend, perspective, removing things that stand still or move, colours improved by themselves or matched to another clip, 5 masks and drawn ones that move and turn, key colour, people cut-out or a blur behind them, person in view, following objects that turn, change size or are hidden for a while, reshaping faces and bodies, make-up, steadying, 16 filters, 11 adjustments with sharpening and skin smoothing, looks from `.cube` files, tone curves, a mixer for 6 colours, blur, blurred picture behind, 37 effects, 34 transitions, 12 entrance and exit animations, 9 continuous ones, keyframes with 5 easings or a drawn curve for place, mask, light, colour and strength, smooth slow motion, guides, colour charts, HDR input and a preview of its bright light | |
+| Text | 21 styles, fonts, letter and line spacing, two-colour fills, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, letters that rise, drop, appear or gather, SRT and VTT import, SRT export, 12 shape stickers, 16 that move, emoji, captions from speech in 14 languages, in 21 more and translated between 44 with files the user adds, reading aloud | |
+| Sound | Tracks, volume keyframes, fades, detach, waveforms, voice-over with a text to read out, beat markers, noise removal, a three-part equaliser, 13 voice changers, clearer speech, several takes, a loudness meter, lowering under other sound, equal loudness, natural pitch, 27 sound effects, 8 composed tunes of any length, listening before adding, taking voices and music apart | |
 | Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; HDR (HEVC, 10 bits, HLG) where the encoder allows; GIF, M4A sound, PNG picture; everything or a part, own bit rate, a chosen cover, several projects in a row | |
-| Projects | Filming with the phone's camera app, recording the screen on Android, Linux and Windows, atomic saves with a backup, one file that holds a project and its media, reopen, relink, recently deleted for 30 days, settings and storage, updating from inside the desktop app | Recording the screen on a Mac |
+| Projects | Filming with the phone's camera app, recording the screen on Android, Linux and Windows, atomic saves with a backup, one file that holds a project and its media, reopen, relink, recently deleted for 30 days, settings and storage, menus in three languages, changeable keys, updating from inside the desktop app | Recording the screen on a Mac |
 | Platforms | Linux; Android 10 and newer, run so far only in an emulator; Windows 10 and newer and Macs with Apple chips, run so far only on test machines | iOS: needs a paid Apple developer account to install. Web: needs another engine, as browsers cannot run this one |
 
 The design shows some of the unbuilt items. The app must not show a control before it works.
@@ -52,7 +52,8 @@ engine/  Rust: model, edits and undo, media (FFmpeg), GPU compositor (wgpu),
 | Engine owns the project; Dart holds a snapshot | Two models would drift |
 | Time in integer flicks, snapped to frames | No rounding drift at any frame rate |
 | One JSON file per project, written atomically with a backup | Simple to inspect and recover |
-| Preview frames are copied through memory for now | Works on every driver. Sharing GPU memory is the next speed step |
+| On Android with Vulkan the preview goes from graphics memory straight to the screen; elsewhere it is copied through memory | Copying works on every driver, so it is also the fallback |
+| The graphics chip decodes videos only after it gave the same pictures as the processor, and is dropped if it ever crashes | Such drivers differ by vendor and cannot all be tested |
 
 The Ubuntu package links to the system's FFmpeg, a GPL build that includes x264, and does not
 contain it. The Android, Windows and Mac apps contain an LGPL build without it.
@@ -60,10 +61,10 @@ contain it. The Android, Windows and Mac apps contain an LGPL build without it.
 ## 4. Order of work
 
 1. **Linux, first slice:** done, see section 2.
-2. **Android:** build, preview, file chooser and gallery done. Next: tests on the owner's
-   phone, then decoding with the phone's hardware. Today only encoding uses it.
+2. **Android:** build, preview, file chooser and gallery done. Decoding with the phone's
+   hardware and a preview straight to the screen are built. Next: tests on the owner's phone.
 3. **Measure** on real hardware and fix what misses section 5: GPU-side colour conversion,
-   hardware decoding, shared textures.
+   decoded pictures that never leave the graphics memory, shared textures on the desktop.
 4. **Creator tools:** done, see section 2.
 5. **On-device AI:** done with small models: people and faces (MediaPipe) and speech (Whisper base). Later also bodies, parting voices from
    music (Spleeter) and, with a file the user adds, translating (SMaLL-100).
@@ -122,6 +123,6 @@ interface and engine at desktop, laptop and phone sizes.
 
 | Risk | Response |
 | --- | --- |
-| Memory-copied preview is too slow on the phone | Lower preview size adapts now; shared GPU textures next |
+| Memory-copied preview is too slow on the phone | The preview size adapts, also to heat and little memory; with Vulkan nothing is copied |
 | Hardware codecs behave differently by vendor | Each is opened before use, with software fallbacks |
 | Scope: CapCut reflects years of work by a large team | The order in section 4 |

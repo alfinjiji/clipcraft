@@ -20,6 +20,19 @@ Future<T?> _ask<T>(String method, [Object? arguments]) async {
   }
 }
 
+/// Hears from the phone when it gets hot, from 0 to 2, or wants memory back.
+void onStrain(void Function({int? heat, bool memory}) then) {
+  if (!Platform.isAndroid) return;
+  _runner.setMethodCallHandler((call) async {
+    switch (call.method) {
+      case 'heat':
+        then(heat: call.arguments as int, memory: false);
+      case 'memory':
+        then(heat: null, memory: true);
+    }
+  });
+}
+
 /// The texture the engine draws into.
 Future<int?> attachTexture() => _ask<int>('attach');
 

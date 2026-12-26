@@ -219,6 +219,12 @@ pub struct Props {
     pub scale: f32,
     /// Degrees, clockwise.
     pub rotation: f32,
+    /// Degrees by which the picture leans in space: sideways, and backwards.
+    pub tilt_x: f32,
+    pub tilt_y: f32,
+    /// Where the picture's corners are pinned, from its centre, 1 being its edge: top left,
+    /// top right, bottom right, bottom left. Empty leaves them.
+    pub pin: Vec<[f32; 2]>,
     pub opacity: f32,
     pub flip_h: bool,
     pub flip_v: bool,
@@ -292,6 +298,13 @@ pub struct Props {
 
     /// Leaves only the people in the picture.
     pub cutout: bool,
+    /// Blurs all but the people, like a camera with a wide lens.
+    pub portrait: f32,
+    /// What was painted over to be taken out of the picture.
+    pub erase: Vec<Stroke>,
+    /// The moment of the file at which that was painted, and whether the thing moves.
+    pub erase_at: Time,
+    pub erase_moves: bool,
     /// How strongly to smooth the camera, 0 = off.
     pub stabilise: f32,
 
@@ -316,6 +329,9 @@ impl Default for Props {
             shift_y: 0.0,
             scale: 1.0,
             rotation: 0.0,
+            tilt_x: 0.0,
+            tilt_y: 0.0,
+            pin: vec![],
             opacity: 1.0,
             flip_h: false,
             flip_v: false,
@@ -364,6 +380,10 @@ impl Default for Props {
             mask_points: vec![],
             flowing: false,
             cutout: false,
+            portrait: 0.0,
+            erase: vec![],
+            erase_at: 0,
+            erase_moves: false,
             stabilise: 0.0,
             chroma: false,
             chroma_color: [0.0, 1.0, 0.0],
@@ -376,6 +396,18 @@ impl Default for Props {
         }
     }
 }
+
+/// A line painted over something in a picture.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Stroke {
+    /// Its width in picture heights.
+    pub size: f32,
+    /// In the picture as it is in the file, from its centre, 1 being its edge.
+    pub points: Vec<[f32; 2]>,
+}
+/// Lines that can be painted, and places in each.
+pub const STROKES: usize = 40;
+pub const STROKE_POINTS: usize = 400;
 
 /// Colour curves that change nothing.
 pub const STRAIGHT: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
@@ -390,31 +422,42 @@ pub const EFFECTS: &[&str] = &[
     "none", "pixelate", "rgb_split", "wave", "mirror", "scanlines", "posterize", "invert", "edges",
     "shake", "pulse", "strobe", "glow", "zoom_blur", "fisheye", "kaleidoscope", "glitch", "old_film",
     "duotone", "dots", "magnify", "hexagons", "light_leak", "video_tape", "snow", "swirl", "ripples",
-    "split_four", "neon_lines", "soft_focus",
+    "split_four", "neon_lines", "soft_focus", "paper", "bokeh", "sun_rays", "rain", "fireflies", "frame", "heat", "comic",
 ];
 pub const TRANSITIONS: &[&str] = &[
     "dissolve", "fade_black", "fade_white", "slide_left", "slide_up", "push", "wipe", "iris",
     "zoom", "spin", "slide_right", "slide_down", "wipe_down", "blinds", "clock", "pixelate", "ripple",
     "squares", "heart", "diagonal", "doors", "flash", "stripes", "melt", "whip", "glitch",
+    "burn", "page", "film_roll", "star", "light", "squeeze", "shutter", "mosaic_flip",
 ];
 pub const MASKS: &[&str] = &["none", "circle", "rectangle", "split", "heart", "star", "drawn"];
 /// Corners a drawn mask can have.
 pub const CORNERS: usize = 32;
 pub const ANIMS: &[&str] =
-    &["none", "fade", "slide_left", "slide_right", "slide_up", "slide_down", "zoom", "pop", "spin"];
-pub const LOOPS: &[&str] = &["none", "breathe", "bounce", "float", "wiggle", "swing", "spin"];
+    &["none", "fade", "slide_left", "slide_right", "slide_up", "slide_down", "zoom", "pop", "spin", "drop", "flip", "turn", "flicker"];
+pub const LOOPS: &[&str] = &["none", "breathe", "bounce", "float", "wiggle", "swing", "spin", "heartbeat", "lean", "flicker"];
 pub const SHAPES: &[&str] = &[
     "circle", "square", "triangle", "star", "heart", "arrow", "bubble", "burst", "ring", "line",
     "check", "cross",
 ];
+/// Stickers that move by themselves, over and over.
+pub const MOVING: &[&str] = &[
+    "beating_heart", "sparkles", "confetti", "flame", "rays", "pointer", "talking", "orbit", "loading", "sound_waves",
+    "rain", "blinking_arrow", "hearts_rising", "drawn_circle", "drawn_check", "bell",
+];
 /// Everything, or only voices, or all but voices.
 pub const KEEPS: &[&str] = &["all", "voice", "music"];
-pub const VOICES: &[&str] = &["none", "deep", "high", "robot", "telephone", "hall", "echo"];
-pub const REVEALS: &[&str] = &["none", "typewriter", "words", "highlight"];
+pub const VOICES: &[&str] = &[
+    "none", "clear", "deep", "high", "giant", "tiny", "robot", "alien", "telephone", "megaphone", "underwater", "choir", "hall", "echo",
+];
+pub const REVEALS: &[&str] = &["none", "typewriter", "words", "highlight", "rise", "drop", "appear", "gather"];
 pub const KEYFRAMED: &[&str] = &[
-    "x", "y", "scale", "rotation", "opacity", "volume", "blur", "mask_x", "mask_y", "mask_size", "mask_rotation",
+    "x", "y", "scale", "rotation", "tilt_x", "tilt_y", "opacity", "volume", "blur", "mask_x", "mask_y", "mask_size", "mask_rotation",
     "brightness", "contrast", "saturation", "temperature", "filter_amount", "effect_amount",
 ];
+
+/// Nearly on edge.
+pub const MOST_TILT: f32 = 80.0;
 
 impl Props {
     pub fn validate(&self) -> Result<(), String> {
@@ -425,6 +468,9 @@ impl Props {
             ("shift", self.shift_y, -2.0, 2.0),
             ("scale", self.scale, 0.01, 20.0),
             ("rotation", self.rotation, -36000.0, 36000.0),
+            ("tilt", self.tilt_x, -MOST_TILT, MOST_TILT),
+            ("tilt", self.tilt_y, -MOST_TILT, MOST_TILT),
+            ("portrait", self.portrait, 0.0, 1.0),
             ("opacity", self.opacity, 0.0, 1.0),
             ("volume", self.volume, 0.0, 4.0),
             ("brightness", self.brightness, -1.0, 1.0),
@@ -483,6 +529,22 @@ impl Props {
         for v in self.mask_points.iter().flatten() {
             check("mask corner", *v, -2.0, 2.0)?;
         }
+        for v in self.pin.iter().flatten() {
+            check("corner", *v, -20.0, 20.0)?;
+        }
+        if !self.pin.is_empty() && !crate::plane::can_pin(&self.pin) {
+            return Err("those four corners do not make a picture".into());
+        }
+        if self.erase.len() > STROKES || self.erase.iter().any(|s| !(1..=STROKE_POINTS).contains(&s.points.len())) {
+            return Err("too much is painted over".into());
+        }
+        for s in &self.erase {
+            check("brush", s.size, 0.002, 1.0)?;
+            s.points.iter().flatten().try_for_each(|v| check("painted place", *v, -1.5, 1.5))?;
+        }
+        if !(0..=MAX_TIME).contains(&self.erase_at) {
+            return Err("time out of range".into());
+        }
         if self.crop[0] + self.crop[2] > 0.98 || self.crop[1] + self.crop[3] > 0.98 {
             return Err("crop leaves nothing visible".into());
         }
@@ -515,6 +577,8 @@ impl Props {
             "y" => self.y,
             "scale" => self.scale,
             "rotation" => self.rotation,
+            "tilt_x" => self.tilt_x,
+            "tilt_y" => self.tilt_y,
             "opacity" => self.opacity,
             "volume" => self.volume,
             "blur" => self.blur,
@@ -537,6 +601,8 @@ impl Props {
             "y" => self.y = v,
             "scale" => self.scale = v,
             "rotation" => self.rotation = v,
+            "tilt_x" => self.tilt_x = v,
+            "tilt_y" => self.tilt_y = v,
             "opacity" => self.opacity = v,
             "volume" => self.volume = v,
             "blur" => self.blur = v,
@@ -633,6 +699,7 @@ fn within(name: &str, v: f32) -> f32 {
         "scale" => (0.01, 20.0),
         "rotation" => (-36000.0, 36000.0),
         "mask_rotation" => (-360.0, 360.0),
+        "tilt_x" | "tilt_y" => (-MOST_TILT, MOST_TILT),
         "volume" => (0.0, 4.0),
         "mask_size" => (0.0, 2.0),
         "mask_x" | "mask_y" | "brightness" | "contrast" | "saturation" | "temperature" => (-1.0, 1.0),
@@ -669,7 +736,8 @@ pub struct Clip {
     /// Beat markers in source time, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beats: Vec<Time>,
-    /// The cameras this moment was filmed with, if there are several. The clip shows one of them.
+    /// The cameras this moment was filmed with, or the takes of a sound, if there are several. The
+    /// clip shows one of them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub angles: Vec<Angle>,
     /// Clips with the same one are selected and moved together.
@@ -1020,7 +1088,7 @@ impl Project {
             }
             Content::Layer | Content::Film { .. } => {}
             Content::Shape { shape, color } => {
-                if !SHAPES.contains(&shape.as_str()) {
+                if !SHAPES.contains(&shape.as_str()) && !MOVING.contains(&shape.as_str()) {
                     return Err("unknown shape".into());
                 }
                 for v in color {
@@ -1031,7 +1099,9 @@ impl Project {
         if c.group.as_ref().is_some_and(|g| !valid_id(g)) {
             return Err("invalid group".into());
         }
-        let known = |a: &Angle| self.assets.get(&a.asset).is_some_and(|a| a.kind == AssetKind::Video) && (-MAX_TIME..=MAX_TIME).contains(&a.shift);
+        // Videos have cameras, sounds have takes.
+        let own = if let Content::Media { asset, .. } = &c.content { self.assets.get(asset).map(|a| a.kind) } else { None };
+        let known = |a: &Angle| self.assets.get(&a.asset).is_some_and(|a| a.kind != AssetKind::Image && Some(a.kind) == own) && (-MAX_TIME..=MAX_TIME).contains(&a.shift);
         let twice = |i: usize| c.angles[..i].iter().any(|a| a.asset == c.angles[i].asset);
         if c.angles.len() > ANGLES || !c.angles.iter().all(known) || (0..c.angles.len()).any(twice) {
             return Err("invalid cameras".into());

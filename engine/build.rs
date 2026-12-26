@@ -1,6 +1,6 @@
 fn main() {
     // Models that are not in the repository.
-    for (name, file) in [("speech", "models/speech.bin"), ("split", "models/voice.onnx"), ("emoji", "models/emoji.ttf")] {
+    for (name, file) in [("speech", "models/speech.bin"), ("split", "models/voice.onnx"), ("erase", "models/fill.onnx"), ("emoji", "models/emoji.ttf")] {
         println!("cargo::rustc-check-cfg=cfg({name})");
         println!("cargo::rerun-if-changed={file}");
         if std::path::Path::new(file).is_file() {

@@ -2,6 +2,7 @@
 
 use crate::media;
 use crate::model::*;
+use crate::plane;
 use crate::study::{self, Grey, Studies};
 
 type Res<T> = Result<T, String>;
@@ -293,7 +294,7 @@ impl Path {
 }
 
 /// Where the thing at `spot` at `start` is between `from` and `to`, in order of source time.
-fn track(a: &Asset, start: Time, (x, y): (f32, f32), (from, to): (Time, Time), stop: &dyn Fn() -> bool, progress: &dyn Fn(f32)) -> Res<Vec<(Time, Spot)>> {
+pub fn track(a: &Asset, start: Time, (x, y): (f32, f32), (from, to): (Time, Time), stop: &dyn Fn() -> bool, progress: &dyn Fn(f32)) -> Res<Vec<(Time, Spot)>> {
     let bound = (SHORT, SHORT);
     let all = (to - from).max(1) as f32;
     let begin = |g: [Grey; 3]| {
@@ -384,10 +385,11 @@ impl View {
     }
     /// From canvases off the middle to a place in the picture, 0..1.
     fn inside(&self, x: f32, y: f32) -> (f32, f32) {
-        let (sin, cos) = self.props.rotation.to_radians().sin_cos();
         let (cx, cy) = self.centre();
-        let (dx, dy) = ((x - cx) * self.canvas.0, (y - cy) * self.canvas.1);
-        let (mut u, mut v) = ((dx * cos + dy * sin) / self.half.0 / 2.0, (dy * cos - dx * sin) / self.half.1 / 2.0);
+        let at = (((x - cx) * self.canvas.0) as f64, ((y - cy) * self.canvas.1) as f64);
+        // Behind whoever looks there is nothing.
+        let at = plane::back(&self.props, self.half).and_then(|m| plane::put(&m, at)).unwrap_or((-9.0, -9.0));
+        let (mut u, mut v) = (at.0 as f32 - 0.5, at.1 as f32 - 0.5);
         if self.props.flip_h { u = -u }
         if self.props.flip_v { v = -v }
         let [a, b, tx, ty] = self.look;
@@ -406,10 +408,9 @@ impl View {
         let (mut u, mut v) = ((a * qx + b * qy) / n / self.aspect, (a * qy - b * qx) / n);
         if self.props.flip_h { u = -u }
         if self.props.flip_v { v = -v }
-        let (sin, cos) = self.props.rotation.to_radians().sin_cos();
-        let (lx, ly) = (u * 2.0 * self.half.0, v * 2.0 * self.half.1);
         let (cx, cy) = self.centre();
-        (cx + (lx * cos - ly * sin) / self.canvas.0, cy + (ly * cos + lx * sin) / self.canvas.1)
+        let at = plane::put(&plane::forward(&self.props, self.half), (u as f64 * 2.0, v as f64 * 2.0)).unwrap_or_default();
+        (cx + at.0 as f32 / self.canvas.0, cy + at.1 as f32 / self.canvas.1)
     }
 }
 
@@ -440,6 +441,21 @@ pub fn beneath<'a>(p: &'a Project, c: &Clip, at: Time, studies: &Studies) -> Opt
         let q = View::of(p, v, a, at, studies).inside(x, y);
         ((0.0..1.0).contains(&q.0) && (0.0..1.0).contains(&q.1)).then_some((v, a, q))
     })
+}
+
+/// Places on the canvas, from its middle, as places in the file's own picture: from its centre,
+/// 1 being its edge.
+pub fn into_picture(p: &Project, c: &Clip, at: Time, places: &[[f32; 2]], studies: &Studies) -> Option<Vec<[f32; 2]>> {
+    let Content::Media { asset, .. } = &c.content else { return None };
+    let v = View::of(p, c, p.assets.get(asset)?, at, studies);
+    Some(places.iter().map(|q| v.inside(q[0], q[1])).map(|(x, y)| [x * 2.0 - 1.0, y * 2.0 - 1.0]).collect())
+}
+
+/// How many picture heights one canvas height is where `c` is shown.
+pub fn picture_scale(p: &Project, c: &Clip, at: Time, studies: &Studies) -> Option<f32> {
+    let Content::Media { asset, .. } = &c.content else { return None };
+    let v = View::of(p, c, p.assets.get(asset)?, at, studies);
+    Some(v.canvas.1 / (v.half.1 * 2.0).max(1.0) * v.look[0].hypot(v.look[1]))
 }
 
 /// Keyframes that make `c` move with what is beneath it at `at`.
@@ -508,6 +524,8 @@ mod tests {
         c.props = Props { x: 0.1, y: -0.2, rotation: 25.0, scale: 1.7, flip_h: true, ..Default::default() };
         let mut v = View::of(&p, &c, &a, 0, &Studies::default());
         v.look = [0.9, 0.05, 0.02, -0.03];
+        v.props.tilt_x = 30.0;
+        v.props.pin = vec![[-0.9, -1.0], [1.0, -0.8], [1.1, 1.0], [-1.0, 0.7]];
         for q in [(0.5, 0.5), (0.1, 0.8), (0.9, 0.3)] {
             let (x, y) = v.outside(q.0, q.1);
             let b = v.inside(x, y);

@@ -62,6 +62,10 @@ pub enum Edit {
     /// Lets `clip` show any of several cameras. Its own sound stays, by itself; `remove` are
     /// the clips the others were in.
     Cameras { clip: String, angles: Vec<Angle>, #[serde(default)] remove: Vec<String> },
+    /// Keeps `asset`, recorded from `at` on, as another take of the sound `clip`, and plays it.
+    AddTake { clip: String, asset: String, at: Time },
+    /// Plays another take of a sound.
+    Take { clip: String, take: usize },
     /// Shows another camera from `at` on, for as long as it was filming.
     Angle { clip: String, at: Time, angle: usize },
     /// The moment that stands for the whole film; None leaves it to the app.
@@ -604,6 +608,39 @@ const LOOK: &[&str] = &[
     "anim_in_time", "anim_out", "anim_out_time", "anim_loop",
 ];
 
+/// Plays another take at the same moment of the film. An end that was not trimmed goes to the end
+/// of the new take; others stay where they are, if it is long enough.
+fn switch_take(p: &mut Project, ti: usize, ci: usize, take: usize) -> Result<String, String> {
+    let frame = p.frame();
+    let c = &p.tracks[ti].clips[ci];
+    let Content::Media { asset, .. } = &c.content else { return Err("only sounds have takes".into()) };
+    let next = c.angles.get(take).ok_or("this clip has no such take")?.clone();
+    let was = c.angles.iter().find(|a| a.asset == *asset).ok_or("this clip has one take")?.shift;
+    if next.asset == *asset {
+        return Ok(c.id.clone());
+    }
+    let long = |id: &str| p.assets.get(id).map(|a| a.duration).ok_or("unknown media");
+    let (old, new) = (long(asset)?, long(&next.asset)?);
+    // Where the old one begins and ends in its file, and what that is in the new file.
+    let (from, to) = (c.source_time(c.start), c.source_time(c.end()));
+    let by = next.shift - was;
+    let from2 = if from < frame { 0 } else { (from + by).clamp(0, (new - frame).max(0)) };
+    let to2 = if to > old - 2 * frame { new } else { (to + by).clamp(from2, new) };
+    let mut c = p.tracks[ti].clips.remove(ci);
+    c.start = p.snap((c.start + from2 - by - from).max(0));
+    c.duration = ((to2 - from2).div_euclid(frame) * frame).max(frame);
+    if let Content::Media { asset, source_in, speed, curve, reversed, .. } = &mut c.content {
+        (*asset, *source_in, *speed, *reversed) = (next.asset, from2, 1.0, false);
+        curve.clear();
+    }
+    c.beats.clear();
+    c.transition = None;
+    let duration = c.duration;
+    c.keys.values_mut().for_each(|k| k.retain(|k| k.t <= duration));
+    c.keys.retain(|_, k| !k.is_empty());
+    Ok(place(p, c, Some(ti)))
+}
+
 fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
     let mut select = None;
     match edit {
@@ -1116,6 +1153,31 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             p.tracks[ti].clips[ci].angles = angles;
             select = Some(clip);
         }
+        Edit::AddTake { clip, asset, at } => {
+            let (ti, ci) = locate(p, &clip)?;
+            if p.assets.get(&asset).is_none_or(|a| a.kind != AssetKind::Audio) {
+                return Err("only sounds have takes".into());
+            }
+            let c = &mut p.tracks[ti].clips[ci];
+            let Content::Media { asset: own, .. } = &c.content else { return Err("only sounds have takes".into()) };
+            let own = own.clone();
+            if c.angles.is_empty() {
+                c.angles.push(Angle { asset: own.clone(), shift: 0 });
+            }
+            if c.angles.len() >= ANGLES {
+                return Err(format!("a clip keeps up to {ANGLES} takes"));
+            }
+            // The film moment `t` is at `t - at` in the new one.
+            let now = c.angles.iter().find(|a| a.asset == own).map_or(0, |a| a.shift);
+            let shift = now + c.start - at - c.source_time(c.start);
+            c.angles.push(Angle { asset, shift });
+            let take = c.angles.len() - 1;
+            select = Some(switch_take(p, ti, ci, take)?);
+        }
+        Edit::Take { clip, take } => {
+            let (ti, ci) = locate(p, &clip)?;
+            select = Some(switch_take(p, ti, ci, take)?);
+        }
         Edit::Angle { clip, at, angle } => {
             let (ti, mut ci) = locate(p, &clip)?;
             let (at, frame) = (p.snap(at), p.frame());
@@ -1562,6 +1624,37 @@ mod tests {
             assert!(go(&mut e, bad).is_err());
         }
         assert_eq!(e.project, before);
+    }
+
+    #[test]
+    fn takes_play_at_the_same_moment_of_the_film() {
+        let (mut e, _) = editor();
+        for (id, length) in [("one", 6), ("two", 9), ("three", 3)] {
+            e.add_asset(Asset { id: id.into(), path: "".into(), name: id.into(), kind: AssetKind::Audio, duration: length * FLICKS, width: 0, height: 0, has_audio: true });
+        }
+        let c = go(&mut e, json!({"op":"add_media","asset":"one","at":10*FLICKS})).unwrap();
+        assert!(go(&mut e, json!({"op":"take","clip":c,"take":0})).is_err());
+        assert!(go(&mut e, json!({"op":"add_take","clip":c,"asset":"v","at":0})).is_err());
+        // The second began half a second later.
+        go(&mut e, json!({"op":"add_take","clip":c,"asset":"two","at":21*FLICKS/2})).unwrap();
+        let at = |e: &Editor| {
+            let c = e.project.clip(&c).unwrap();
+            let Content::Media { asset, .. } = &c.content else { panic!() };
+            (asset.clone(), c.start * 2 / FLICKS, c.duration * 2 / FLICKS, c.source_time(12 * FLICKS) * 2 / FLICKS)
+        };
+        assert_eq!(at(&e), ("two".into(), 21, 18, 3));
+        // Trimmed, a take keeps its place.
+        go(&mut e, json!({"op":"trim","clip":c,"start":11*FLICKS,"end":14*FLICKS})).unwrap();
+        go(&mut e, json!({"op":"take","clip":c,"take":0})).unwrap();
+        assert_eq!(at(&e), ("one".into(), 22, 6, 4));
+        go(&mut e, json!({"op":"add_take","clip":c,"asset":"three","at":11*FLICKS})).unwrap();
+        assert_eq!(at(&e), ("three".into(), 22, 6, 2));
+        // Moved, all takes move.
+        go(&mut e, json!({"op":"move","clip":c,"start":FLICKS})).unwrap();
+        go(&mut e, json!({"op":"take","clip":c,"take":1})).unwrap();
+        let c1 = e.project.clip(&c).unwrap();
+        assert_eq!((c1.angles.len(), c1.source_time(2 * FLICKS)), (3, 3 * FLICKS / 2));
+        e.project.validate().unwrap();
     }
 
     #[test]

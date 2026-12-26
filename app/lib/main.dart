@@ -13,6 +13,7 @@ import 'home.dart';
 import 'platform.dart';
 import 'session.dart';
 import 'ui.dart';
+import 'words.dart';
 
 /// Files given on the command line open in a new project.
 Future<void> main(List<String> files) async {
@@ -91,7 +92,7 @@ class _AppState extends State<App> {
         ?..clearSnackBars()
         ..showSnackBar(
           SnackBar(
-            content: Text(m),
+            content: Text(tr(m)),
             // Clear of the phone toolbar.
             margin: EdgeInsets.fromLTRB(side, 0, side, 84),
             duration: const Duration(seconds: 4),
@@ -125,7 +126,13 @@ class _AppState extends State<App> {
   }
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: language,
+    // Everything is built anew in another language.
+    builder: (_, now, _) => KeyedSubtree(key: ValueKey(now), child: _app()),
+  );
+
+  Widget _app() => MaterialApp(
     title: 'ClipCraft',
     debugShowCheckedModeBanner: false,
     theme: theme(),

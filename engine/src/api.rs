@@ -10,6 +10,7 @@ use crate::store::Shelves;
 use crate::study::{self, Studies};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Sender, channel};
@@ -33,7 +34,9 @@ enum Command {
     UseTemplate { id: String, name: String, paths: Vec<String> },
     SaveTemplate { name: String },
     DeleteTemplate { id: String },
-    Settings { #[serde(default)] quality: Option<u32>, #[serde(default)] proxies: Option<bool> },
+    Settings { #[serde(default)] quality: Option<u32>, #[serde(default)] proxies: Option<bool>, #[serde(default)] hard: Option<bool>, #[serde(default)] keys: Option<BTreeMap<String, String>>, #[serde(default)] language: Option<String> },
+    /// What the system says about heat, 0 to 2, and whether it wants memory back.
+    Strain { #[serde(default)] heat: Option<u8>, #[serde(default)] memory: bool },
     Storage,
     ClearCache,
     State,
@@ -77,6 +80,15 @@ enum Command {
     /// Finds out by their sound how several videos of one moment lie to each other; answers
     /// with an `aligned` event that has everything the `cameras` edit wants.
     LineUp { clips: Vec<String> },
+    /// Works out better colours for a clip, or those of another; answers with a `colours` event
+    /// that has settings for a `props` edit.
+    Colours { clip: String, #[serde(default)] like: Option<String> },
+    /// Takes something out of a clip's picture. Lines are painted on the canvas at `at`: places
+    /// from its middle, and widths, in canvases. Added to what was painted before with `more`.
+    TakeOut { clip: String, at: Time, strokes: Vec<Stroke>, #[serde(default)] moves: bool, #[serde(default)] more: bool },
+    /// Makes a project of the best moments of some files, to a tune from a file or one composed
+    /// here; answers with a `made` event.
+    Draft { name: String, width: u32, height: u32, fps: u32, paths: Vec<String>, #[serde(default)] tune: Option<String>, #[serde(default)] music: Option<String>, length: Time },
     StopFinding,
     /// Plays a sound file of the project, a sound effect or music, on its own.
     TryOut { #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String>, #[serde(default)] music: Option<String> },
@@ -103,7 +115,8 @@ enum Command {
     AddLanguage { path: String },
     RemoveLanguage { language: String },
     /// Starts the microphone and, if there is something to play, playback.
-    Record { silent: bool },
+    /// `again` is the sound clip it is another take of.
+    Record { silent: bool, #[serde(default)] again: Option<String> },
     StopRecording { #[serde(default)] discard: bool },
 }
 
@@ -130,6 +143,8 @@ pub struct Engine {
     preparing: AtomicBool,
     /// Held by work that `quit` waits for.
     working: Arc<()>,
+    /// How often a cover was chosen for each project. Held while one is written.
+    covers: Mutex<BTreeMap<String, u64>>,
 }
 
 enum Save {
@@ -147,6 +162,8 @@ struct Inner {
     /// Music that is being composed to be tried out.
     wanted: Option<String>,
     transcript: Option<Arc<Transcript>>,
+    /// The clip that the running recording is another take of.
+    again: Option<String>,
     /// The recording of the screen.
     screen: Option<crate::screen::Capture>,
     /// The project file being written or read: how to end it, and how far it is.
@@ -162,10 +179,15 @@ struct Prefs {
     /// Preview short edge, 0 to adapt.
     quality: u32,
     proxies: bool,
+    /// Let the graphics chip decode videos.
+    hard: bool,
+    /// Keys chosen for actions of the interface, and the language it speaks; empty is the system's.
+    keys: BTreeMap<String, String>,
+    language: String,
 }
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { quality: 0, proxies: true }
+        Prefs { quality: 0, proxies: true, hard: true, keys: BTreeMap::new(), language: String::new() }
     }
 }
 
@@ -183,7 +205,12 @@ impl Engine {
         let shelves = Arc::new(Shelves::new(&data)?);
         // Read once now, so that drawing never waits for a file.
         crate::lut::list(&data.join("looks"));
-        let prefs: Prefs = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        let mut prefs: Prefs = std::fs::read(data.join("settings.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        if crate::hard::allow(prefs.hard, data.join("hard.try")) && prefs.hard {
+            // The app ended while the graphics chip was being tried: do without it from now on.
+            prefs.hard = false;
+            let _ = std::fs::write(data.join("settings.json"), json!(prefs).to_string());
+        }
         let sounds = Sounds::default();
         let studies = Studies::default();
         let events: Events = Default::default();
@@ -229,7 +256,7 @@ impl Engine {
         let engine = Arc::new(Engine {
             inner: Default::default(),
             player: Player::new(sounds.clone(), studies.clone()),
-            sounds, events, cache, shelves, studies, saver, data, prepare, study, lighten,
+            covers: Mutex::default(), sounds, events, cache, shelves, studies, saver, data, prepare, study, lighten,
             studying: Default::default(),
             recorder: Default::default(),
             preparing: Default::default(),
@@ -281,7 +308,7 @@ impl Engine {
     fn make_light(&self) {
         let busy = |id: &str| {
             let i = self.inner.lock().unwrap();
-            !i.prefs.proxies || i.export.is_some() || i.editor.as_ref().is_none_or(|e| e.project.id != id)
+            !i.prefs.proxies || crate::strain::hot() || i.export.is_some() || i.editor.as_ref().is_none_or(|e| e.project.id != id)
         };
         let Some(p) = self.open_project() else { return };
         for a in p.assets.values().filter(|a| crate::proxy::wanted(a) && Path::new(&a.path).is_file()) {
@@ -485,18 +512,41 @@ impl Engine {
                 self.shelves.templates.delete(&id)?;
                 Value::Null
             }
-            Command::Settings { quality, proxies } => {
+            Command::Settings { quality, proxies, hard, keys, language } => {
                 let mut p = inner.prefs.clone();
                 p.quality = quality.unwrap_or(p.quality);
                 p.proxies = proxies.unwrap_or(p.proxies);
+                p.hard = hard.unwrap_or(p.hard);
+                let more = keys.is_some() || language.is_some();
+                p.keys = keys.unwrap_or(p.keys);
+                p.language = language.unwrap_or(p.language);
+                if p.keys.len() > 100 || p.keys.iter().any(|(k, v)| k.len() > 40 || v.len() > 60) || p.language.len() > 12 {
+                    return Err("invalid settings".into());
+                }
                 if p.quality != 0 && !(120..=2160).contains(&p.quality) {
                     return Err("unsupported preview quality".into());
                 }
-                if quality.is_some() || proxies.is_some() {
+                if more || quality.is_some() || proxies.is_some() || hard.is_some() {
                     std::fs::write(self.data.join("settings.json"), json!(p).to_string()).map_err(|e| format!("cannot save the settings: {e}"))?;
                     self.set_prefs(&mut inner, p.clone());
+                    if let Some(on) = hard {
+                        crate::hard::choose(on);
+                    }
                 }
-                json!(p)
+                let mut v = json!(p);
+                v["hard_works"] = json!(crate::hard::works());
+                v
+            }
+            Command::Strain { heat, memory } => {
+                if let Some(h) = heat {
+                    crate::strain::heat(h);
+                    let _ = self.lighten.send(());
+                }
+                if memory {
+                    crate::strain::give_back();
+                }
+                self.player.refresh();
+                Value::Null
             }
             Command::Storage => json!({ "cache": size(&self.cache), "media": size(&self.data.join("media")) }),
             Command::ClearCache => {
@@ -521,10 +571,14 @@ impl Engine {
                 self.changed(ed);
                 if covers {
                     let (me, p) = (self.clone(), ed.project.clone());
+                    let count = |n: &mut u64| { *n += 1; *n };
+                    let turn = count(self.covers.lock().unwrap().entry(p.id.clone()).or_default());
                     in_background(move || {
                         let made = export::still(&p, &me.studies, p.cover.unwrap_or(0), 270);
-                        if let (Ok((png, _)), Ok(to)) = (made, me.shelves.projects.cover(&p.id)) {
-                            let _ = std::fs::write(to, png);
+                        let covers = me.covers.lock().unwrap();
+                        // Another moment may have been chosen since, and been quicker.
+                        if let (Ok((png, _)), Ok(to), true) = (made, me.shelves.projects.cover(&p.id), covers.get(&p.id) == Some(&turn)) {
+                            replace(&to, &png);
                         }
                     });
                 }
@@ -597,6 +651,7 @@ impl Engine {
                     "t": self.player.position(), "playing": self.player.playing(),
                     "events": std::mem::take(&mut *self.events.lock().unwrap()),
                     "bounds": *s.bounds.lock().unwrap(), "errors": *s.errors.lock().unwrap(),
+                    "loud": s.loud.each_ref().map(|v| f32::from_bits(v.swap(0, SeqCst))),
                     "short": s.short.load(SeqCst), "shown": s.shown.load(SeqCst),
                     "dropped": s.dropped.load(SeqCst), "render_us": s.render_us.load(SeqCst),
                     "packing": inner.packing.as_ref().map(|p| p.1),
@@ -612,6 +667,7 @@ impl Engine {
                 Value::Null
             }
             Command::Scopes => {
+                *self.player.shared.watched.lock().unwrap() = Some(std::time::Instant::now() + std::time::Duration::from_secs(1));
                 let f = self.player.shared.frame.lock().unwrap().clone();
                 f.map_or(Value::Null, |f| json!(crate::scopes::measure(&f.data, f.width, f.height)))
             }
@@ -869,6 +925,80 @@ impl Engine {
                         _ if stopped => json!({ "type": "aligned" }),
                         Ok(angles) => json!({ "type": "aligned", "clip": ids[0], "angles": angles, "remove": ids[1..] }),
                         Err(e) => json!({ "type": "aligned", "error": e }),
+                    });
+                });
+                Value::Null
+            }
+            Command::Colours { clip, like } => {
+                if inner.finding.is_some() {
+                    return Err("wait for the current search to finish".into());
+                }
+                let p = inner.editor.as_ref().ok_or(none)?.project.clone();
+                let target = p.clip(&clip).ok_or("that clip no longer exists")?.clone();
+                let other = like.map(|id| p.clip(&id).cloned().ok_or("that clip no longer exists")).transpose()?;
+                let halt = Arc::new(AtomicBool::new(false));
+                inner.finding = Some(halt.clone());
+                let me = self.clone();
+                in_background(move || {
+                    let r = crate::tone::settings(&p, &target, other.as_ref(), &me.studies);
+                    let gone = halt.load(SeqCst) || me.open_project().is_none_or(|n| n.id != p.id);
+                    me.inner.lock().unwrap().finding.take_if(|f| Arc::ptr_eq(f, &halt));
+                    me.event(match r {
+                        _ if gone => json!({ "type": "colours", "clip": clip }),
+                        Ok(v) => json!({ "type": "colours", "clip": clip, "props": v }),
+                        Err(e) => json!({ "type": "colours", "clip": clip, "error": e }),
+                    });
+                });
+                Value::Null
+            }
+            Command::TakeOut { clip, at, strokes, moves, more } => {
+                let ed = inner.editor.as_mut().ok_or(none)?;
+                let p = ed.project.clone();
+                let c = p.clip(&clip).ok_or("that clip no longer exists")?;
+                if !matches!(c.content, Content::Media { .. }) {
+                    return Err("choose a video or photo".into());
+                }
+                let k = crate::follow::picture_scale(&p, c, at, &self.studies).ok_or("choose a video or photo")?;
+                let mut erase = if more { c.props.erase.clone() } else { vec![] };
+                for s in strokes {
+                    let points = crate::follow::into_picture(&p, c, at, &s.points, &self.studies).ok_or("choose a video or photo")?;
+                    let points: Vec<[f32; 2]> = points.into_iter().map(|p| p.map(|v| v.clamp(-1.2, 1.2))).collect();
+                    erase.push(Stroke { size: (s.size * k).clamp(0.002, 1.0), points });
+                }
+                let whole = match &c.content {
+                    Content::Media { asset, .. } => p.assets.get(asset).map_or(0, |a| a.duration),
+                    _ => 0,
+                };
+                // Lines painted later belong to the moment the first ones were painted at.
+                let first = if more && !c.props.erase.is_empty() { c.props.erase_at } else { c.shown_time(at, p.frame(), whole) };
+                let patch = json!({ "erase": erase, "erase_at": first, "erase_moves": moves });
+                let select = ed.apply(Edit::Props { clip, patch }, "")?;
+                self.changed(ed);
+                Self::state(ed, select)
+            }
+            Command::Draft { name, width, height, fps, paths, tune, music, length } => {
+                if inner.packing.is_some() || inner.editor.is_some() {
+                    return Err("close the project first".into());
+                }
+                if paths.is_empty() || paths.len() > crate::draft::FILES {
+                    return Err(format!("choose 1 to {} videos or photos", crate::draft::FILES));
+                }
+                if music.as_ref().is_some_and(|m| !crate::music::names().contains(&m.as_str())) {
+                    return Err("unknown music".into());
+                }
+                let p = Project::new(&name, width, height, fps);
+                p.validate()?;
+                let halt = Arc::new(AtomicBool::new(false));
+                inner.packing = Some((halt.clone(), 0.0));
+                let me = self.clone();
+                let here = self.working.clone();
+                in_background(move || {
+                    let _here = here;
+                    let r = me.draft(p, &paths, tune, music, length.clamp(5 * FLICKS, 600 * FLICKS), &halt);
+                    me.inner.lock().unwrap().packing = None;
+                    me.event(match r {
+                        Ok(id) => json!({ "type": "made", "project": id }),
+                        Err(e) => json!({ "type": "made", "cancelled": e == export::CANCELLED, "error": e }),
                     });
                 });
                 Value::Null
@@ -1150,19 +1280,27 @@ impl Engine {
                 }
                 Value::Null
             }
-            Command::Record { silent } => {
+            Command::Record { silent, again } => {
                 let mut slot = self.recorder.lock().unwrap();
                 if slot.is_some() || inner.export.is_some() {
                     return Err("finish what is running first".into());
                 }
-                let film = inner.editor.as_ref().ok_or(none)?.project.duration() > 0;
+                let p = &inner.editor.as_ref().ok_or(none)?.project;
+                let film = p.duration() > 0;
+                let from = match &again {
+                    Some(id) => Some(p.clip(id).ok_or("that clip no longer exists")?.start),
+                    None => None,
+                };
                 self.player.pause();
+                if let Some(t) = from {
+                    self.player.seek(t);
+                }
                 // `media` is where unused files are cleared out; see Store::tidy.
                 let dir = self.data.join("media").join(new_id());
                 std::fs::create_dir_all(&dir).map_err(|e| format!("cannot save a recording: {e}"))?;
                 let r = Recording::start(dir.join("Voice.wav"), self.player.shared.clone(), film);
                 match r {
-                    Ok(r) => *slot = Some(r),
+                    Ok(r) => (*slot, inner.again) = (Some(r), again),
                     Err(e) => {
                         let _ = std::fs::remove_dir_all(dir);
                         return Err(e);
@@ -1207,6 +1345,7 @@ impl Engine {
                 self.player.hush(false);
                 let path = r.path.clone();
                 let result = r.stop();
+                let again = inner.again.take();
                 let ed = inner.editor.as_mut().ok_or(none)?;
                 let made = result.and_then(|at| {
                     if discard {
@@ -1216,7 +1355,12 @@ impl Engine {
                     let n = ed.project.assets.values().filter(|a| a.name.starts_with("Voice ")).count();
                     a.name = format!("Voice {}", n + 1);
                     ed.add_asset(a.clone());
-                    let select = ed.apply(Edit::AddMedia { asset: a.id.clone(), at, overlay: false }, "")?;
+                    // If the first was deleted meanwhile, this one stands alone.
+                    let edit = match again.filter(|id| ed.project.clip(id).is_some()) {
+                        Some(clip) => Edit::AddTake { clip, asset: a.id.clone(), at },
+                        None => Edit::AddMedia { asset: a.id.clone(), at, overlay: false },
+                    };
+                    let select = ed.apply(edit, "")?;
                     self.changed(ed);
                     self.analyse(a);
                     Ok(Some(Self::state(ed, select)))
@@ -1230,7 +1374,7 @@ impl Engine {
                 let (speech, more) = crate::speech::languages(&self.data.join("speech"));
                 json!({
                     "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
-                    "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "voices": VOICES, "keeps": if crate::split::available() { KEEPS } else { &[] }, "music": crate::music::names(), "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
+                    "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "moving": MOVING, "erase": crate::erase::fills(),  "loops": LOOPS, "voices": VOICES, "keeps": if crate::split::available() { KEEPS } else { &[] }, "music": crate::music::names(), "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
                     "speech": speech, "more_speech": more, "translations": crate::translate::LANGUAGES,
                     "files": crate::speech::EXTRA.iter().map(|e| json!({
                         "name": e.name, "file": e.file, "languages": e.languages, "size": e.size,
@@ -1240,6 +1384,54 @@ impl Engine {
                 })
             }
         })
+    }
+
+    fn draft(&self, p: Project, paths: &[String], tune: Option<String>, music: Option<String>, length: Time, halt: &AtomicBool) -> Result<String, String> {
+        let stop = || halt.load(SeqCst);
+        let check = || if stop() { Err(export::CANCELLED.to_string()) } else { Ok(()) };
+        let progress = |x: f32| {
+            if let Some(p) = &mut self.inner.lock().unwrap().packing {
+                p.1 = x;
+            }
+        };
+        let tune = match (tune, music) {
+            (Some(path), _) => Some((media::probe(&path)?, None)),
+            (_, Some(name)) => {
+                let title = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+                let samples = crate::music::make(&name, (seconds(length) + 2.0) as f32);
+                let dir = self.data.join("media").join(new_id());
+                let path = dir.join(format!("{title}.wav"));
+                std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, crate::fx::wav(&samples))).map_err(|e| format!("cannot save the music: {e}"))?;
+                Some((Asset { name: title, ..media::probe(&path.to_string_lossy())? }, Some(media::Pcm::made(samples))))
+            }
+            _ => None,
+        };
+        let tune = match tune {
+            Some((a, _)) if !a.has_audio => return Err(format!("\"{}\" has no sound", a.name)),
+            Some((a, pcm)) => {
+                let pcm = match pcm {
+                    Some(p) => p,
+                    None => {
+                        media::cache_audio(&a, &self.cache)?;
+                        media::Pcm::load(&media::pcm_path(&self.cache, &a.id))?
+                    }
+                };
+                Some(crate::draft::Tune { beats: crate::sound::beats(&pcm), asset: Asset { kind: AssetKind::Audio, ..a } })
+            }
+            None => None,
+        };
+        let mut files = vec![];
+        for (i, path) in paths.iter().enumerate() {
+            check()?;
+            let part = |x: f32| progress((i as f32 + x) / paths.len() as f32);
+            let a = media::probe(path)?;
+            let moments = if a.kind == AssetKind::Video { crate::draft::study(&a, &stop, &part)? } else { vec![] };
+            files.push((a, moments));
+        }
+        check()?;
+        let p = crate::draft::cut(p, &files, tune, length)?;
+        self.shelves.projects.save(&p)?;
+        Ok(p.id)
     }
 
     fn event(&self, v: Value) {
@@ -1330,8 +1522,17 @@ impl Engine {
         let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
         out.draw_pixmap(0, 0, src, &paint, tiny_skia::Transform::from_scale(k, k), None);
         if let Ok(png) = out.encode_png() {
-            let _ = std::fs::write(path, png);
+            let _one = self.covers.lock().unwrap();
+            replace(&path, &png);
         }
+    }
+}
+
+/// Writes a picture that may be looked at meanwhile: the old one or the new one is there, never half of it.
+fn replace(to: &Path, png: &[u8]) {
+    let new = to.with_extension("new");
+    if std::fs::write(&new, png).and_then(|_| std::fs::rename(&new, to)).is_err() {
+        let _ = std::fs::remove_file(new);
     }
 }
 

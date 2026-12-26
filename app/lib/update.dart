@@ -363,31 +363,33 @@ class _UpdateDialogState extends State<UpdateDialog> {
         ].contains(_step);
     final exporting = widget.s.exportPhase.value == ExportPhase.running;
     return AlertDialog(
-      title: const Text('Updates', style: heading),
+      title: Text(tr('Updates'), style: heading),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
           child: column([
             Text(
-              _problem ??
-                  switch (_step) {
-                    _Step.looking => 'Looking for a new version…',
-                    _Step.newest => 'You have the newest version, $version.',
-                    _Step.found =>
-                      'Version ${_new!.version} is out. You have $version.',
-                    _Step.downloading =>
-                      'Downloading ${_new!.version}: ${(_part * 100).floor()}% of ${(_new!.size / 1e6).round()} MB',
-                    _Step.installing =>
-                      Platform.isLinux
-                          ? 'Installing. The system asks for your password.'
-                          : 'Starting the installer…',
-                    _Step.handed =>
-                      Platform.isMacOS
-                          ? 'Close ClipCraft and drag the new one from the window that opened onto Applications.'
-                          : 'The installer has started.',
-                    _Step.installed =>
-                      'Version ${_new!.version} is installed. Start ClipCraft again to use it.',
-                  },
+              tr(
+                _problem ??
+                    switch (_step) {
+                      _Step.looking => 'Looking for a new version…',
+                      _Step.newest => 'You have the newest version, $version.',
+                      _Step.found =>
+                        'Version ${_new!.version} is out. You have $version.',
+                      _Step.downloading =>
+                        'Downloading ${_new!.version}: ${(_part * 100).floor()}% of ${(_new!.size / 1e6).round()} MB',
+                      _Step.installing =>
+                        Platform.isLinux
+                            ? 'Installing. The system asks for your password.'
+                            : 'Starting the installer…',
+                      _Step.handed =>
+                        Platform.isMacOS
+                            ? 'Close ClipCraft and drag the new one from the window that opened onto Applications.'
+                            : 'The installer has started.',
+                      _Step.installed =>
+                        'Version ${_new!.version} is installed. Start ClipCraft again to use it.',
+                    },
+              ),
               style: const TextStyle(fontSize: 14, height: 1.5),
             ),
             if (busy)

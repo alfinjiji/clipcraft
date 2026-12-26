@@ -2,6 +2,7 @@
 //! the camera moved. Results are cached per ten seconds of footage, so only the parts a
 //! project uses are ever looked at. Preview and export read the same tables.
 
+use crate::erase::{Behind, Gone};
 use crate::media::{self, Image};
 use crate::model::*;
 use std::collections::{HashMap, HashSet};
@@ -42,6 +43,8 @@ struct Found {
     bodies: HashMap<(String, i64), Arc<Bodies>>,
     /// By clip, with what it was made for. While that changes, the old one still helps.
     steady: HashMap<String, (u64, Arc<Steady>)>,
+    /// Likewise what is behind things that were taken out, and the part of the file it is for.
+    behind: HashMap<String, (u64, (Time, Time), Arc<Behind>)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -50,10 +53,16 @@ pub enum Kind {
     Motion,
     Faces,
     Bodies,
+    /// What is behind something painted over; see `erase::key`.
+    Behind(u64),
 }
 
 pub fn wants_faces(c: &Clip) -> bool {
     c.props.face != [0.0; 5] || c.props.makeup != [0.0; 4]
+}
+
+fn wants_behind(c: &Clip) -> bool {
+    !c.props.erase.is_empty()
 }
 
 pub fn wants_body(c: &Clip) -> bool {
@@ -62,7 +71,15 @@ pub fn wants_body(c: &Clip) -> bool {
 
 /// What a clip asks to be found out.
 fn kinds(p: &Project, c: &Clip) -> impl Iterator<Item = Kind> {
-    [(c.props.cutout, Kind::People), (wants_steady(p, c), Kind::Motion), (wants_faces(c), Kind::Faces), (wants_body(c), Kind::Bodies)].into_iter().filter(|k| k.0).map(|k| k.1)
+    let film = asset_of(p, c).is_some_and(|a| a.kind == AssetKind::Video);
+    [
+        (c.props.cutout || c.props.portrait > 0.0, Kind::People),
+        (wants_steady(p, c) || (wants_behind(c) && film), Kind::Motion),
+        (wants_faces(c), Kind::Faces),
+        (wants_body(c), Kind::Bodies),
+        (wants_behind(c), Kind::Behind(if wants_behind(c) { crate::erase::key(c) } else { 0 })),
+    ]
+    .into_iter().filter(|k| k.0).map(|k| k.1)
 }
 
 #[derive(Default, Clone)]
@@ -154,6 +171,12 @@ impl Studies {
         crate::body::Body::unpack(&at(&part, t).or(part.first())?.1)
     }
 
+    /// What to draw where something was taken out.
+    pub fn gone(&self, c: &Clip, t: Time) -> Option<Gone> {
+        let b = self.0.lock().unwrap().behind.get(&c.id)?.2.clone();
+        b.at(t)
+    }
+
     pub fn steady(&self, c: &Clip, t: Time) -> Option<[f32; 4]> {
         let s = self.0.lock().unwrap().steady.get(&c.id)?.1.clone();
         at(&s.0, t).or(s.0.first()).map(|x| x.1)
@@ -169,6 +192,7 @@ impl Studies {
         f.faces.retain(|k, _| k.0 != asset);
         f.bodies.retain(|k, _| k.0 != asset);
         f.steady.clear();
+        f.behind.clear();
     }
 
     /// Works out whatever the clips of `p` need and is not known yet. `progress` hears
@@ -183,7 +207,7 @@ impl Studies {
             let Some(a) = asset_of(p, c).filter(|a| Path::new(&a.path).is_file()) else { continue };
             let (from, to) = span(a, c);
             for n in from / CHUNK..=to / CHUNK {
-                jobs.extend(kinds(p, c).map(|k| (a, n, k)));
+                jobs.extend(kinds(p, c).filter(|k| !matches!(k, Kind::Behind(_))).map(|k| (a, n, k)));
             }
         }
         let mut seen = HashSet::new();
@@ -197,6 +221,8 @@ impl Studies {
             f.bodies.retain(|k, _| needed(k, Kind::Bodies));
             let ids: HashSet<&String> = clips().filter(|c| wants_steady(p, c)).map(|c| &c.id).collect();
             f.steady.retain(|k, _| ids.contains(k));
+            let ids: HashSet<&String> = clips().filter(|c| wants_behind(c)).map(|c| &c.id).collect();
+            f.behind.retain(|k, _| ids.contains(k));
             jobs.retain(|(a, n, kind)| {
                 let k = (a.id.clone(), *n);
                 !match kind {
@@ -204,6 +230,7 @@ impl Studies {
                     Kind::Motion => f.moves.contains_key(&k),
                     Kind::Faces => f.faces.contains_key(&k),
                     Kind::Bodies => f.bodies.contains_key(&k),
+                    Kind::Behind(_) => true,
                 }
             });
         }
@@ -230,6 +257,7 @@ impl Studies {
                     let Some(m) = bodies(a, n, cache, stop, &part)? else { return Ok(changed) };
                     self.0.lock().unwrap().bodies.insert(key, Arc::new(m));
                 }
+                Kind::Behind(_) => {}
             }
             changed = true;
         }
@@ -249,6 +277,20 @@ impl Studies {
             let aspect = a.width.max(1) as f32 / a.height.max(1) as f32;
             let s = Steady(steady(&steps, c.props.stabilise, aspect));
             f.steady.insert(c.id.clone(), (key, Arc::new(s)));
+            changed = true;
+        }
+        for c in clips().filter(|c| wants_behind(c)) {
+            let Some(a) = asset_of(p, c).filter(|a| Path::new(&a.path).is_file()) else { continue };
+            let (key, (from, to)) = (crate::erase::key(c), span(a, c));
+            let moves: Moves = {
+                let f = self.0.lock().unwrap();
+                if f.behind.get(&c.id).is_some_and(|b| b.0 == key && b.1.0 <= from && b.1.1 >= to) {
+                    continue;
+                }
+                (from / CHUNK..=to / CHUNK).filter_map(|n| f.moves.get(&(a.id.clone(), n))).flat_map(|m| m.iter().copied()).collect()
+            };
+            let Some(b) = crate::erase::work_out(a, c, (from, to), &moves, cache, stop, progress)? else { return Ok(changed) };
+            self.0.lock().unwrap().behind.insert(c.id.clone(), (key, (from, to), Arc::new(b)));
             changed = true;
         }
         Ok(changed)
@@ -280,7 +322,7 @@ fn file(cache: &Path, a: &Asset, n: i64, kind: &str) -> PathBuf {
     cache.join(format!("{}.{n}.{kind}", a.id))
 }
 
-fn store(to: &Path, list: &[(Time, Vec<u8>)]) -> Res<()> {
+pub fn store(to: &Path, list: &[(Time, Vec<u8>)]) -> Res<()> {
     let mut out = vec![];
     for (t, b) in list {
         out.extend(t.to_le_bytes());
@@ -293,7 +335,7 @@ fn store(to: &Path, list: &[(Time, Vec<u8>)]) -> Res<()> {
         .map_err(|e| format!("cannot write the cache: {e}"))
 }
 
-fn fetch(from: &Path) -> Option<Vec<(Time, Vec<u8>)>> {
+pub fn fetch(from: &Path) -> Option<Vec<(Time, Vec<u8>)>> {
     let b = std::fs::read(from).ok()?;
     let (mut rest, mut out) = (&b[..], vec![]);
     while !rest.is_empty() {

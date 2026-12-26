@@ -5,8 +5,9 @@ use crate::audio;
 use crate::media::{FramePool, Pcm, RATE, SAMPLE, Sounds};
 use crate::sound::Bank;
 use crate::model::*;
+use crate::strain;
 use crate::study::Studies;
-use crate::render::{Bounds, Frame, Renderer, fit_size};
+use crate::render::{Bounds, Frame, Renderer, Screen, fit_size};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, AtomicU64, Ordering::SeqCst};
 use std::path::PathBuf;
@@ -61,9 +62,16 @@ pub struct Shared {
     clock: Clock,
     wanted: Mutex<Wanted>,
     wake: Condvar,
+    /// The newest picture; while playing straight into `screen`, an older one.
     pub frame: Mutex<Option<Arc<Frame>>>,
+    /// The window that pictures go to directly, on phones.
+    pub screen: Mutex<Option<Screen>>,
+    /// Until when somebody measures the pictures in `frame`.
+    pub watched: Mutex<Option<Instant>>,
     pub on_frame: Mutex<Option<Box<dyn Fn() + Send>>>,
     pub bounds: Mutex<Vec<Bounds>>,
+    /// How loud the left and right got since somebody last asked, as bits of numbers.
+    pub loud: [AtomicU32; 2],
     pub errors: Mutex<Vec<String>>,
     pub info: Mutex<String>,
     /// Requested preview short edge; 0 adapts to the machine.
@@ -131,7 +139,12 @@ fn output(shared: Arc<Shared>) -> Option<cpal::Stream> {
                     *a = ((first - (latency.as_secs_f64() * RATE as f64) as i64).max(0), Instant::now());
                 }
                 match c.session.try_lock().as_deref() {
-                    Ok(Some((p, s))) if !c.hush.load(SeqCst) => audio::mix(p, s, first, out),
+                    Ok(Some((p, s))) if !c.hush.load(SeqCst) => {
+                        for (v, to) in audio::mix(p, s, first, out).into_iter().zip(&shared.loud) {
+                            // Bits of numbers from 0 up are in the order of the numbers.
+                            to.fetch_max(v.to_bits(), SeqCst);
+                        }
+                    }
                     _ => out.fill(0.0),
                 }
                 // Short ramp avoids a click when starting mid-wave.
@@ -164,8 +177,11 @@ impl Player {
             wanted: Default::default(),
             wake: Condvar::new(),
             frame: Default::default(),
+            screen: Default::default(),
+            watched: Default::default(),
             on_frame: Default::default(),
             bounds: Default::default(),
+            loud: Default::default(),
             errors: Default::default(),
             info: Default::default(),
             quality: AtomicU32::new(0),
@@ -285,7 +301,27 @@ impl Drop for Player {
     }
 }
 
+/// Sizes of the preview. Under strain the first ones are left out.
 const TIERS: [u32; 4] = [720, 540, 360, 240];
+
+/// Puts the painted picture into the window, if there is one of this size that works.
+fn straight(s: &Shared, renderer: &mut Renderer, size: (u32, u32)) -> bool {
+    let mut screen = s.screen.lock().unwrap();
+    let Some(to) = screen.as_mut().filter(|w| w.size == size && !w.failed) else { return false };
+    if !crate::hard::on() {
+        to.rest();
+        return false;
+    }
+    let r = crate::hard::trying(|| renderer.show(to));
+    if let Err(e) = r {
+        #[cfg(target_os = "android")]
+        crate::android::log(&e);
+        #[cfg(not(target_os = "android"))]
+        eprintln!("{e}");
+        to.give_up();
+    }
+    !to.failed
+}
 
 fn run(s: Arc<Shared>, studies: Studies) {
     let mut renderer = match Renderer::new() {
@@ -296,11 +332,14 @@ fn run(s: Arc<Shared>, studies: Studies) {
         }
     };
     *s.info.lock().unwrap() = renderer.adapter.clone();
+    #[cfg(target_os = "android")]
+    crate::android::log(&renderer.adapter);
     let mut pool = FramePool::new((1280, 720));
     pool.studies = studies;
     let mut tier = if renderer.software { 2 } else { 0 };
     let mut dim = false;
     let mut slow = 0i32;
+    let mut tight = false;
     let mut last: Option<i64> = None;
     loop {
         let (p, forced) = {
@@ -360,16 +399,32 @@ fn run(s: Arc<Shared>, studies: Studies) {
         }
 
         let quality = s.quality.load(SeqCst);
-        let short = if quality == 0 { TIERS[tier] } else { quality };
+        let strain = strain::level();
+        if strain::memory() > 1 && !std::mem::replace(&mut tight, true) {
+            pool.forget();
+            renderer.forget();
+        }
+        tight &= strain::memory() > 0;
+        let short = if quality == 0 { TIERS[tier.max(strain as usize)] } else { quality };
         let size = fit_size(&p, short.min(p.width.min(p.height)));
         s.short.store(short, SeqCst);
         pool.set_bound(size);
         // Light copies know no bright light either.
         pool.proxies = s.proxies.lock().unwrap().clone().filter(|_| !dim);
         let began = Instant::now();
-        match renderer.render(&p, index * frame, size, &mut pool, if playing { frame } else { 0 }) {
-            Ok((f, errors)) => {
-                *s.frame.lock().unwrap() = Some(Arc::new(f));
+        let mut direct = false;
+        match renderer.paint(&p, index * frame, size, &mut pool, if playing { frame } else { 0 }).and_then(|errors| {
+            let direct = straight(&s, &mut renderer, size);
+            let watched = s.watched.lock().unwrap().is_some_and(|w| w > Instant::now());
+            // A copy is only made when somebody needs one: covers, charts and other systems.
+            let f = if direct && playing && !watched { None } else { Some(renderer.read()?) };
+            Ok((f, direct, errors))
+        }) {
+            Ok((f, straight, errors)) => {
+                if let Some(f) = f {
+                    *s.frame.lock().unwrap() = Some(Arc::new(f));
+                }
+                direct = straight;
                 *s.bounds.lock().unwrap() = renderer.bounds.clone();
                 *s.errors.lock().unwrap() = errors;
             }
@@ -378,7 +433,7 @@ fn run(s: Arc<Shared>, studies: Studies) {
         let took = began.elapsed();
         s.render_us.store(took.as_micros() as u64, SeqCst);
         s.shown.fetch_add(1, SeqCst);
-        if let Some(f) = s.on_frame.lock().unwrap().as_ref() {
+        if !direct && let Some(f) = s.on_frame.lock().unwrap().as_ref() {
             f();
         }
         // Step quality down after sustained overload; only ever upwards when clearly idle.

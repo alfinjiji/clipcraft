@@ -53,7 +53,15 @@ fn emoji_runs(text: &str) -> Vec<(&str, bool)> {
 pub struct Reveal {
     pub shown: usize,
     pub lit: (usize, usize),
+    /// How far letters that move in one after another have come, in steps of `FINE`.
+    pub come: Option<u32>,
 }
+/// Steps from the first letter to the last.
+const FINE: f32 = 400.0;
+/// Reveals in which letters move or fade in.
+const LETTERS: [&str; 4] = ["rise", "drop", "appear", "gather"];
+/// Letters on their way at once.
+const AT_ONCE: f32 = 6.0;
 
 /// Where words begin and end. Scripts written without spaces go sign by sign.
 fn words(text: &str) -> Vec<(usize, usize)> {
@@ -76,7 +84,7 @@ fn words(text: &str) -> Vec<(usize, usize)> {
 
 /// What of `s` can be seen `at` this part of its clip, 0..1.
 pub fn reveal(s: &TextStyle, at: f32) -> Reveal {
-    let all = Reveal { shown: s.text.len(), lit: (0, 0) };
+    let all = Reveal { shown: s.text.len(), lit: (0, 0), come: None };
     let at = at / s.reveal_by.max(0.01);
     if at >= 1.0 || s.reveal == "none" {
         return all;
@@ -85,6 +93,9 @@ pub fn reveal(s: &TextStyle, at: f32) -> Reveal {
         let n = s.text.chars().count();
         let k = (at.max(0.0) * n as f32) as usize + 1;
         return Reveal { shown: s.text.char_indices().nth(k).map_or(s.text.len(), |c| c.0), ..all };
+    }
+    if LETTERS.contains(&s.reveal.as_str()) {
+        return Reveal { come: Some((at.max(0.0) * FINE) as u32), ..all };
     }
     // Long words take longer to say.
     let words = words(&s.text);
@@ -183,6 +194,13 @@ impl Raster {
         self.cached(format!("{shape}|{color:?}|{side}"), |_| draw_shape(shape, color, side.clamp(8, 2048)))
     }
 
+    /// A sticker that moves, `at` seconds after it appeared.
+    pub fn moving(&mut self, name: &str, color: [f32; 4], side: u32, at: f32) -> Arc<Image> {
+        use crate::stickers::{ROUND, STEPS, draw};
+        let step = ((at / ROUND).rem_euclid(1.0) * STEPS as f32).round() as u32 % STEPS;
+        self.cached(format!("{name}|{color:?}|{side}|{step}"), |_| draw(name, color, side.clamp(8, 1024), step as f32 / STEPS as f32))
+    }
+
     fn draw_text(&mut self, s: &TextStyle, short: f32, wrap: f32, part: Reveal) -> Image {
         let flat = self.draw_flat(s, short, wrap, part);
         if s.bend.abs() < 0.01 { flat } else { bend(&flat, s.bend) }
@@ -235,7 +253,8 @@ impl Raster {
         let boxed = s.background[3] > 0.0;
         let glow = s.glow * px * 0.35;
         // Tight lines let letters reach beyond their own.
-        let pad = (px * if boxed { 0.35 } else { 0.15 + (1.2 - s.leading).max(0.0) / 2.0 } + outline + (shadow * 2.0).max(glow * 2.0)).ceil();
+        let far = if LETTERS.contains(&s.reveal.as_str()) { px * 0.6 } else { 0.0 };
+        let pad = (far + px * if boxed { 0.35 } else { 0.15 + (1.2 - s.leading).max(0.0) / 2.0 } + outline + (shadow * 2.0).max(glow * 2.0)).ceil();
         let w = ((x1 - x0 + pad * 2.0).ceil() as usize).clamp(2, MAX_SIDE);
         let h = ((y1 + pad * 2.0).ceil() as usize).clamp(2, MAX_SIDE);
 
@@ -245,6 +264,7 @@ impl Raster {
         let ([red, green, blue, a], [lr, lg, lb, _]) = (s.color.map(to8), s.reveal_color.map(to8));
         // Glyphs count bytes from the start of their line.
         let lines: Vec<usize> = std::iter::once(0).chain(s.text.match_indices('\n').map(|m| m.0 + 1)).collect();
+        let count = s.text.chars().count() as f32;
         for run in buf.layout_runs() {
             let line = lines.get(run.line_i).copied().unwrap_or(0);
             for g in run.glyphs {
@@ -254,14 +274,26 @@ impl Raster {
                 }
                 let color = if (part.lit.0..part.lit.1).contains(&from) { Color::rgb(lr, lg, lb) } else { Color::rgb(red, green, blue) };
                 let fade = s.color2[3] > 0.0 && !(part.lit.0..part.lit.1).contains(&from) && !pictures.iter().any(|r| r.contains(&from));
-                let at = g.physical((0.0, run.line_y), 1.0);
+                // How far away this letter still is, 1 to 0.
+                let away = part.come.map_or(0.0, |c| {
+                    let i = s.text[..from.min(s.text.len())].chars().count() as f32;
+                    (1.0 - (c as f32 / FINE * (count + AT_ONCE) - i) / AT_ONCE).clamp(0.0, 1.0).powi(2)
+                });
+                let shift = match s.reveal.as_str() {
+                    "rise" => (0.0, away * far),
+                    "drop" => (0.0, -away * far),
+                    "gather" => (away * far * if g.x + g.w / 2.0 < (x0 + x1) / 2.0 { -1.0 } else { 1.0 }, 0.0),
+                    _ => (0.0, 0.0),
+                };
+                let clear = ((1.0 - away) * 256.0) as u32;
+                let at = g.physical((shift.0, run.line_y + shift.1), 1.0);
                 self.glyphs.with_pixels(&mut self.fonts, at.cache_key, color, |x, y, c| {
                     let (xx, yy) = (x + at.x + ox, y + at.y + oy);
                     if xx < 0 || yy < 0 || xx >= w as i32 || yy >= h as i32 || c.a() == 0 {
                         return;
                     }
                     let i = yy as usize * w + xx as usize;
-                    let ca = c.a() as u32;
+                    let ca = c.a() as u32 * clear / 256;
                     let c = if fade {
                         let f = ((yy as f32 - pad) / y1).clamp(0.0, 1.0);
                         let [r, g, b] = [0, 1, 2].map(|k| to8(s.color[k] + (s.color2[k] - s.color[k]) * f));
@@ -280,7 +312,7 @@ impl Raster {
 
         let mut out = sk::Pixmap::new(w as u32, h as u32).expect("bounded size");
         if boxed {
-            let m = outline + (shadow * 2.0).max(glow * 2.0);
+            let m = far + outline + (shadow * 2.0).max(glow * 2.0);
             let rect = sk::Rect::from_xywh(m, m, w as f32 - m * 2.0, h as f32 - m * 2.0);
             if let Some(path) = rect.and_then(|r| rounded(r, px * 0.2)) {
                 fill(&mut out, &path, s.background);
@@ -540,6 +572,15 @@ mod tests {
         let t = s("highlight", "One two");
         assert_eq!((reveal(&t, 0.0).lit, reveal(&t, 0.9).lit, reveal(&t, 1.0).lit), ((0, 3), (4, 7), (0, 0)));
         reveal(&s("highlight", ""), 0.5);
+        // Letters come one after another and end where a still text has them.
+        for kind in LETTERS {
+            let t = s(kind, "Letters come in\none by one");
+            let mut r = Raster::default();
+            let seen = |i: &Image| i.data.chunks_exact(4).map(|p| p[3] as u64).sum::<u64>();
+            let all: Vec<u64> = [0.0, 0.3, 0.6, 1.0].iter().map(|at| seen(&r.text(&t, 300.0, 900.0, *at))).collect();
+            assert!(all[0] < all[3] / 20 && all.windows(2).all(|w| w[0] < w[1]), "{kind} {all:?}");
+            assert_eq!(all[3], seen(&r.text(&TextStyle { reveal: "none".into(), ..t }, 300.0, 900.0, 1.0)), "{kind}");
+        }
         let mut r = Raster::default();
         let ink = |i: &Image| i.data.chunks_exact(4).map(|p| p[3] as u64).sum::<u64>();
         let (a, b) = (r.text(&s("words", "One two"), 300.0, 900.0, 0.0), r.text(&s("words", "One two"), 300.0, 900.0, 1.0));

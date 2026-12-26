@@ -2,6 +2,9 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'icons.dart';
+import 'words.dart';
+
+export 'words.dart' show tr;
 
 abstract final class C {
   static const ink = Color(0xFF111318);
@@ -169,7 +172,7 @@ class Btn extends StatelessWidget {
                 ],
                 Flexible(
                   child: Text(
-                    label,
+                    tr(label),
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13,
@@ -203,10 +206,10 @@ class IconBtn extends StatelessWidget {
   final double size, iconSize;
   @override
   Widget build(BuildContext context) => Tooltip(
-    message: label,
+    message: tr(label),
     child: Semantics(
       button: true,
-      label: label,
+      label: tr(label),
       excludeSemantics: true,
       onTap: onTap,
       child: Material(
@@ -259,7 +262,7 @@ class Seg<T> extends StatelessWidget {
                     height: 32,
                     alignment: Alignment.center,
                     child: Text(
-                      e.value,
+                      tr(e.value),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -322,7 +325,7 @@ class _DialState extends State<Dial> {
             children: [
               Expanded(
                 child: Text(
-                  w.label,
+                  tr(w.label),
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13),
                 ),
@@ -339,7 +342,7 @@ class _DialState extends State<Dial> {
                   color: w.keyed! ? C.accent : C.quiet,
                 ),
               Tooltip(
-                message: w.reset == null ? '' : 'Double-click to reset',
+                message: w.reset == null ? '' : tr('Double-click to reset'),
                 child: GestureDetector(
                   onDoubleTap: w.reset == null
                       ? null
@@ -396,7 +399,7 @@ class Tile extends StatelessWidget {
   Widget build(BuildContext context) => Semantics(
     button: true,
     selected: selected,
-    label: label,
+    label: tr(label),
     excludeSemantics: true,
     onTap: onTap,
     child: GestureDetector(
@@ -427,7 +430,7 @@ class Tile extends StatelessWidget {
           if (named) ...[
             const SizedBox(height: 6),
             Text(
-              label,
+              tr(label),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -548,7 +551,7 @@ class Label extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(bottom: 6),
-    child: Text(text, style: small),
+    child: Text(tr(text), style: small),
   );
 }
 
@@ -606,7 +609,7 @@ class _FieldState extends State<Field> {
 
   @override
   Widget build(BuildContext context) => Semantics(
-    label: widget.label,
+    label: tr(widget.label),
     child: TextField(
       controller: _text,
       focusNode: _focus,
@@ -617,7 +620,7 @@ class _FieldState extends State<Field> {
       onSubmitted: widget.lines == 1 ? (_) => _focus.unfocus() : null,
       decoration: InputDecoration(
         isDense: true,
-        hintText: widget.hint,
+        hintText: widget.hint == null ? null : tr(widget.hint!),
         hintStyle: const TextStyle(color: C.quiet),
         filled: true,
         fillColor: C.ink,
@@ -656,13 +659,13 @@ class Pick extends StatelessWidget {
     children: [
       Label(label),
       PopupMenuButton<String>(
-        tooltip: label,
+        tooltip: tr(label),
         initialValue: value,
         constraints: const BoxConstraints(maxHeight: 360, minWidth: 180),
         onSelected: onChanged,
         itemBuilder: (_) => [
           for (final i in items)
-            PopupMenuItem(value: i, height: 36, child: Text(name(i))),
+            PopupMenuItem(value: i, height: 36, child: Text(tr(name(i)))),
         ],
         child: Container(
           height: 36,
@@ -676,7 +679,7 @@ class Pick extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  name(value),
+                  tr(name(value)),
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13),
                 ),
@@ -722,7 +725,7 @@ class Empty extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Text(text, style: small.copyWith(height: 1.5, fontSize: 13)),
+    child: Text(tr(text), style: small.copyWith(height: 1.5, fontSize: 13)),
   );
 }
 
@@ -747,7 +750,7 @@ Future<String?> askName(
   final ok = await showDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
-      title: Text(title, style: heading),
+      title: Text(tr(title), style: heading),
       content: SizedBox(
         width: 320,
         child: Field(name, (_) {}, label: label, onChanged: (v) => name = v),
@@ -771,7 +774,9 @@ Widget toggle(String label, bool value, ValueChanged<bool> onChanged) =>
         onTap: () => onChanged(!value),
         child: Row(
           children: [
-            Expanded(child: Text(label, style: const TextStyle(fontSize: 13))),
+            Expanded(
+              child: Text(tr(label), style: const TextStyle(fontSize: 13)),
+            ),
             Switch(
               value: value,
               activeThumbColor: C.onAccent,
