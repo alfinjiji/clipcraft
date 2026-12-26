@@ -1942,12 +1942,14 @@ fn words_after_a_pause_are_timed_where_they_are_said() {
     app.call(json!({ "cmd": "transcribe", "clip": clip, "language": "en" }));
     let e = app.wait("speech", 1).remove(0);
     let lines = e["lines"].as_array().unwrap_or_else(|| panic!("{e}"));
-    starts_near(lines, "seven", onsets[1]);
+    // The model may write "Seven" as a figure, so the third sentence is found by its end.
+    starts_near(lines, "tree", onsets[1]);
     assert!(lines.iter().all(|l| l["text"].as_str().unwrap().split_whitespace().count() > 1), "{lines:?}");
     app.call(json!({ "cmd": "transcribe", "clip": clip, "language": "en", "words": true }));
     let e = app.wait("words", 1).remove(0);
     let words = e["lines"].as_array().unwrap_or_else(|| panic!("{e}"));
-    starts_near(words, "seven", onsets[1]);
-    let first = words.iter().find(|w| w["start"].as_i64().unwrap() > onsets[0] - FLICKS).unwrap();
-    assert!((first["start"].as_i64().unwrap() - onsets[0]).abs() < FLICKS / 2, "{words:?}");
+    for onset in onsets {
+        let first = words.iter().find(|w| w["start"].as_i64().unwrap() > onset - FLICKS).unwrap();
+        assert!((first["start"].as_i64().unwrap() - onset).abs() < FLICKS / 2, "{words:?}");
+    }
 }
