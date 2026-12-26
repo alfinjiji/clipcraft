@@ -121,6 +121,7 @@ jobs:
       version: ${{ needs.version.outputs.version }}
       number: ${{ needs.version.outputs.number }}
       ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      tests: false
   release:
     needs: [version, linux, android, desktop]
     if: github.event_name == 'workflow_run'

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds FFmpeg and the engine for 64-bit Windows, on Linux, into app/windows/engine.
-# With "tests", also the tests, as unit.exe and journeys.exe in the same place.
+# With "tests", the tests instead of the engine, as unit.exe and journeys.exe in the same place.
 # Needs: apt install g++-mingw-w64-x86-64-posix libz-mingw-w64-dev nasm clang cmake ninja-build
 # and rustup target add x86_64-pc-windows-gnu
 set -euo pipefail
@@ -57,16 +57,20 @@ export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER="$triple-g++-posix" \
   CXXFLAGS_x86_64_pc_windows_gnu="$unaligned" \
   CMAKE_TOOLCHAIN_FILE_x86_64_pc_windows_gnu="$out/cmake/windows.cmake" CMAKE_GENERATOR=Ninja \
   FFMPEG_DIR="$out" BINDGEN_EXTRA_CLANG_ARGS="--target=$triple --sysroot=/usr/$triple -D__AMXINTRIN_H -D__AMX_COMPLEXINTRIN_H -D__AMX_FP16INTRIN_H" # not needed, and bindgen writes it wrongly
-cargo build --release --locked --lib --target x86_64-pc-windows-gnu
+if [ "${1:-}" != tests ]; then
+  cargo build --release --locked --lib --target x86_64-pc-windows-gnu
+fi
 to="$PWD/../app/windows/engine"
 rm -rf "$to" && mkdir -p "$to"
-cp "$out"/bin/{avutil,swresample,swscale,avcodec,avformat}-*.dll \
-  target/x86_64-pc-windows-gnu/release/clipcraft_engine.dll "$to/"
+cp "$out"/bin/{avutil,swresample,swscale,avcodec,avformat}-*.dll "$to/"
 for l in libstdc++-6 libgcc_s_seh-1 libwinpthread-1; do
   cp "$("$triple-g++-posix" -print-file-name=$l.dll)" "$to/"
 done
-if [ "${1:-}" = tests ]; then
-  cargo test --release --locked --no-run --lib --test engine --target x86_64-pc-windows-gnu \
+if [ "${1:-}" != tests ]; then
+  cp target/x86_64-pc-windows-gnu/release/clipcraft_engine.dll "$to/"
+else
+  # Optimising across crates takes minutes and the tests do not need it.
+  CARGO_PROFILE_RELEASE_LTO=off cargo test --release --locked --no-run --lib --test engine --target x86_64-pc-windows-gnu \
     --message-format=json | grep -o '"executable":"[^"]*"' | cut -d'"' -f4 | while read -r exe; do
     case $exe in */engine-*) cp "$exe" "$to/journeys.exe" ;; *) cp "$exe" "$to/unit.exe" ;; esac
   done

@@ -215,7 +215,7 @@ engine/macos.sh app/build/macos/Build/Products/Release/ClipCraft.app   # puts th
 
 Every merge to `main` becomes a version by itself. When CI has passed on `main`,
 `.github/workflows/release.yml` builds the APK, the `.deb`, the Windows installer and the Mac
-disk image, starts the desktop apps once, then makes the tag `v<version>` and a release with all
+disk image (without running the tests again), starts the desktop apps once, then makes the tag `v<version>` and a release with all
 files and `SHA256SUMS`.
 
 The version follows the commit messages since the last tag: `feat: …` raises the middle number,
