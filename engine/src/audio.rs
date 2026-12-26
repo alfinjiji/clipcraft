@@ -86,7 +86,7 @@ pub fn mix(p: &Project, sounds: &Bank, first: i64, out: &mut [f32]) -> [f32; 2] 
 fn add(tracks: &[Track], sounds: &Bank, first: i64, out: &mut [f32]) {
     let frames = out.len() / 2;
     let (t0, t1) = (first * SAMPLE, (first + frames as i64) * SAMPLE);
-    for track in tracks.iter().filter(|t| !t.muted) {
+    for track in tracks.iter().filter(|t| is_heard(tracks, t)) {
         for (i, c) in track.clips.iter().enumerate() {
             let range = audible(track, i);
             if range.1 <= t0 || range.0 >= t1 {
@@ -117,7 +117,11 @@ fn add(tracks: &[Track], sounds: &Bank, first: i64, out: &mut [f32]) {
                 }
                 let mut part = [0f32; BLOCK * 2];
                 let part = &mut part[..n * 2];
-                let slope = (g1 - g0) / n as f32;
+                let at = |t: Time| c.balance_at(t.clamp(c.start, c.end()));
+                let (b0, b1) = (at(t), at(t + n as i64 * SAMPLE));
+                let (left, right) = ((g0 * b0[0], g1 * b1[0]), (g0 * b0[1], g1 * b1[1]));
+                let slope = |(from, to): (f32, f32)| (to - from) / n as f32;
+                let (ls, rs) = (slope(left), slope(right));
                 if let Some(inner) = &inner {
                     part.copy_from_slice(&inner[b * 2..(b + n) * 2]);
                 } else if let Some(table) = table {
@@ -132,9 +136,8 @@ fn add(tracks: &[Track], sounds: &Bank, first: i64, out: &mut [f32]) {
                     continue;
                 }
                 for (k, (o, s)) in out[(b - before) * 2..].chunks_exact_mut(2).zip(part.chunks_exact(2)).enumerate() {
-                    let g = g0 + slope * k as f32;
-                    o[0] += s[0] * g;
-                    o[1] += s[1] * g;
+                    o[0] += s[0] * (left.0 + ls * k as f32);
+                    o[1] += s[1] * (right.0 + rs * k as f32);
                 }
             }
         }
@@ -299,6 +302,39 @@ mod tests {
             parts.extend(b);
         }
         assert_eq!(whole, parts);
+    }
+
+    #[test]
+    fn sound_moves_between_the_sides_and_one_track_plays_alone() {
+        let (mut e, id, s) = with("pan", vec![[8_000, 4_000]; RATE as usize * 2]);
+        let at = |e: &Editor, t: f64| {
+            let mut v = vec![0.0; 2];
+            mix(&e.project, &s, (t * RATE as f64) as i64, &mut v);
+            [(v[0] * 32768.0).round() as i32, (v[1] * 32768.0).round() as i32]
+        };
+        assert_eq!(at(&e, 2.0), [8_000, 4_000]);
+        go(&mut e, json!({"op":"props","clip":id,"patch":{"pan":-1.0}}));
+        assert_eq!(at(&e, 2.0), [8_000, 0]);
+        go(&mut e, json!({"op":"props","clip":id,"patch":{"pan":0.5}}));
+        assert_eq!(at(&e, 2.0), [4_000, 4_000]);
+        go(&mut e, json!({"op":"set_keys","clip":id,"keys":{"pan":[{"t":0,"v":-1.0,"ease":"steady"},{"t":2 * FLICKS,"v":1.0}]}}));
+        assert!(at(&e, 1.01)[1] < 100 && at(&e, 2.98)[0] < 200);
+        let middle = at(&e, 2.0);
+        assert!((middle[0] - 8_000).abs() < 40 && (middle[1] - 4_000).abs() < 40, "{middle:?}");
+        go(&mut e, json!({"op":"clear_keys","clip":id,"prop":"pan"}));
+        go(&mut e, json!({"op":"props","clip":id,"patch":{"pan":0.0}}));
+
+        // A second track, then one of both alone.
+        let from = json!(e.project.clip(&id).unwrap());
+        let copy = go(&mut e, json!({"op":"paste","from":from,"at":FLICKS}));
+        assert_eq!(at(&e, 2.0), [16_000, 8_000]);
+        go(&mut e, json!({"op":"props","clip":copy,"patch":{"volume":0.5}}));
+        let own = e.project.tracks[e.project.find(&copy).unwrap().0].id.clone();
+        go(&mut e, json!({"op":"track_flags","track":own.clone(),"solo":true}));
+        assert_eq!(at(&e, 2.0), [4_000, 2_000]);
+        assert_eq!(e.project.every_clip().filter(|c| c.2).count(), 1);
+        go(&mut e, json!({"op":"track_flags","track":own,"muted":true}));
+        assert_eq!(at(&e, 2.0), [0, 0]);
     }
 
     /// Upward zero crossings a second: the pitch of a tone.

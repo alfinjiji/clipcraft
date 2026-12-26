@@ -37,7 +37,7 @@ struct Layer {
   bands: array<vec4f, 20>, // of a body, in pairs: middle, direction; half length, reach aside, how much narrower
   plane: array<vec4f, 3>, // from pixels to the picture when it leans: three columns; w: 1 = it does, blur behind people
   behind: array<vec4f, 3>, // from the picture to the background and to what was painted: two moves; one over their sizes, 0 = none
-  rows: array<vec4f, 2>, // top of the head, hip and ankle: where they were and where they go
+  rows: array<vec4f, 2>, // top of the head, hip and ankle: where they were and where they go; w of the second: how round the corners are
 }
 @group(0) @binding(0) var<uniform> u: Layer;
 @group(0) @binding(1) var smp: sampler;
@@ -575,7 +575,12 @@ fn mask_alpha(uv: vec2f) -> f32 {
   // Anti-aliased edge of the cropped rectangle, in pixels.
   let lo = (uv - u.crop.xy) * size;
   let hi = (1.0 - u.crop.zw - uv) * size;
-  let edge = clamp(min(min(lo.x, lo.y), min(hi.x, hi.y)) + 0.5, 0.0, 1.0);
+  let within = min(lo, hi);
+  var inside = min(within.x, within.y);
+  let box = (1.0 - u.crop.xy - u.crop.zw) * size;
+  let bend = u.rows[1].w * 0.5 * min(box.x, box.y);
+  if (all(within < vec2f(bend))) { inside = min(inside, bend - length(vec2f(bend) - within)); }
+  let edge = clamp(inside + 0.5, 0.0, 1.0);
   if (edge <= 0.0) { return vec4f(0.0); }
 
   var s = effect_sample(uv);
@@ -694,6 +699,59 @@ struct Blur { step: vec4f }  // texel step x, y
     w += g;
   }
   return sum / w;
+}
+
+struct Dress {
+  how: vec4f,   // how far the line reaches, how dark the shadow is, how far that is moved; in pixels
+  color: vec4f, // of the line; w: canvas width
+  size: vec4f,  // canvas height
+}
+@group(0) @binding(0) var<uniform> dress: Dress;
+@group(0) @binding(3) var shade: texture_2d<f32>;
+
+// A line around whatever is there, and its shadow beneath both.
+@fragment fn fs_dress(in: Vs) -> @location(0) vec4f {
+  let s = textureSampleLevel(src, smp, in.uv, 0.0);
+  if (s.a > 0.999) { return s; }
+  let dot1 = 1.0 / vec2f(dress.color.w, dress.size.x);
+  var most = s.a;
+  if (dress.how.x > 0.0) {
+    for (var i = 0; i < 72; i++) {
+      // Three rings, so that thin things are not missed; the smallest finds most.
+      let ring = select(select(0.33, 0.67, i > 11), 1.0, i > 31);
+      let an = f32(i) * select(select(0.5235988, 0.3141593, i > 11), 0.1570796, i > 31);
+      most = max(most, textureSampleLevel(src, smp, in.uv + vec2f(cos(an), sin(an)) * dress.how.x * ring * dot1, 0.0).a);
+      if (most > 0.999) { break; }
+    }
+  }
+  let c = vec4f(s.rgb + dress.color.rgb * (most - s.a), most);
+  let dark = textureSampleLevel(shade, smp, in.uv - dress.how.zw * dot1, 0.0).a * dress.how.y;
+  return vec4f(c.rgb, c.a + dark * (1.0 - c.a));
+}
+
+struct Smear {
+  half: array<vec4f, 3>, // where a pixel was halfway through the exposure, and at its end: columns
+  end: array<vec4f, 3>,  // w of the first: canvas width and height
+}
+@group(0) @binding(0) var<uniform> way: Smear;
+
+// What passes a pixel while the shutter is open.
+@fragment fn fs_smear(in: Vs) -> @location(0) vec4f {
+  let size = vec2f(way.half[0].w, way.half[1].w);
+  let q = in.uv * size;
+  let a = way.half[0].xyz * q.x + way.half[1].xyz * q.y + way.half[2].xyz;
+  let b = way.end[0].xyz * q.x + way.end[1].xyz * q.y + way.end[2].xyz;
+  if (a.z < 0.0001 || b.z < 0.0001) { return textureSampleLevel(src, smp, in.uv, 0.0); }
+  let m = a.xy / a.z;
+  let e = b.xy / b.z;
+  let n = clamp(i32(ceil((distance(q, m) + distance(m, e)) / 2.0)), 1, 48);
+  var sum = vec4f(0.0);
+  for (var i = 0; i < n; i++) {
+    let s = (f32(i) + 0.5) / f32(n) * select(1.0, 0.0, n == 1);
+    let p = q + s * (4.0 * m - 3.0 * q - e) + s * s * 2.0 * (q + e - 2.0 * m);
+    sum += textureSampleLevel(src, smp, p / size, 0.0);
+  }
+  return sum / f32(n);
 }
 
 // Upright and without the people, whose colours must not run into what is behind them. What was
@@ -920,6 +978,12 @@ fn blend(b0: vec3f, s: vec3f) -> vec3f {
     case 5 { return min(b0, s); }
     case 6 { return max(b0, s); }
     case 7 { return abs(b0 - s); }
+    case 8 { return (1.0 - 2.0 * s) * b0 * b0 + 2.0 * s * b0; }
+    case 9 { return select(1.0 - 2.0 * (1.0 - b0) * (1.0 - s), 2.0 * b0 * s, s < vec3f(0.5)); }
+    case 10 { return min(b0 / max(1.0 - s, vec3f(0.001)), vec3f(1.0)); }
+    case 11 { return 1.0 - min((1.0 - b0) / max(s, vec3f(0.001)), vec3f(1.0)); }
+    case 12 { return b0 + s - 2.0 * b0 * s; }
+    case 13 { return max(b0 - s, vec3f(0.0)); }
     default { return s; }
   }
 }

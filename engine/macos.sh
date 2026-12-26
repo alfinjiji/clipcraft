@@ -13,7 +13,7 @@ if [ ! -f "$out/lib/libavformat.dylib" ]; then
   # The libraries find each other beside themselves.
   "$WORK/src/configure" --prefix="$out" --install-name-dir=@rpath --cc=clang \
     "${PARTS[@]}" --enable-videotoolbox \
-    --enable-encoder=aac,h264_videotoolbox,hevc_videotoolbox > configure.log
+    --enable-encoder=aac,h264_videotoolbox,hevc_videotoolbox,prores_ks > configure.log
   make -j"$(sysctl -n hw.ncpu)" install > make.log 2>&1 || { tail -30 make.log; exit 1; }
   cd - > /dev/null
 fi

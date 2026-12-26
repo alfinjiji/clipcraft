@@ -31,6 +31,8 @@ pub enum Edit {
     Move { clip: String, #[serde(default)] track: Option<String>, start: Time },
     Trim { clip: String, #[serde(default)] start: Option<Time>, #[serde(default)] end: Option<Time> },
     Split { clip: String, at: Time },
+    /// Shows another part of the file at the same moment of the film: the one that begins at `from`.
+    Slip { clip: String, from: Time },
     Delete { clips: Vec<String> },
     Duplicate { clip: String },
     Props { clip: String, patch: Value },
@@ -51,7 +53,7 @@ pub enum Edit {
     /// How everything animated in the clip moves on from the last keyframe before `at`.
     Ease { clip: String, at: Time, ease: Ease },
     Transition { clip: String, kind: Option<String>, #[serde(default)] duration: Option<Time> },
-    TrackFlags { track: String, muted: Option<bool>, hidden: Option<bool>, locked: Option<bool> },
+    TrackFlags { track: String, muted: Option<bool>, hidden: Option<bool>, locked: Option<bool>, #[serde(default)] solo: Option<bool> },
     DeleteTrack { track: String },
     Canvas { width: u32, height: u32 },
     Fps { fps: u32 },
@@ -610,7 +612,7 @@ fn detach(p: &mut Project, clip: &str) -> Result<String, String> {
 
 /// What `PasteLook` carries over.
 const LOOK: &[&str] = &[
-    "opacity", "blend", "brightness", "contrast", "saturation", "temperature", "tint", "highlights", "shadows", "vignette", "grain",
+    "opacity", "blend", "round", "outline", "outline_color", "shade", "motion_blur", "brightness", "contrast", "saturation", "temperature", "tint", "highlights", "shadows", "vignette", "grain",
     "sharpen", "smooth", "face", "body", "makeup", "makeup_colors", "mixer", "curves", "filter", "filter_amount", "lut", "lut_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
     "mask_feather", "mask_invert", "mask_x", "mask_y", "mask_rotation", "mask_points", "chroma", "chroma_color", "chroma_range", "anim_in",
     "anim_in_time", "anim_out", "anim_out_time", "anim_loop",
@@ -797,7 +799,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
                     continue;
                 }
                 // Back where there is room, or on a track of its own.
-                let fits = |o: &Track| !o.locked && o.kind == row.kind && o.hidden == row.hidden && o.muted == row.muted && row.clips.iter().all(|c| free(o, c.start, c.end()));
+                let fits = |o: &Track| !o.locked && o.kind == row.kind && o.hidden == row.hidden && o.muted == row.muted && o.solo == row.solo && row.clips.iter().all(|c| free(o, c.start, c.end()));
                 match p.tracks.iter().skip(ti.max(1)).position(fits) {
                     Some(i) => {
                         let o = &mut p.tracks[i + ti.max(1)];
@@ -896,6 +898,20 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
                 for keys in c.keys.values_mut() {
                     keys.iter_mut().for_each(|k| k.t -= ds);
                 }
+            }
+            select = Some(clip);
+        }
+        Edit::Slip { clip, from } => {
+            let (ti, ci) = locate(p, &clip)?;
+            let len = source_length(p, &p.tracks[ti].clips[ci]).ok_or("this clip shows the same all the time")?;
+            let from = floor_frame(p, from.clamp(0, MAX_TIME));
+            let c = &mut p.tracks[ti].clips[ci];
+            let used = c.source_offset(c.duration).ceil() as Time;
+            let length = c.duration;
+            match &mut c.content {
+                Content::Media { source_in, .. } => *source_in = from.min(len - used).max(0),
+                Content::Film { from: inner, .. } => *inner = from.min(len - length).max(0),
+                _ => {}
             }
             select = Some(clip);
         }
@@ -1119,9 +1135,10 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             let d = p.snap(duration.or(old).unwrap_or(FLICKS / 2)).clamp(p.frame() * 2, longest.max(p.frame() * 2));
             p.tracks[ti].clips[ci].transition = kind.map(|kind| Transition { kind, duration: d });
         }
-        Edit::TrackFlags { track, muted, hidden, locked } => {
+        Edit::TrackFlags { track, muted, hidden, locked, solo } => {
             let t = p.tracks.iter_mut().find(|t| t.id == track).ok_or("unknown track")?;
             t.muted = muted.unwrap_or(t.muted);
+            t.solo = solo.unwrap_or(t.solo);
             t.hidden = hidden.unwrap_or(t.hidden);
             t.locked = locked.unwrap_or(t.locked);
         }
@@ -1590,6 +1607,28 @@ mod tests {
     }
 
     #[test]
+    fn slipping_changes_what_is_shown_and_nothing_else() {
+        let (mut e, c) = editor();
+        go(&mut e, json!({"op":"trim","clip":c,"start":FLICKS,"end":3 * FLICKS})).unwrap();
+        for (speed, from, seen) in [(1.0, 4, 4), (1.0, 20, 8), (1.0, -3, 0), (2.0, 20, 8)] {
+            go(&mut e, json!({"op":"speed","clip":c,"speed":speed})).unwrap();
+            let was = e.project.clip(&c).unwrap().clone();
+            go(&mut e, json!({"op":"slip","clip":c,"from":from * FLICKS})).unwrap();
+            let now = e.project.clip(&c).unwrap();
+            assert_eq!((now.start, now.duration), (was.start, was.duration));
+            assert_eq!(src(now), (seen * FLICKS, seen * FLICKS + 2 * FLICKS), "{speed} {from}");
+        }
+        let photo = go(&mut e, json!({"op":"add_media","asset":"i","at":0})).unwrap();
+        assert!(go(&mut e, json!({"op":"slip","clip":photo,"from":0})).is_err());
+        let whole = go(&mut e, json!({"op":"wrap","clips":[c, photo]})).unwrap();
+        let end = e.project.duration() - FLICKS;
+        go(&mut e, json!({"op":"trim","clip":whole,"end":end})).unwrap();
+        go(&mut e, json!({"op":"slip","clip":whole,"from":MAX_TIME})).unwrap();
+        let Content::Film { from, .. } = &e.project.clip(&whole).unwrap().content else { panic!() };
+        assert_eq!(*from, FLICKS);
+    }
+
+    #[test]
     fn reversed_trim_moves_the_correct_source_edge() {
         let (mut e, a) = editor();
         go(&mut e, json!({"op":"reverse","clip":a})).unwrap();
@@ -1967,7 +2006,7 @@ mod tests {
                 let part = r(101) as f64 / 100.0;
                 let copy = e.project.clip(&one).cloned();
                 let prop = ["x", "scale", "opacity", "volume", "rotation", "mask_size"][r(6)];
-                let edit = match r(46) {
+                let edit = match r(47) {
                     0 | 1 => json!({"op":"add_media","asset":(["v","a","i"][r(3)]),"at":a,"overlay":r(2)==0}),
                     2 => json!({"op":"add_text","at":a,"style":{"text":"x"}}),
                     3 => json!({"op":"add_captions","items":[{"start":a.min(b),"end":a.max(b),"text":"x"},{"start":c,"end":c.saturating_add(FLICKS),"text":"y"}]}),
@@ -1995,7 +2034,8 @@ mod tests {
                     33 => json!({"op":"remove_key","clip":one,"prop":prop,"at":a}),
                     34 => json!({"op":"ease","clip":one,"at":a,"ease":"hold"}),
                     35 | 36 => json!({"op":"transition","clip":one,"kind":"fade","duration":a}),
-                    37 => json!({"op":"track_flags","track":track,"locked":r(5) == 0,"muted":r(2) == 0}),
+                    37 => json!({"op":"track_flags","track":track,"locked":r(5) == 0,"muted":r(2) == 0,"solo":r(3) == 0}),
+                    45 => json!({"op":"slip","clip":one,"from":a}),
                     38 => json!({"op":"fps","fps":([24, 25, 30, 60, 1, 120][r(6)])}),
                     39 => json!({"op":"cut_out","clip":one,"spans":[[a.min(b),a.max(b)]]}),
                     40 => json!({"op":"split_many","clip":one,"times":[a,b,c]}),
