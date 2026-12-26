@@ -175,7 +175,7 @@ class _ExportViewState extends State<ExportView> {
     padding: const EdgeInsets.only(bottom: 16),
     child: Row(
       children: [
-        Expanded(child: Text(text, style: heading.copyWith(fontSize: 20))),
+        Expanded(child: Text(tr(text), style: heading.copyWith(fontSize: 20))),
         IconBtn('x', 'Close', onTap: _leave),
       ],
     ),
@@ -418,7 +418,11 @@ class _ExportViewState extends State<ExportView> {
             Text(tr(widget.s.exporting), textAlign: TextAlign.center),
       ),
     Text(
-      tr('Keep ClipCraft open until this finishes'),
+      tr(
+        touch
+            ? 'You can use other apps meanwhile'
+            : 'Keep ClipCraft open until this finishes',
+      ),
       textAlign: TextAlign.center,
       style: small,
     ),
@@ -430,7 +434,7 @@ class _ExportViewState extends State<ExportView> {
     _head(widget.several.isEmpty ? 'Your file is ready' : 'Finished'),
     SelectableText(
       Platform.isAndroid
-          ? 'Saved on this phone: ${widget.s.exportNote}'
+          ? '${tr('Saved on this phone:')} ${widget.s.exportNote}'
           : widget.s.exportNote,
       style: const TextStyle(fontSize: 13),
     ),
@@ -452,7 +456,7 @@ class _ExportViewState extends State<ExportView> {
 
   List<Widget> _failed() => [
     _head('Export stopped'),
-    Text(title(widget.s.exportNote), style: const TextStyle(fontSize: 13)),
+    Text(tr(title(widget.s.exportNote)), style: const TextStyle(fontSize: 13)),
     const SizedBox(height: 20),
     Btn(
       'Back to settings',
@@ -475,7 +479,10 @@ Future<void> showExport(
       MaterialPageRoute(
         builder: (_) => Scaffold(
           body: SafeArea(
-            child: Center(child: ExportView(s, phone: true, several: several)),
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ExportView(s, phone: true, several: several),
+            ),
           ),
         ),
       ),

@@ -518,10 +518,10 @@ class _MediaPanelState extends State<MediaPanel> {
                   borderRadius: BorderRadius.circular(8),
                 ),
                 child: IconBtn(
-                  'copy',
+                  'over',
                   'Add ${a.name} as overlay',
-                  size: 26,
-                  iconSize: 14,
+                  size: touch ? 38 : 26,
+                  iconSize: touch ? 18 : 14,
                   onTap: () => s.addMedia(a, overlay: true),
                 ),
               ),
@@ -3182,7 +3182,7 @@ class Section extends StatelessWidget {
         Expanded(
           child: Btn(
             'Flip across',
-            icon: 'trans',
+            icon: 'fliph',
             onTap: () => _patch({'flip_h': !(c.props['flip_h'] as bool)}),
           ),
         ),
@@ -3190,7 +3190,7 @@ class Section extends StatelessWidget {
         Expanded(
           child: Btn(
             'Flip down',
-            icon: 'trans',
+            icon: 'flipv',
             onTap: () => _patch({'flip_v': !(c.props['flip_v'] as bool)}),
           ),
         ),
@@ -3869,14 +3869,17 @@ class Section extends StatelessWidget {
     ] else ...[
       Dial(
         'Speed',
-        value: c.speed,
-        min: 0.1,
-        max: 4,
-        reset: 1,
-        show: (v) => '${v.toStringAsFixed(2)}×',
+        // As much room for slower as for faster, with the usual speed near the middle.
+        value: math.log(c.speed) / math.ln2,
+        min: math.log(0.1) / math.ln2,
+        max: 3,
+        reset: 0,
+        show: (v) => '${math.pow(2, v).toStringAsFixed(2)}×',
         group: s.group,
-        onChanged: (v, g) =>
-            s.edit('speed', {'clip': c.id, 'speed': (v * 20).round() / 20}, g),
+        onChanged: (v, g) => s.edit('speed', {
+          'clip': c.id,
+          'speed': (math.pow(2, v) * 20).round() / 20,
+        }, g),
       ),
       Seg(
         {

@@ -1,7 +1,10 @@
+import 'dart:math' show max;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'icons.dart';
+import 'platform.dart' show touch;
 import 'words.dart';
 
 export 'words.dart' show tr;
@@ -23,6 +26,9 @@ abstract final class C {
   static const audio = Color(0xFF26796B);
   static const danger = Color(0xFFFF8A7A);
 }
+
+/// How tall things to press are.
+final tall = touch ? 44.0 : 36.0;
 
 const heading = TextStyle(
   fontFamily: 'Space Grotesk',
@@ -138,13 +144,13 @@ class Btn extends StatelessWidget {
     this.icon,
     this.primary = false,
     required this.onTap,
-    this.height = 36,
+    this.height,
   });
   final String label;
   final String? icon;
   final bool primary;
   final VoidCallback? onTap;
-  final double height;
+  final double? height;
   @override
   Widget build(BuildContext context) {
     final ink = primary ? C.onAccent : C.text;
@@ -160,7 +166,7 @@ class Btn extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Container(
-            height: height,
+            height: height ?? tall,
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -234,6 +240,7 @@ class IconBtn extends StatelessWidget {
 }
 
 /// Segmented choice. A null value in [items] order means nothing is chosen.
+/// Goes on in another row where the words would not fit.
 class Seg<T> extends StatelessWidget {
   const Seg(this.items, this.value, this.onChanged, {super.key});
   final Map<T, String> items;
@@ -246,37 +253,71 @@ class Seg<T> extends StatelessWidget {
       color: C.ink,
       borderRadius: BorderRadius.circular(10),
     ),
-    child: Row(
-      children: [
-        for (final e in items.entries)
-          Expanded(
-            child: Semantics(
-              selected: e.key == value,
-              child: Material(
-                color: e.key == value ? C.raised : Colors.transparent,
-                borderRadius: BorderRadius.circular(8),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: onChanged == null ? null : () => onChanged!(e.key),
-                  child: Container(
-                    height: 32,
-                    alignment: Alignment.center,
-                    child: Text(
-                      tr(e.value),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: e.key == value ? C.text : C.quiet,
-                      ),
+    child: LayoutBuilder(
+      builder: (context, box) {
+        final all = items.entries.toList();
+        final n = _columns(context, box.maxWidth);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (var i = 0; i < all.length; i += n)
+              Row(
+                children: [
+                  for (var k = i; k < i + n; k++)
+                    Expanded(
+                      child: k < all.length ? _one(all[k]) : const SizedBox(),
                     ),
-                  ),
-                ),
+                ],
               ),
-            ),
+          ],
+        );
+      },
+    ),
+  );
+
+  static const _style = TextStyle(fontSize: 12, fontWeight: FontWeight.w600);
+
+  /// How many fit beside each other, in rows about as long as each other.
+  int _columns(BuildContext context, double width) {
+    if (items.length < 2 || !width.isFinite) return max(1, items.length);
+    var widest = 0.0;
+    for (final label in items.values) {
+      final text = TextPainter(
+        text: TextSpan(
+          text: tr(label),
+          style: DefaultTextStyle.of(context).style.merge(_style),
+        ),
+        textDirection: TextDirection.ltr,
+        textScaler: MediaQuery.textScalerOf(context),
+        maxLines: 1,
+      )..layout();
+      widest = max(widest, text.width);
+      text.dispose();
+    }
+    final fit = (width / (widest + 8)).floor().clamp(1, items.length);
+    return (items.length / (items.length / fit).ceil()).ceil();
+  }
+
+  Widget _one(MapEntry<T, String> e) => Semantics(
+    button: true,
+    selected: e.key == value,
+    child: Material(
+      color: e.key == value ? C.raised : Colors.transparent,
+      borderRadius: BorderRadius.circular(8),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: onChanged == null ? null : () => onChanged!(e.key),
+        child: Container(
+          height: tall - 4,
+          alignment: Alignment.center,
+          child: Text(
+            tr(e.value),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _style.copyWith(color: e.key == value ? C.text : C.quiet),
           ),
-      ],
+        ),
+      ),
     ),
   );
 }
@@ -320,7 +361,7 @@ class _DialState extends State<Dial> {
     return Column(
       children: [
         SizedBox(
-          height: 28,
+          height: touch ? 36 : 28,
           child: Row(
             children: [
               Expanded(
@@ -337,8 +378,8 @@ class _DialState extends State<Dial> {
                       ? 'Remove ${w.label} keyframe'
                       : 'Add ${w.label} keyframe',
                   onTap: w.onKey,
-                  size: 28,
-                  iconSize: 14,
+                  size: touch ? 40 : 28,
+                  iconSize: touch ? 16 : 14,
                   color: w.keyed! ? C.accent : C.quiet,
                 ),
               Tooltip(
@@ -358,7 +399,7 @@ class _DialState extends State<Dial> {
           ),
         ),
         SizedBox(
-          height: 28,
+          height: touch ? 36 : 28,
           child: Slider(
             value: w.value.clamp(w.min, w.max),
             min: w.min,
@@ -493,6 +534,7 @@ class ColorRow extends StatelessWidget {
   final String label;
   final Color value;
   final ValueChanged<Color> onChanged;
+  static final _side = touch ? 38.0 : 30.0;
 
   static String hex(Color c) =>
       (c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase();
@@ -501,7 +543,22 @@ class ColorRow extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      Label(label),
+      Row(
+        children: [
+          Expanded(child: Label(label)),
+          SizedBox(
+            width: 92,
+            height: _side,
+            child: Field(hex(value), (v) {
+              final n = int.tryParse(v.replaceAll('#', ''), radix: 16);
+              if (n != null && v.replaceAll('#', '').length == 6) {
+                onChanged(Color(0xFF000000 | n));
+              }
+            }, label: '$label, hexadecimal'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 6),
       Wrap(
         spacing: 8,
         runSpacing: 8,
@@ -509,13 +566,13 @@ class ColorRow extends StatelessWidget {
           for (final c in swatches)
             Semantics(
               button: true,
-              label: 'Colour ${hex(c)}',
+              label: tr('Colour ${hex(c)}'),
               child: InkWell(
                 onTap: () => onChanged(c),
                 borderRadius: BorderRadius.circular(8),
                 child: Container(
-                  width: 30,
-                  height: 30,
+                  width: _side,
+                  height: _side,
                   decoration: BoxDecoration(
                     color: c,
                     borderRadius: BorderRadius.circular(8),
@@ -529,16 +586,6 @@ class ColorRow extends StatelessWidget {
                 ),
               ),
             ),
-          SizedBox(
-            width: 92,
-            height: 30,
-            child: Field(hex(value), (v) {
-              final n = int.tryParse(v.replaceAll('#', ''), radix: 16);
-              if (n != null && v.replaceAll('#', '').length == 6) {
-                onChanged(Color(0xFF000000 | n));
-              }
-            }, label: '$label, hexadecimal'),
-          ),
         ],
       ),
     ],
@@ -665,10 +712,10 @@ class Pick extends StatelessWidget {
         onSelected: onChanged,
         itemBuilder: (_) => [
           for (final i in items)
-            PopupMenuItem(value: i, height: 36, child: Text(tr(name(i)))),
+            PopupMenuItem(value: i, height: tall, child: Text(tr(name(i)))),
         ],
         child: Container(
-          height: 36,
+          height: tall,
           padding: const EdgeInsets.symmetric(horizontal: 10),
           decoration: BoxDecoration(
             color: C.ink,

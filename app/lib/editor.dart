@@ -60,6 +60,20 @@ class _EditorPageState extends State<EditorPage>
   String? sheet;
   bool _full = false;
 
+  /// Whether the system's bars make room: for the film alone, or on a phone on its side.
+  bool _bare = false;
+
+  void _makeRoom(bool on) {
+    if (on == _bare) return;
+    _bare = on;
+    hideBars(on);
+  }
+
+  void _showFull(bool on) {
+    setState(() => _full = on);
+    turnScreen(on && s.width > s.height);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -82,6 +96,8 @@ class _EditorPageState extends State<EditorPage>
     s.playing.removeListener(_tick);
     _ticker.dispose();
     _focus.dispose();
+    if (_full) turnScreen(false);
+    _makeRoom(false);
     view.dispose();
     super.dispose();
   }
@@ -115,7 +131,7 @@ class _EditorPageState extends State<EditorPage>
       'export' => _export,
       _ when chord == 'Escape' => () {
         s.selected = null;
-        setState(() => _full = false);
+        if (_full) _showFull(false);
       },
       _ when s.filmedAt(s.playhead.value) != null => switch (int.tryParse(
         chord,
@@ -156,7 +172,13 @@ class _EditorPageState extends State<EditorPage>
     canPop: false,
     onPopInvokedWithResult: (done, _) {
       if (done) return;
+      // One step at a time, so that nobody leaves the film by accident.
+      if (_full) return _showFull(false);
       if (sheet != null) return setState(() => sheet = null);
+      if (s.picking.value || s.selected != null) {
+        s.selected = null;
+        return;
+      }
       s.inside != null ? s.goBack() : s.close();
     },
     child: Focus(
@@ -173,6 +195,7 @@ class _EditorPageState extends State<EditorPage>
             child: LayoutBuilder(
               builder: (context, box) {
                 _phone = box.maxWidth < 840;
+                _makeRoom(_full || !_phone && box.maxHeight < 480);
                 if (_full) return _stage(full: true);
                 return _phone ? _phoneBody(box) : _desktopBody(box);
               },
@@ -268,8 +291,8 @@ class _EditorPageState extends State<EditorPage>
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       Flexible(child: _clock(stacked: stacked)),
-      const SizedBox(height: 4),
-      _meter(),
+      // Two lines leave no room for it.
+      if (!stacked) ...[const SizedBox(height: 4), _meter()],
     ],
   );
 
@@ -376,7 +399,7 @@ class _EditorPageState extends State<EditorPage>
                 final whole = IconBtn(
                   'full',
                   full ? 'Leave full screen' : 'Full screen',
-                  onTap: () => setState(() => _full = !_full),
+                  onTap: () => _showFull(!_full),
                 );
                 if (box.maxWidth < 330) {
                   return Row(
@@ -465,7 +488,7 @@ class _EditorPageState extends State<EditorPage>
     children: [
       _bar(),
       Expanded(
-        flex: 62,
+        flex: box.maxHeight < 480 ? 54 : 62,
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -498,7 +521,7 @@ class _EditorPageState extends State<EditorPage>
       _toolbar(),
       _inside(),
       Expanded(
-        flex: 38,
+        flex: box.maxHeight < 480 ? 46 : 38,
         child: Timeline(s, view, phone: false, onTransition: _transition),
       ),
     ],
@@ -801,7 +824,20 @@ class _EditorPageState extends State<EditorPage>
             color: C.stage,
             child: Stack(
               fit: StackFit.expand,
-              children: [Preview(s, _texture), PreviewNote(s)],
+              children: [
+                Preview(s, _texture),
+                PreviewNote(s),
+                Positioned(
+                  right: 4,
+                  bottom: 4,
+                  child: IconBtn(
+                    'full',
+                    'Full screen',
+                    size: 44,
+                    onTap: () => _showFull(true),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -860,7 +896,7 @@ class _EditorPageState extends State<EditorPage>
                 Timeline(s, view, phone: true, onTransition: _transition),
                 Positioned(
                   right: 12,
-                  top: 40,
+                  bottom: 12,
                   child: Container(
                     decoration: BoxDecoration(
                       color: C.text,
@@ -897,6 +933,7 @@ class _EditorPageState extends State<EditorPage>
               for (final e in _tools.entries)
                 if (e.key != 'media') item(e.key, e.value, go(e.key)),
               item('crop', 'Canvas', go('project')),
+              if (!s.isEmpty) item('tracks', 'Tracks', go('tracks')),
               if (s.copied.value.isNotEmpty) item('paste', 'Paste', s.paste),
               if (!s.isEmpty) item('flag', 'Marker', s.toggleMarker),
             ]
@@ -942,10 +979,10 @@ class _EditorPageState extends State<EditorPage>
                 ),
               ],
               if (c.isFilm) ...[
-                item('many', 'Go inside', () => s.goInside(c)),
+                item('layer', 'Go inside', () => s.goInside(c)),
                 item('split', 'Take apart', () => s.takeApart(c)),
               ],
-              item('copy', 'Duplicate', _duplicate),
+              item('twin', 'Duplicate', _duplicate),
               item('copy', 'Copy', s.copy),
               if (s.copied.value.isNotEmpty) ...[
                 item('paste', 'Paste', s.paste),
@@ -988,7 +1025,7 @@ class _EditorPageState extends State<EditorPage>
       // The clip it was for may be gone, as after going inside or taking apart.
       if (!_tools.containsKey(name) &&
           !(name == 'screens' && SplitScreens.fit(s)) &&
-          !const {'project', 'more'}.contains(name) &&
+          !const {'project', 'tracks', 'more'}.contains(name) &&
           !sections.containsKey(name)) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (mounted && sheet == name) setState(() => sheet = null);
@@ -998,7 +1035,11 @@ class _EditorPageState extends State<EditorPage>
       final label =
           _tools[name] ??
           sections[name] ??
-          (name == 'screens' ? 'Split screen' : 'Canvas');
+          switch (name) {
+            'screens' => 'Split screen',
+            'tracks' => 'Tracks',
+            _ => 'Canvas',
+          };
       return Container(
         decoration: const BoxDecoration(
           color: C.panel,
@@ -1035,6 +1076,8 @@ class _EditorPageState extends State<EditorPage>
                     ? Section(s, c!, name)
                     : name == 'screens'
                     ? SplitScreens(s)
+                    : name == 'tracks'
+                    ? TracksPanel(s)
                     : _panel(s, _tools.containsKey(name) ? name : 'project'),
               ),
             ),

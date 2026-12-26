@@ -272,6 +272,65 @@ void main() {
     expect(s.clip!.propAt('scale', flicks ~/ 2), closeTo(1.5, 0.01));
   });
 
+  testWidgets('phone: Back undoes one step at a time', (t) async {
+    await start(t, const Size(411, 890));
+    s.create('Steps', 1920, 1080);
+    await pump(t);
+    await importClips(t);
+    Future<void> back() async {
+      await t.binding.handlePopRoute();
+      await pump(t);
+    }
+
+    await tapOn(t, tip('Full screen'));
+    expect(tip('Leave full screen'), findsOneWidget);
+    await back();
+    expect(tip('Leave full screen'), findsNothing);
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Speed'));
+    expect(find.text('Steady'), findsOneWidget);
+    await back();
+    expect(find.text('Steady'), findsNothing);
+    expect(s.selected, isNotNull);
+    await back();
+    expect(s.selected, isNull);
+    expect(s.isOpen, isTrue);
+    await back();
+    expect(s.isOpen, isFalse);
+  });
+
+  testWidgets('phone: tracks can be hidden, silenced and locked', (t) async {
+    await start(t, const Size(411, 890));
+    s.create('Rows', 1920, 1080);
+    await pump(t);
+    await importClips(t);
+    s.edit('add_text', {'at': 0});
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Tracks'));
+    await tapOn(t, tip('Mute track'));
+    expect(s.tracks.first.muted, isTrue);
+    await tapOn(t, tip('Lock track'));
+    expect(s.tracks.last.locked, isTrue);
+    await tapOn(t, tip('Undo lock track'));
+    expect(s.tracks.last.locked, isFalse);
+  });
+
+  testWidgets('choices go on in another row instead of being cut off', (
+    t,
+  ) async {
+    await start(t, const Size(411, 890));
+    s.create('Formats', 1920, 1080);
+    await pump(t);
+    await importClips(t);
+    await tapOn(t, find.text('Export'));
+    final long = t.getRect(find.text('Sound without loss'));
+    expect(long.top, greaterThan(t.getRect(find.text('HEVC')).bottom));
+    expect(long.width, greaterThan(90));
+    await tapOn(t, tip('Close'));
+  });
+
   testWidgets('phone: speed curve, clean sound and beats from the sheets', (
     t,
   ) async {
