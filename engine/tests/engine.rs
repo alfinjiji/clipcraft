@@ -1863,18 +1863,40 @@ fn hardware_that_gives_up_is_replaced_without_a_trace() {
     let flag = std::env::temp_dir().join(format!("clipcraft-{}.try", new_id()));
     clipcraft_engine::hard::allow(true, flag.clone());
     let p = whole.to_str().unwrap();
-    let mut a = clipcraft_engine::hard::decoder(p, (1280, 720), false).unwrap();
-    let mut b = VideoDecoder::open(p, 1280, 720).unwrap();
-    let list = |d: &mut VideoDecoder| (0..40).map(|_| d.step().unwrap().unwrap()).map(|(t, i)| (t, Arc::new(i))).collect::<Vec<_>>();
-    println!("decoded by hardware here: {}, {:?}", a.is_hard(), clipcraft_engine::hard::works());
-    let (got, right) = (list(&mut a), list(&mut b));
-    let wrong: Vec<_> = (0..40).filter(|&i| !clipcraft_engine::hard::alike(&got[i..=i], &right[i..=i])).map(|i| {
-        let ((t, x), (u, y)) = (&got[i], &right[i]);
-        let off = |y: &clipcraft_engine::media::Image| x.data.iter().zip(&y.data).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / x.data.len() as f64;
-        let nearest = (0..40).min_by(|a, b| off(&right[*a].1).total_cmp(&off(&right[*b].1))).unwrap();
-        format!("{i}: at {:.3}, not {:.3}; {:?}, not {:?}; off by {:.2}, least from picture {nearest} ({:.2})",
-            seconds(*t), seconds(*u), (x.width, x.height), (y.width, y.height), off(y), off(&right[nearest].1))
-    }).collect();
-    assert!(wrong.is_empty(), "still in hardware: {}\n{}", a.is_hard(), wrong.join("\n"));
+    let mut soft = VideoDecoder::open(p, 1280, 720).unwrap();
+    let right: Vec<_> = (0..60).map(|_| soft.step().unwrap().unwrap()).map(|(t, i)| (t, Arc::new(i))).collect();
+    let hard = clipcraft_engine::hard::decoder(p, (1280, 720), false).unwrap().is_hard();
+    println!("decoded by hardware here: {hard}, {:?}", clipcraft_engine::hard::works());
+    // Several at once and again and again: chips fail now and then, not always.
+    let off = |x: &clipcraft_engine::media::Image, y: &clipcraft_engine::media::Image| {
+        x.data.iter().zip(&y.data).map(|(a, b)| a.abs_diff(*b) as u64).sum::<u64>() as f64 / x.data.len() as f64
+    };
+    let round = |n: usize| {
+        let mut d = clipcraft_engine::hard::decoder(p, (1280, 720), false).unwrap();
+        let mut wrong = vec![];
+        for (i, (u, y)) in right.iter().enumerate() {
+            let before = d.is_hard();
+            let (t, x) = d.step().unwrap().expect("fewer frames");
+            let got = [(t, Arc::new(x))];
+            if !clipcraft_engine::hard::alike(&got, &right[i..=i]) {
+                let x = &got[0].1;
+                let (least, nearest) = right.iter().enumerate().map(|(k, r)| (off(x, &r.1), k)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap();
+                wrong.push(format!("round {n}, picture {i} (hardware before and after: {before}, {}): at {:.3}, not {:.3}; {:?}, not {:?}; off by {:.2}, least from picture {nearest} ({least:.2})",
+                    d.is_hard(), seconds(t), seconds(*u), (x.width, x.height), (y.width, y.height), off(x, y)));
+            }
+        }
+        if hard && !d.is_hard() {
+            println!("round {n} went on in software");
+        }
+        wrong
+    };
+    let wrong: Vec<_> = std::thread::scope(|s| {
+        let all: Vec<_> = (0..if hard { 4 } else { 1 }).map(|k| {
+            let round = &round;
+            s.spawn(move || (0..if hard { 10 } else { 1 }).flat_map(|n| round(k * 10 + n)).collect::<Vec<_>>())
+        }).collect();
+        all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong[..wrong.len().min(40)].join("\n"));
     assert!(!flag.exists());
 }
