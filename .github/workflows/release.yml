@@ -121,9 +121,13 @@ jobs:
       version: ${{ needs.version.outputs.version }}
       number: ${{ needs.version.outputs.number }}
       ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      tests: false
   release:
     needs: [version, linux, android, desktop]
-    if: github.event_name == 'workflow_run'
+    # Spelled out: the tests left out above must not leave this out too.
+    if: >-
+      !cancelled() && github.event_name == 'workflow_run' && needs.version.outputs.version != '' &&
+      needs.linux.result == 'success' && needs.android.result == 'success' && needs.desktop.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write # the tag and the release
