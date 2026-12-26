@@ -1487,6 +1487,63 @@ void main() {
     expect(find.text('Export'), findsWidgets);
   });
 
+  testWidgets('phone: picking a colour, coloured words, find and replace', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    final id = s.tracks.first.clips.first.id;
+    s.selected = id;
+    await pump(t);
+    await tapOn(t, find.text('Background'));
+    await tapOn(t, find.text('Remove one colour'));
+    await t.ensureVisible(find.text('Pick it in the picture'));
+    await tapOn(t, find.text('Pick it in the picture'));
+    expect(s.choosing.value, id);
+    await t.tapAt(t.getCenter(find.byType(Preview)));
+    await pump(t);
+    expect(s.choosing.value, isNull);
+    for (var i = 0; i < 100 && s.colouring.value; i++) {
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+      await pump(t);
+    }
+    expect(s.find(id)!.props['chroma_color'], isNot([0.0, 1.0, 0.0]));
+    await tapOn(t, tip('Done'));
+
+    s.edit('add_captions', {
+      'items': [
+        {'start': 0, 'end': flicks, 'text': 'Hello *there*'},
+      ],
+    });
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Captions'));
+    Future<void> write(String hint, String text) async {
+      final field = find.widgetWithText(TextField, hint);
+      await t.ensureVisible(field);
+      await t.enterText(field, text);
+      await pump(t);
+    }
+
+    await write('Words to find', 'hello');
+    await write('Words to write instead', 'Bye');
+    await t.ensureVisible(find.text('Replace in all captions'));
+    await tapOn(t, find.text('Replace in all captions'));
+    Clip line() => s.clips.firstWhere((c) => c.text != null);
+    expect(line().words, 'Bye *there*');
+    await tapOn(t, tip('Done'));
+
+    s.selected = line().id;
+    await pump(t);
+    await tapOn(t, find.text('Text'));
+    await t.ensureVisible(find.text('Single words in another colour'));
+    await tapOn(t, find.text('Single words in another colour'));
+    expect(line().words, 'Bye there');
+    expect(find.text('Their colour'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('a cut moves, a colour is picked, and words change', (t) async {
     await start(t, const Size(1440, 900));
     await tapOn(t, find.text('Start empty'));
