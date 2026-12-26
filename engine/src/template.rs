@@ -208,6 +208,58 @@ pub fn built_in() -> Vec<Project> {
     grow(c, 1.15, 1.0);
     p.text(3.3, 3.4, json!({ "text": "Here it is!", "size": 0.13, "color": ink, "background": lime }), json!({ "y": 0.3, "anim_in": "slide_up", "anim_loop": "bounce" }));
     all.push(p.0);
+
+    let mut p = Plan::new(9, "Instant photos", TALL);
+    for i in 0..6 {
+        p.shot(i, 1.8, json!({ "blur": 0.7, "brightness": -0.2, "scale": 1.15 }), Some(("dissolve", 0.4)));
+        let turn = [-6.0, 4.0, -3.0, 6.0, -5.0, 3.0][i];
+        p.over(i, i as f64 * 1.8 + 0.1, 1.7, json!({ "scale": 0.78, "rotation": turn, "effect": "frame", "effect_amount": 0.4, "anim_in": "drop", "anim_in_time": FLICKS * 7 / 10 }));
+    }
+    p.text(0.3, 3.0, json!({ "text": "Just us", "size": 0.13, "italic": true, "shadow": 0.5, "reveal": "rise", "reveal_by": 0.4 }), json!({ "y": 0.38, "anim_out": "fade" }));
+    all.push(p.0);
+
+    let mut p = Plan::new(10, "Golden hour", WIDE);
+    for i in 0..5 {
+        let c = p.shot(i, 2.6, json!({ "filter": "amber", "filter_amount": 0.6, "effect": "sun_rays", "effect_amount": 0.55 }), Some(("light", 0.9)));
+        if i % 2 == 0 { grow(c, 1.0, 1.1) } else { grow(c, 1.1, 1.0) }
+    }
+    p.text(0.7, 3.4, json!({ "text": "golden hour", "size": 0.12, "bold": false, "spacing": 0.2, "color": [1.0, 0.95, 0.85, 1.0], "reveal": "appear", "reveal_by": 0.6 }), json!({ "anim_out": "fade" }));
+    all.push(p.0);
+
+    let mut p = Plan::new(11, "Paper diary", (1440, 1080));
+    for i in 0..5 {
+        p.shot(i, 2.4, json!({ "effect": "paper", "effect_amount": 0.75, "saturation": -0.2 }), Some(("page", 0.8)));
+    }
+    p.text(0.4, 4.0, json!({ "text": "Dear diary,", "size": 0.1, "bold": false, "italic": true, "color": ink, "reveal": "typewriter", "reveal_by": 0.5 }), json!({ "y": -0.34, "x": -0.18 }));
+    p.text(9.0, 2.2, json!({ "text": "To be continued", "size": 0.08, "bold": false, "italic": true, "color": ink, "reveal": "typewriter", "reveal_by": 0.6 }), json!({ "y": 0.36 }));
+    all.push(p.0);
+
+    let mut p = Plan::new(12, "Top five", TALL);
+    for i in 0..5 {
+        let c = p.shot(i, 1.6, json!({ "filter": "punch", "filter_amount": 0.5 }), Some(("film_roll", 0.35)));
+        grow(c, 1.0, 1.1);
+        p.text(i as f64 * 1.6 + 0.2, 1.3, json!({ "text": format!("{}", 5 - i), "size": 0.3, "color": lime, "outline": 0.08, "outline_color": ink }), json!({ "x": -0.3, "y": -0.36, "anim_in": "pop", "anim_loop": "heartbeat" }));
+    }
+    all.push(p.0);
+
+    let mut p = Plan::new(13, "Comic", (1080, 1080));
+    for i in 0..5 {
+        let c = p.shot(i, 1.4, json!({ "effect": "comic", "effect_amount": 0.9 }), Some(("star", 0.4)));
+        grow(c, 1.12, 1.0);
+    }
+    p.text(0.2, 1.8, json!({ "text": "POW!", "size": 0.24, "color": [1.0, 0.85, 0.1, 1.0], "outline": 0.12, "outline_color": ink }), json!({ "rotation": -10.0, "anim_in": "pop", "anim_loop": "wiggle" }));
+    p.text(4.4, 2.0, json!({ "text": "The end?", "size": 0.13, "color": ink, "background": [1.0, 1.0, 1.0, 1.0] }), json!({ "y": 0.34, "anim_in": "drop" }));
+    all.push(p.0);
+
+    let mut p = Plan::new(14, "Celebration", TALL);
+    for i in 0..6 {
+        p.shot(i, 1.5, json!({ "effect": "bokeh", "effect_amount": 0.6, "filter": "rose", "filter_amount": 0.4 }), Some(([ "heart", "light" ][i % 2], 0.5)));
+    }
+    p.text(0.2, 4.4, json!({ "text": "Happy day!", "size": 0.15, "color": [1.0, 0.85, 0.5, 1.0], "glow": 0.7, "glow_color": [1.0, 0.45, 0.35, 1.0], "reveal": "gather", "reveal_by": 0.35 }), json!({ "anim_out": "fade" }));
+    let mut c = Plan::clip(Content::Shape { shape: "confetti".into(), color: lime }, 0.0, 8.0, json!({ "scale": 1.0, "y": -0.2 }));
+    c.duration = c.duration.min(p.0.tracks[0].clips.last().unwrap().end());
+    p.on(TrackKind::Overlay, c);
+    all.push(p.0);
     all
 }
 
@@ -222,7 +274,7 @@ mod tests {
     #[test]
     fn built_in_templates_fill_with_anything() {
         let all = built_in();
-        assert_eq!(all.len(), 8);
+        assert_eq!(all.len(), 14);
         for t in &all {
             t.validate().unwrap();
             let n = slots(t).len();

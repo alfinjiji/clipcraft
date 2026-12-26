@@ -11,6 +11,13 @@ unsafe extern "C" {
     fn av_jni_set_java_vm(vm: *mut c_void, log: *mut c_void) -> c_int;
 }
 
+/// Into the system's log.
+pub fn log(text: &str) {
+    let text = CString::new(text).unwrap_or_default();
+    // SAFETY: both are strings that end with a zero.
+    unsafe { __android_log_write(5, c"clipcraft".as_ptr(), text.as_ptr()) };
+}
+
 /// Call once, before `cc_init`.
 /// # Safety
 /// `vm` must be the process' JavaVM and `context` a global reference to an Android context.

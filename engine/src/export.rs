@@ -225,7 +225,7 @@ fn sound_only(p: &Project, sounds: &Sounds, s: &Settings, progress: &Progress, t
             return Err(CANCELLED.into());
         }
         let end = sound.sample + RATE as i64;
-        sound.until(end, last, &mut out, to, |at, into| audio::mix(p, &pcm, at, into))?;
+        sound.until(end, last, &mut out, to, |at, into| _ = audio::mix(p, &pcm, at, into))?;
         progress.done.store((sound.sample - sound.first) as u64, SeqCst);
     }
     sound.finish(&mut out, to)?;
@@ -462,7 +462,7 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
         drain(&mut video, &mut out, 0, vtb, bases[0])?;
         n += 1;
         let until = first + n * (FLICKS / s.fps as i64) / SAMPLE;
-        sound.until(until, total_samples, &mut out, bases[1], |at, into| audio::mix(p, &pcm, at, into))?;
+        sound.until(until, total_samples, &mut out, bases[1], |at, into| _ = audio::mix(p, &pcm, at, into))?;
         progress.done.store(n as u64, SeqCst);
     }
     if n < frames {

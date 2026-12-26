@@ -12,6 +12,8 @@ pub fn change(name: &str, src: &[Sample], out: &mut dyn FnMut(&[Sample]) -> Resu
     match name {
         "deep" => pitched(src, 0.76, out),
         "high" => pitched(src, 1.5, out),
+        "giant" => pitched(src, 0.58, out),
+        "tiny" => pitched(src, 1.9, out),
         _ => {
             let mut sides = [Side::new(name, 0), Side::new(name, 1)];
             let mut part = Vec::with_capacity(4096);
@@ -76,6 +78,16 @@ impl Delay {
     fn new(seconds: f32) -> Delay {
         Delay { line: vec![0.0; (seconds * R) as usize], at: 0 }
     }
+    /// Stores `x` and returns what went in `ago` seconds before.
+    fn read(&mut self, x: f32, ago: f32) -> f32 {
+        self.line[self.at] = x;
+        let n = self.line.len();
+        let back = (ago * R).clamp(1.0, (n - 2) as f32);
+        let whole = back as usize;
+        let (a, b) = (self.line[(self.at + n - whole) % n], self.line[(self.at + n - whole - 1) % n]);
+        self.at = (self.at + 1) % n;
+        a + (b - a) * (back - whole as f32)
+    }
     /// Returns what went in a while ago and stores `f` of it.
     fn swap(&mut self, f: impl FnOnce(f32) -> f32) -> f32 {
         let old = self.line[self.at];
@@ -85,11 +97,26 @@ impl Delay {
     }
 }
 
+trait Soft {
+    fn tanh_above(self, from: f32) -> f32;
+}
+impl Soft for f32 {
+    /// Bends towards 1 above `from` instead of clipping.
+    fn tanh_above(self, from: f32) -> f32 {
+        let a = self.abs();
+        if a <= from { self } else { self.signum() * (from + (1.0 - from) * ((a - from) / (1.0 - from)).tanh()) }
+    }
+}
+
 /// One channel of an effect with a memory.
 struct Side {
     kind: &'static str,
+    /// 0 left, 1 right.
+    side: f32,
     delays: Vec<Delay>,
     low: [f32; 6],
+    /// How loud it has been lately.
+    level: f32,
 }
 impl Side {
     fn new(kind: &str, ch: usize) -> Side {
@@ -100,9 +127,11 @@ impl Side {
             "hall" => &[0.0371, 0.0411, 0.0437, 0.0297, 0.005, 0.0017],
             "echo" => &[0.32],
             "robot" => &[0.0083],
+            "choir" => &[0.06, 0.06, 0.06, 0.06],
+            "underwater" => &[0.03],
             _ => &[],
         };
-        Side { kind, delays: delays.iter().map(|d| Delay::new(d + wide * (kind == "hall") as u8 as f32)).collect(), low: [0.0; 6] }
+        Side { kind, side: ch as f32, delays: delays.iter().map(|d| Delay::new(d + wide * (kind == "hall") as u8 as f32)).collect(), low: [0.0; 6], level: 0.0 }
     }
     fn next(&mut self, x: f32, n: usize) -> f32 {
         let d = &mut self.delays;
@@ -131,6 +160,55 @@ impl Side {
                 let buzz = (n as f32 / R * 55.0).fract() * 2.0 - 1.0;
                 let y = d[0].swap(|old| x + old * 0.62);
                 (y * 0.5 + x * buzz * 0.9) * 0.9
+            }
+            "clear" => {
+                // Without rumble, with more of what makes consonants, and quiet words lifted.
+                let part = |hz: f32| 1.0 - (-std::f32::consts::TAU * hz / R).exp();
+                self.low[0] += (x - self.low[0]) * part(75.0);
+                let y = x - self.low[0];
+                self.low[1] += (y - self.low[1]) * part(75.0);
+                let y = y - self.low[1];
+                self.low[2] += (y - self.low[2]) * part(260.0);
+                self.low[3] += (y - self.low[3]) * part(2500.0);
+                let y = y - self.low[2] * 0.25 + (y - self.low[3]) * 0.55;
+                let loud = y.abs();
+                self.level += (loud - self.level) * if loud > self.level { part(60.0) } else { part(1.6) };
+                // Three to one above a whisper; silence is not lifted.
+                let gain = (0.16 / self.level.max(0.16)).powf(0.67) * 1.9;
+                let gate = (self.level / 0.006).min(1.0);
+                (y * (1.0 + (gain - 1.0) * gate)).clamp(-4.0, 4.0).tanh_above(0.8)
+            }
+            "alien" => {
+                let t = n as f32 / R;
+                let ring = (t * (90.0 + 40.0 * (t * 0.7 * std::f32::consts::TAU).sin()) * std::f32::consts::TAU).sin();
+                (x * ring * 1.3 + x * 0.25).clamp(-1.0, 1.0)
+            }
+            "megaphone" => {
+                let mut y = x;
+                for l in &mut self.low[..2] {
+                    *l += (y - *l) * (1.0 - (-std::f32::consts::TAU * 600.0 / R).exp());
+                    y -= *l;
+                }
+                self.low[2] += (y - self.low[2]) * (1.0 - (-std::f32::consts::TAU * 4500.0 / R).exp());
+                (self.low[2] * 14.0).clamp(-0.55, 0.7) * 0.6
+            }
+            "underwater" => {
+                let mut y = d[0].read(x, 0.012 + 0.008 * (n as f32 / R * 0.9 * std::f32::consts::TAU).sin());
+                for l in &mut self.low[..3] {
+                    *l += (y - *l) * (1.0 - (-std::f32::consts::TAU * 520.0 / R).exp());
+                    y = *l;
+                }
+                y * 1.4
+            }
+            "choir" => {
+                let t = n as f32 / R;
+                let mut sum = x * 0.5;
+                for (i, d) in d.iter_mut().enumerate() {
+                    let i = i as f32;
+                    let sway = (t * (0.31 + 0.17 * i) * std::f32::consts::TAU + i * 1.7 + self.side * 1.1).sin();
+                    sum += d.read(x, 0.018 + 0.009 * i + 0.0045 * sway) * 0.42;
+                }
+                sum * 0.8
             }
             "telephone" => {
                 // Two steps against bass, two against treble, then a small tired speaker.
@@ -258,6 +336,10 @@ mod tests {
         assert!(level(&e[15_360..15_700]) > 3000.0 && level(&e[8_000..9_000]) < 10.0);
         let h = run("hall", &click);
         assert!(level(&h[5_000..20_000]) > 20.0 && level(&h[80_000..]) < level(&h[5_000..20_000]) / 10.0);
+        // Clear speech has no rumble, and quiet words come closer to loud ones.
+        let c = |f, a: f32| level(&run("clear", &tone(f, 1.5).iter().map(|s| s.map(|v| (v as f32 * a) as i16)).collect::<Vec<_>>())[40_000..]);
+        assert!(c(40.0, 1.0) < c(500.0, 1.0) / 2.5);
+        assert!(c(500.0, 3.0) / c(500.0, 0.3) < 6.5, "{} {}", c(500.0, 3.0), c(500.0, 0.3));
         // A telephone has neither bass nor treble.
         let t = |f| level(&run("telephone", &tone(f, 0.5))[5000..]);
         assert!(t(60.0) < t(1000.0) / 4.0 && t(12_000.0) < t(1000.0) / 4.0);

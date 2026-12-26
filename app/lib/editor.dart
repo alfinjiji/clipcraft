@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Clip;
 
 import 'export.dart';
+import 'keys.dart';
 import 'panels.dart';
 import 'preview.dart';
 import 'platform.dart';
@@ -87,48 +88,43 @@ class _EditorPageState extends State<EditorPage>
 
   KeyEventResult _key(FocusNode _, KeyEvent e) {
     if (e is KeyUpEvent || isTyping) return KeyEventResult.ignored;
-    final k = e.logicalKey;
-    final shift = HardwareKeyboard.instance.isShiftPressed;
-    final VoidCallback? act;
-    if (primaryModifier) {
-      act = switch (k) {
-        LogicalKeyboardKey.keyZ => shift ? s.redo : s.undo,
-        LogicalKeyboardKey.keyY => s.redo,
-        LogicalKeyboardKey.keyB => s.splitHere,
-        LogicalKeyboardKey.keyD => _duplicate,
-        LogicalKeyboardKey.keyE => _export,
-        LogicalKeyboardKey.keyG => shift ? s.part : (s.several ? s.join : null),
-        LogicalKeyboardKey.keyA => s.selectAll,
-        LogicalKeyboardKey.keyC => s.copy,
-        LogicalKeyboardKey.keyV => shift ? s.pasteLook : s.paste,
+    final chord = chordOf(e);
+    if (chord == null) return KeyEventResult.ignored;
+    final VoidCallback? act = switch (actionFor(s.keys.value, chord)) {
+      'play' => e is KeyDownEvent ? s.togglePlay : () {},
+      'split' => s.splitHere,
+      'delete' => s.deleteSelected,
+      'undo' => s.undo,
+      'redo' => s.redo,
+      'copy' => s.copy,
+      'paste' => s.paste,
+      'paste_look' => s.pasteLook,
+      'duplicate' => _duplicate,
+      'select_all' => s.selectAll,
+      'join' => s.several ? s.join : null,
+      'part' => s.part,
+      'marker' => s.toggleMarker,
+      'marker_back' => () => s.toMarker(back: true),
+      'marker_next' => () => s.toMarker(back: false),
+      'back' => () => s.step(-1),
+      'next' => () => s.step(1),
+      'back_ten' => () => s.step(-10),
+      'next_ten' => () => s.step(10),
+      'start' => () => s.seek(0),
+      'end' => () => s.seek(s.duration),
+      'export' => _export,
+      _ when chord == 'Escape' => () {
+        s.selected = null;
+        setState(() => _full = false);
+      },
+      _ when s.filmedAt(s.playhead.value) != null => switch (int.tryParse(
+        chord,
+      )) {
+        final int n when n > 0 => () => s.showCamera(n - 1),
         _ => null,
-      };
-    } else {
-      act = switch (k) {
-        LogicalKeyboardKey.space => e is KeyDownEvent ? s.togglePlay : () {},
-        LogicalKeyboardKey.keyS => s.splitHere,
-        LogicalKeyboardKey.keyM => s.toggleMarker,
-        LogicalKeyboardKey.arrowUp => () => s.toMarker(back: true),
-        LogicalKeyboardKey.arrowDown => () => s.toMarker(back: false),
-        LogicalKeyboardKey.delete ||
-        LogicalKeyboardKey.backspace => s.deleteSelected,
-        LogicalKeyboardKey.arrowLeft => () => s.step(shift ? -10 : -1),
-        LogicalKeyboardKey.arrowRight => () => s.step(shift ? 10 : 1),
-        LogicalKeyboardKey.home => () => s.seek(0),
-        LogicalKeyboardKey.end => () => s.seek(s.duration),
-        LogicalKeyboardKey.escape => () {
-          s.selected = null;
-          setState(() => _full = false);
-        },
-        _ when s.filmedAt(s.playhead.value) != null => switch (int.tryParse(
-          k.keyLabel,
-        )) {
-          final int n when n > 0 => () => s.showCamera(n - 1),
-          _ => null,
-        },
-        _ => null,
-      };
-    }
+      },
+      _ => null,
+    };
     if (act == null) return KeyEventResult.ignored;
     act();
     return KeyEventResult.handled;
@@ -220,7 +216,8 @@ class _EditorPageState extends State<EditorPage>
                     ),
                   ),
                 ),
-                if (!_phone) Text(s.saved ? 'Saved' : 'Saving', style: small),
+                if (!_phone)
+                  Text(tr(s.saved ? 'Saved' : 'Saving'), style: small),
               ],
             ),
           ),
@@ -230,9 +227,11 @@ class _EditorPageState extends State<EditorPage>
             child: Row(
               children: [
                 Text(
-                  _phone
-                      ? ratioOf(s.width, s.height) ?? 'Shape'
-                      : '${ratioOf(s.width, s.height) ?? '${s.width}×${s.height}'}, ${s.fps.round()} fps',
+                  tr(
+                    _phone
+                        ? ratioOf(s.width, s.height) ?? 'Shape'
+                        : '${ratioOf(s.width, s.height) ?? '${s.width}×${s.height}'}, ${s.fps.round()} fps',
+                  ),
                   style: small.copyWith(fontWeight: FontWeight.w600),
                 ),
                 if (_phone) const Ico('down', size: 16, color: C.quiet),
@@ -278,6 +277,40 @@ class _EditorPageState extends State<EditorPage>
     ),
   );
 
+  /// How loud the film is while it plays, and whether it was more than can be played.
+  Widget _meter() => ValueListenableBuilder(
+    valueListenable: s.tooLoud,
+    builder: (_, over, _) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Semantics(
+          label: 'Loudness',
+          child: CustomPaint(
+            size: const Size(72, 8),
+            painter: LoudPainter(s.loud),
+          ),
+        ),
+        if (over)
+          Padding(
+            padding: const EdgeInsets.only(left: 6),
+            child: Tooltip(
+              message: tr(
+                'Some of it is louder than can be played, and is squeezed. Lower the volume of a clip.',
+              ),
+              triggerMode: TooltipTriggerMode.tap,
+              child: Text(
+                tr('Too loud'),
+                style: small.copyWith(
+                  color: C.danger,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+  );
+
   Widget _play({double size = 40}) => ValueListenableBuilder(
     valueListenable: s.playing,
     builder: (context, on, _) => Container(
@@ -317,7 +350,13 @@ class _EditorPageState extends State<EditorPage>
             padding: const EdgeInsets.symmetric(horizontal: 14),
             child: Row(
               children: [
-                Expanded(child: _clock()),
+                Expanded(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [_clock(), const SizedBox(height: 4), _meter()],
+                  ),
+                ),
                 IconBtn('prev', 'To the start', onTap: () => s.seek(0)),
                 _play(),
                 IconBtn('next', 'To the end', onTap: () => s.seek(s.duration)),
@@ -328,8 +367,9 @@ class _EditorPageState extends State<EditorPage>
                       ValueListenableBuilder(
                         valueListenable: s.status,
                         builder: (context, v, _) => Tooltip(
-                          message:
-                              'Preview resolution. Exports use full quality.',
+                          message: tr(
+                            'Preview resolution. Exports use full quality.',
+                          ),
                           child: Text(
                             v.short == 0 ? '' : '${v.short}p',
                             style: small,
@@ -365,9 +405,9 @@ class _EditorPageState extends State<EditorPage>
               children: [
                 const Ico('many', size: 18, color: C.accent),
                 const SizedBox(width: 10),
-                const Expanded(
+                Expanded(
                   child: Text(
-                    'Inside a combined clip',
+                    tr('Inside a combined clip'),
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(fontSize: 13),
                   ),
@@ -439,7 +479,7 @@ class _EditorPageState extends State<EditorPage>
       Padding(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 10),
         child: Text(
-          name,
+          tr(name),
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: heading,
@@ -497,7 +537,7 @@ class _EditorPageState extends State<EditorPage>
               Ico(icon, color: on ? C.accent : C.text),
               const SizedBox(height: 6),
               Text(
-                label,
+                tr(label),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -568,7 +608,7 @@ class _EditorPageState extends State<EditorPage>
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
           child: Text(
-            label,
+            tr(label),
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
@@ -602,10 +642,14 @@ class _EditorPageState extends State<EditorPage>
         child: Row(
           children: [
             const SizedBox(width: 8),
-            IconBtn('undo', 'Undo (Ctrl+Z)', onTap: s.canUndo ? s.undo : null),
+            IconBtn(
+              'undo',
+              hint('Undo', s.keys.value, 'undo'),
+              onTap: s.canUndo ? s.undo : null,
+            ),
             IconBtn(
               'redo',
-              'Redo (Ctrl+Shift+Z)',
+              hint('Redo', s.keys.value, 'redo'),
               onTap: s.canRedo ? s.redo : null,
             ),
             Container(
@@ -616,29 +660,35 @@ class _EditorPageState extends State<EditorPage>
             ),
             IconBtn(
               'split',
-              'Split at the playhead (S)',
+              hint('Split at the playhead', s.keys.value, 'split'),
               onTap: s.isEmpty ? null : s.splitHere,
             ),
             IconBtn(
               'trash',
-              'Delete (Del)',
+              hint('Delete', s.keys.value, 'delete'),
               onTap: c == null ? null : s.deleteSelected,
             ),
             IconBtn(
               'copy',
-              'Duplicate (Ctrl+D)',
+              hint('Duplicate', s.keys.value, 'duplicate'),
               onTap: c == null ? null : _duplicate,
             ),
             PopupMenuButton<VoidCallback>(
-              tooltip: 'Copy and paste',
+              tooltip: tr('Copy and paste'),
               icon: const Ico('paste', size: 18),
               onSelected: (act) => act(),
               itemBuilder: (_) => [
                 for (final (label, act) in [
-                  ('Copy (Ctrl+C)', c == null ? null : s.copy),
-                  ('Paste (Ctrl+V)', s.copied.value.isEmpty ? null : s.paste),
                   (
-                    'Paste the look (Ctrl+Shift+V)',
+                    hint('Copy', s.keys.value, 'copy'),
+                    c == null ? null : s.copy,
+                  ),
+                  (
+                    hint('Paste', s.keys.value, 'paste'),
+                    s.copied.value.isEmpty ? null : s.paste,
+                  ),
+                  (
+                    hint('Paste the look', s.keys.value, 'paste_look'),
                     c == null || s.copied.value.isEmpty ? null : s.pasteLook,
                   ),
                 ])
@@ -646,7 +696,7 @@ class _EditorPageState extends State<EditorPage>
                     value: act,
                     enabled: act != null,
                     height: 40,
-                    child: Text(label),
+                    child: Text(tr(label)),
                   ),
               ],
             ),
@@ -662,7 +712,7 @@ class _EditorPageState extends State<EditorPage>
             ),
             IconBtn(
               'flag',
-              'Set or remove a marker (M)',
+              hint('Set or remove a marker', s.keys.value, 'marker'),
               onTap: s.isEmpty ? null : s.toggleMarker,
             ),
             const Spacer(),
@@ -720,7 +770,13 @@ class _EditorPageState extends State<EditorPage>
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(
                 children: [
-                  Expanded(child: _clock()),
+                  Expanded(
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [_clock(), const SizedBox(height: 4), _meter()],
+                    ),
+                  ),
                   ValueListenableBuilder(
                     valueListenable: s.playing,
                     builder: (context, on, _) => IconBtn(
@@ -880,6 +936,7 @@ class _EditorPageState extends State<EditorPage>
     'crop' => 'crop',
     'mask' => 'mask',
     'chroma' => 'bg',
+    'remove' => 'brush',
     _ => 'adjust',
   };
 
@@ -902,7 +959,10 @@ class _EditorPageState extends State<EditorPage>
               child: Row(
                 children: [
                   Expanded(
-                    child: Text(label, style: heading.copyWith(fontSize: 17)),
+                    child: Text(
+                      tr(label),
+                      style: heading.copyWith(fontSize: 17),
+                    ),
                   ),
                   IconBtn(
                     'check',
@@ -941,8 +1001,8 @@ class PreviewNote extends StatelessWidget {
     builder: (context, _) {
       final e = s.status.value.errors.firstOrNull;
       if (s.isEmpty) {
-        return const IgnorePointer(
-          child: Center(child: Text('Add a clip to begin', style: small)),
+        return IgnorePointer(
+          child: Center(child: Text(tr('Add a clip to begin'), style: small)),
         );
       }
       if (e == null) return const SizedBox();
@@ -956,11 +1016,62 @@ class PreviewNote extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
-            title(e),
+            tr(title(e)),
             style: const TextStyle(fontSize: 12, color: C.danger),
           ),
         ),
       );
     },
   );
+}
+
+/// Two bars, from silence to as loud as can be; the last part is red.
+class LoudPainter extends CustomPainter {
+  LoudPainter(this.loud) : super(repaint: loud);
+  final ValueNotifier<(double, double)> loud;
+  double _left = 0, _right = 0;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Falls slowly, so that short peaks can be seen.
+    _left = math.max(
+      _at(loud.value.$1),
+      loud.value == (0.0, 0.0) ? 0 : _left - .12,
+    );
+    _right = math.max(
+      _at(loud.value.$2),
+      loud.value == (0.0, 0.0) ? 0 : _right - .12,
+    );
+    final h = (size.height - 2) / 2;
+    for (final (y, v) in [(0.0, _left), (h + 2, _right)]) {
+      final bar = RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, y, size.width, h),
+        const Radius.circular(1.5),
+      );
+      canvas.drawRRect(bar, Paint()..color = C.raised);
+      canvas.save();
+      canvas.clipRRect(bar);
+      for (final (from, to, color) in [
+        (0.0, .8, C.accent),
+        (.8, 1.0, C.danger),
+      ]) {
+        final end = math.min(v, to);
+        if (end > from) {
+          canvas.drawRect(
+            Rect.fromLTRB(from * size.width, y, end * size.width, y + h),
+            Paint()..color = color,
+          );
+        }
+      }
+      canvas.restore();
+    }
+  }
+
+  /// Hearing is even in decibels: 48 below full is the left end, full is at 0.8.
+  static double _at(double v) => v <= 0
+      ? 0
+      : ((20 * math.log(v) / math.ln10 + 48) / 48 * .8).clamp(0.0, 1.0);
+
+  @override
+  bool shouldRepaint(LoudPainter old) => old.loud != loud;
 }

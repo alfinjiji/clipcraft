@@ -73,7 +73,7 @@ class _ScreenRecorderState extends State<_ScreenRecorder> {
         children: [
           const Ico('screen', color: C.danger),
           const SizedBox(width: 10),
-          const Expanded(child: Text('Recording the screen', style: heading)),
+          Expanded(child: Text(tr('Recording the screen'), style: heading)),
           ValueListenableBuilder(
             valueListenable: widget.s.screen,
             builder: (_, now, _) =>
@@ -81,10 +81,12 @@ class _ScreenRecorderState extends State<_ScreenRecorder> {
           ),
         ],
       ),
-      content: const SizedBox(
+      content: SizedBox(
         width: 420,
         child: Text(
-          'Go to what you want to show. When you are done, come back here and keep the video.',
+          tr(
+            'Go to what you want to show. When you are done, come back here and keep the video.',
+          ),
           style: TextStyle(height: 1.5),
         ),
       ),
@@ -150,9 +152,9 @@ class _RecorderState extends State<_Recorder> {
                 children: [
                   const Ico('mic', color: C.danger),
                   const SizedBox(width: 10),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Recording',
+                      tr('Recording'),
                       style: TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -257,7 +259,9 @@ class _PrompterState extends State<Prompter>
     ),
     Row(
       children: [
-        Expanded(child: Text('${Prompter.speed} words a minute', style: small)),
+        Expanded(
+          child: Text(tr('${Prompter.speed} words a minute'), style: small),
+        ),
         Btn('Slower', onTap: () => _faster(-10)),
         const SizedBox(width: 8),
         Btn('Faster', onTap: () => _faster(10)),
@@ -451,7 +455,7 @@ class _MediaPanelState extends State<MediaPanel> {
     ValueListenableBuilder(
       valueListenable: widget.s.composing,
       builder: (_, busy, _) => column([
-        if (busy) const Text('Composing…', style: small),
+        if (busy) Text(tr('Composing…'), style: small),
         for (final x in (widget.s.options['music'] as List).cast<String>())
           _row(
             title(x),
@@ -488,9 +492,9 @@ class _MediaPanelState extends State<MediaPanel> {
         fit: StackFit.expand,
         children: [
           if (gone)
-            const Center(
+            Center(
               child: Text(
-                'Missing. Tap to find it',
+                tr('Missing. Tap to find it'),
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 11, color: C.danger),
               ),
@@ -565,7 +569,7 @@ class _MediaPanelState extends State<MediaPanel> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                name,
+                tr(name),
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontSize: 13,
@@ -698,6 +702,111 @@ const textStyles = <(String, Map<String, dynamic>, Map<String, dynamic>)>[
     {},
   ),
   ('Arch', {'text': 'Your text up here', 'size': 0.09, 'bend': 0.6}, {}),
+  (
+    'Rising',
+    {'text': 'Your text', 'size': 0.12, 'reveal': 'rise', 'reveal_by': 0.4},
+    {},
+  ),
+  (
+    'Falling in',
+    {
+      'text': 'Your text',
+      'size': 0.12,
+      'color': [1.0, 0.85, 0.1, 1.0],
+      'outline': 0.08,
+      'outline_color': [0.07, 0.07, 0.09, 1.0],
+      'reveal': 'drop',
+      'reveal_by': 0.4,
+    },
+    {},
+  ),
+  (
+    'Film title',
+    {
+      'text': 'A FILM BY YOU',
+      'size': 0.07,
+      'bold': false,
+      'spacing': 0.35,
+      'reveal': 'appear',
+      'reveal_by': 0.6,
+    },
+    {'anim_out': 'fade'},
+  ),
+  (
+    'Typed note',
+    {
+      'text': 'Dear diary, today…',
+      'size': 0.07,
+      'bold': false,
+      'color': [0.12, 0.12, 0.16, 1.0],
+      'background': [0.98, 0.95, 0.86, 1.0],
+      'reveal': 'typewriter',
+      'reveal_by': 0.6,
+    },
+    {'rotation': -3.0},
+  ),
+  (
+    'Comic',
+    {
+      'text': 'WOW!',
+      'size': 0.2,
+      'italic': true,
+      'color': [1.0, 0.86, 0.12, 1.0],
+      'color2': [1.0, 0.42, 0.12, 1.0],
+      'outline': 0.12,
+      'outline_color': [0.07, 0.07, 0.09, 1.0],
+    },
+    {'rotation': -8.0, 'anim_in': 'pop', 'anim_loop': 'wiggle'},
+  ),
+  (
+    'Ice',
+    {
+      'text': 'Your text',
+      'size': 0.13,
+      'color': [0.94, 0.99, 1.0, 1.0],
+      'color2': [0.35, 0.72, 1.0, 1.0],
+      'glow': 0.5,
+      'glow_color': [0.3, 0.7, 1.0, 1.0],
+    },
+    {},
+  ),
+  (
+    'Spoken words',
+    {
+      'text': 'Each word lights up as it is said',
+      'size': 0.08,
+      'outline': 0.06,
+      'outline_color': [0.07, 0.07, 0.09, 1.0],
+      'reveal': 'highlight',
+    },
+    {'y': 0.3},
+  ),
+  (
+    'Subscribe',
+    {
+      'text': 'SUBSCRIBE',
+      'size': 0.07,
+      'color': [1.0, 1.0, 1.0, 1.0],
+      'background': [0.86, 0.12, 0.16, 1.0],
+    },
+    {'y': 0.34, 'anim_in': 'drop', 'anim_loop': 'heartbeat'},
+  ),
+  (
+    'Lamp',
+    {
+      'text': 'OPEN',
+      'size': 0.16,
+      'color': [0.9, 1.0, 0.95, 1.0],
+      'glow': 1.0,
+      'glow_color': [0.1, 0.95, 0.6, 1.0],
+    },
+    {'anim_in': 'flicker', 'anim_loop': 'flicker'},
+  ),
+  (
+    'Turning',
+    {'text': 'Your text', 'size': 0.14, 'shadow': 0.5},
+    {'anim_in': 'turn', 'anim_loop': 'lean'},
+  ),
 ];
 
 class TextPanel extends StatelessWidget {
@@ -753,7 +862,7 @@ class TextPanel extends StatelessWidget {
         children: [
           if (j['outline'] != null)
             Text(
-              'Title',
+              tr('Title'),
               style: style.copyWith(
                 color: null,
                 foreground: Paint()
@@ -762,7 +871,7 @@ class TextPanel extends StatelessWidget {
                   ..color = Colors.black,
               ),
             ),
-          Text('Title', style: style),
+          Text(tr('Title'), style: style),
         ],
       ),
     );
@@ -865,7 +974,7 @@ class CaptionsPanel extends StatelessWidget {
     builder: (_, done, _) {
       if (done != null) {
         return column([
-          Text('Working… ${percent(done)}', style: small),
+          Text(tr('Working… ${percent(done)}'), style: small),
           LinearProgressIndicator(
             value: done,
             minHeight: 6,
@@ -1113,7 +1222,7 @@ class StickerPanel extends StatefulWidget {
 }
 
 class _StickerPanelState extends State<StickerPanel> {
-  bool emoji = false;
+  String kind = 'shapes';
   String moves = 'none';
 
   void _add(String op, Map<String, dynamic> what) => widget.s.edit(op, {
@@ -1125,9 +1234,9 @@ class _StickerPanelState extends State<StickerPanel> {
   @override
   Widget build(BuildContext context) => column([
     Seg(
-      const {false: 'Shapes', true: 'Emoji'},
-      emoji,
-      (v) => setState(() => emoji = v),
+      const {'shapes': 'Shapes', 'moving': 'Moving', 'emoji': 'Emoji'},
+      kind,
+      (v) => setState(() => kind = v),
     ),
     Pick(
       'Movement',
@@ -1135,7 +1244,7 @@ class _StickerPanelState extends State<StickerPanel> {
       moves,
       (v) => setState(() => moves = v),
     ),
-    if (emoji)
+    if (kind == 'emoji')
       TileGrid(width: 58, most: 12, [
         for (final x in _emoji.split(' '))
           Tile(
@@ -1158,7 +1267,7 @@ class _StickerPanelState extends State<StickerPanel> {
       ])
     else
       TileGrid(width: 84, [
-        for (final x in (widget.s.options['shapes'] as List).cast<String>())
+        for (final x in (widget.s.options[kind] as List).cast<String>())
           Tile(
             label: title(x),
             aspect: 1,
@@ -1293,7 +1402,7 @@ class LayerButton extends StatelessWidget {
   final Session s;
   @override
   Widget build(BuildContext context) => s.clip?.isLayer ?? false
-      ? const Text('Changes everything beneath the layer', style: small)
+      ? Text(tr('Changes everything beneath the layer'), style: small)
       : Btn(
           'Add a layer over the film',
           icon: 'layer',
@@ -1435,14 +1544,14 @@ class _WordCutterState extends State<WordCutter> {
         if (WordCutter.isFiller(w.text)) i,
     ];
     return AlertDialog(
-      title: const Text('Cut by its words', style: heading),
+      title: Text(tr('Cut by its words'), style: heading),
       content: SizedBox(
         width: 560,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('Tap what should go.', style: small),
+            Text(tr('Tap what should go.'), style: small),
             const SizedBox(height: 12),
             Flexible(
               child: SingleChildScrollView(
@@ -1652,7 +1761,7 @@ class FacePanel extends StatelessWidget {
           valueListenable: s.studying,
           builder: (_, done, _) => done == null
               ? const SizedBox.shrink()
-              : Text('Looking for faces… ${percent(done)}', style: small),
+              : Text(tr('Looking for faces… ${percent(done)}'), style: small),
         ),
         Btn(
           'Reset',
@@ -1710,7 +1819,10 @@ class BodyPanel extends StatelessWidget {
           valueListenable: s.studying,
           builder: (_, done, _) => done == null
               ? const SizedBox.shrink()
-              : Text('Looking for the body… ${percent(done)}', style: small),
+              : Text(
+                  tr('Looking for the body… ${percent(done)}'),
+                  style: small,
+                ),
         ),
         Btn(
           'Reset',
@@ -1746,11 +1858,42 @@ class AdjustPanel extends StatelessWidget {
   ];
   static const _keyed = {'brightness', 'contrast', 'saturation', 'temperature'};
   static const _oneWay = {'sharpen', 'smooth', 'vignette', 'grain'};
+  bool _seen(Clip c) => c.media != null && !isSound(s, c);
   @override
   Widget build(BuildContext context) {
     final c = s.target;
     if (c == null) return const Empty('Add a clip to the timeline first.');
+    final others = [
+      for (final o in s.clips)
+        if (o.id != c.id && _seen(o)) o,
+    ];
     return column([
+      if (_seen(c))
+        ValueListenableBuilder(
+          valueListenable: s.colouring,
+          builder: (_, busy, _) => column([
+            Btn(
+              busy ? 'Looking at the colours…' : 'Improve automatically',
+              icon: 'effect',
+              primary: true,
+              onTap: busy ? null : () => s.colours(c),
+            ),
+            if (others.isNotEmpty)
+              Btn(
+                'Match another clip',
+                icon: 'filter',
+                onTap: busy
+                    ? null
+                    : () async {
+                        final like = await showDialog<Clip>(
+                          context: context,
+                          builder: (_) => _Which(s, others),
+                        );
+                        if (like != null) s.colours(c, like);
+                      },
+              ),
+          ]),
+        ),
       for (final n in _names)
         if (_keyed.contains(n))
           dial(s, c, n, title(n), -1, 1, (v) => '${(v * 100).round()}', 0)
@@ -1788,6 +1931,42 @@ class AdjustPanel extends StatelessWidget {
       ),
     ]);
   }
+}
+
+/// Asks for one of several clips.
+class _Which extends StatelessWidget {
+  const _Which(this.s, this.clips);
+  final Session s;
+  final List<Clip> clips;
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('Look like which clip?'), style: heading),
+    content: SizedBox(
+      width: 420,
+      child: SingleChildScrollView(
+        child: TileGrid(width: 120, [
+          for (final c in clips)
+            Tile(
+              label: s.assetOf(c)?.name ?? 'Clip',
+              onTap: () => Navigator.pop(context, c),
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (s.thumbs[c.media!['asset']] case final Strip strip)
+                    CustomPaint(painter: _ThumbPainter(strip)),
+                  Positioned(
+                    right: 6,
+                    bottom: 6,
+                    child: badge('At ${short(c.start)}'),
+                  ),
+                ],
+              ),
+            ),
+        ]),
+      ),
+    ),
+    actions: [Btn('Cancel', onTap: () => Navigator.pop(context))],
+  );
 }
 
 /// Curves that say how bright each brightness becomes, for all light or one colour.
@@ -2685,6 +2864,7 @@ class Section extends StatelessWidget {
     'chroma' => _chroma(),
     'sound' => c.isFilm ? _level() : [..._level(), ..._sound()],
     'speed' => _speed(),
+    'remove' => _remove(),
     'cameras' => [CamerasView(s)],
     _ => _motion(),
   });
@@ -2726,6 +2906,7 @@ class Section extends StatelessWidget {
     dial(s, c, 'y', 'Down', -1, 1, percent, 0),
     dial(s, c, 'rotation', 'Rotation', -180, 180, (v) => '${v.round()}°', 0),
     dial(s, c, 'opacity', 'Opacity', 0, 1, percent, 1),
+    ..._lean(),
     if (s.trackOf(c).id != s.tracks.first.id) ..._follow(),
     if (c.media != null) ...[
       _replace(),
@@ -2798,7 +2979,7 @@ class Section extends StatelessWidget {
             ValueListenableBuilder(
               valueListenable: s.studying,
               builder: (_, done, _) => Text(
-                done == null ? '$label…' : '$label… ${percent(done)}',
+                tr(done == null ? '$label…' : '$label… ${percent(done)}'),
                 style: small,
               ),
             ),
@@ -2816,7 +2997,7 @@ class Section extends StatelessWidget {
               ValueListenableBuilder(
                 valueListenable: s.studying,
                 builder: (_, done, _) =>
-                    Text('Following… ${percent(done ?? 0)}', style: small),
+                    Text(tr('Following… ${percent(done ?? 0)}'), style: small),
               ),
               Btn('Stop', icon: 'x', onTap: () => s.run('stop_finding')),
             ])
@@ -2884,6 +3065,163 @@ class Section extends StatelessWidget {
       ),
     ];
   }
+
+  /// Something in the picture that should not be there.
+  List<Widget> _remove() => [
+    ValueListenableBuilder(
+      valueListenable: s.painting,
+      builder: (_, now, _) => column(
+        now == c.id
+            ? [
+                const Empty(
+                  'Paint over what should go, all of it and a little around it.',
+                ),
+                ValueListenableBuilder(
+                  valueListenable: s.brush,
+                  builder: (_, v, _) => Dial(
+                    'Brush',
+                    value: v,
+                    min: 0.02,
+                    max: 0.4,
+                    reset: 0.1,
+                    show: percent,
+                    group: s.group,
+                    onChanged: (v, _) => s.brush.value = v,
+                  ),
+                ),
+                ValueListenableBuilder(
+                  valueListenable: s.painted,
+                  builder: (_, lines, _) => column([
+                    if (hasSpeed(s, c)) ...[
+                      Btn(
+                        'Remove it: it moves',
+                        icon: 'target',
+                        primary: true,
+                        onTap: lines.isEmpty
+                            ? null
+                            : () => s.takeOut(moves: true),
+                      ),
+                      Btn(
+                        'Remove it: it stays in place',
+                        icon: 'check',
+                        onTap: lines.isEmpty
+                            ? null
+                            : () => s.takeOut(moves: false),
+                      ),
+                    ] else
+                      Btn(
+                        'Remove it',
+                        icon: 'check',
+                        primary: true,
+                        onTap: lines.isEmpty
+                            ? null
+                            : () => s.takeOut(moves: false),
+                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Btn(
+                            'Undo line',
+                            onTap: lines.isEmpty
+                                ? null
+                                : () => s.painted.value = [
+                                    ...lines.take(lines.length - 1),
+                                  ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(child: Btn('Cancel', onTap: s.stopPainting)),
+                      ],
+                    ),
+                  ]),
+                ),
+              ]
+            : [
+                const Empty(
+                  'Takes a thing or a passer-by out of the picture. What was behind it is taken from other moments of the video, or made up where it was never seen. Works best with a calm background.',
+                ),
+                Btn(
+                  (c.props['erase'] as List).isEmpty
+                      ? 'Paint over something'
+                      : 'Paint over more',
+                  icon: 'brush',
+                  primary: true,
+                  onTap: () => s.startPainting(c),
+                ),
+                if ((c.props['erase'] as List).isNotEmpty) ...[
+                  if (hasSpeed(s, c))
+                    _toggle('Follow it as it moves', 'erase_moves'),
+                  Btn(
+                    'Bring everything back',
+                    icon: 'undo',
+                    onTap: () => _patch({'erase': <Object>[]}),
+                  ),
+                  _studyNote(),
+                ],
+              ],
+      ),
+    ),
+  ];
+
+  /// Leaning in depth, and corners put onto something in the picture.
+  List<Widget> _lean() => [
+    const Label('Perspective'),
+    ValueListenableBuilder(
+      valueListenable: s.pinning,
+      builder: (_, now, _) => column(
+        now == c.id
+            ? [
+                const Empty(
+                  'Drag the corners to where they belong, such as those of a screen or a sign.',
+                ),
+                Btn(
+                  'Done',
+                  icon: 'check',
+                  primary: true,
+                  onTap: () => s.pinning.value = null,
+                ),
+                Btn(
+                  'Straighten',
+                  icon: 'undo',
+                  onTap: () => _patch({'pin': <Object>[]}),
+                ),
+              ]
+            : [
+                dial(
+                  s,
+                  c,
+                  'tilt_x',
+                  'Turn sideways',
+                  -80,
+                  80,
+                  (v) => '${v.round()}°',
+                  0,
+                ),
+                dial(
+                  s,
+                  c,
+                  'tilt_y',
+                  'Lean back',
+                  -80,
+                  80,
+                  (v) => '${v.round()}°',
+                  0,
+                ),
+                Btn(
+                  'Move the corners',
+                  icon: 'crop',
+                  onTap: () => s.startPinning(c),
+                ),
+                if ((c.props['pin'] as List).isNotEmpty)
+                  Btn(
+                    'Straighten',
+                    icon: 'undo',
+                    onTap: () => _patch({'pin': <Object>[]}),
+                  ),
+              ],
+      ),
+    ),
+  ];
 
   List<Widget> _mask() => [
     ValueListenableBuilder(
@@ -2964,7 +3302,9 @@ class Section extends StatelessWidget {
 
   List<Widget> _chroma() => [
     _toggle('Keep only people', 'cutout'),
-    if (c.props['cutout'] == true) _studyNote(),
+    if (c.props['cutout'] != true)
+      _plain('portrait', 'Blur behind people', 0, 1, 0),
+    if (c.props['cutout'] == true || c.prop('portrait') > 0) _studyNote(),
     _toggle('Remove one colour', 'chroma'),
     if (c.props['chroma'] == true) ...[
       Seg(
@@ -3008,14 +3348,14 @@ class Section extends StatelessWidget {
     valueListenable: s.studying,
     builder: (_, done, _) => done == null
         ? const SizedBox.shrink()
-        : Text('Studying the picture… ${percent(done)}', style: small),
+        : Text(tr('Studying the picture… ${percent(done)}'), style: small),
   );
 
   /// Says so while the preview still plays the plain sound.
   Widget _soundNote() => ValueListenableBuilder(
     valueListenable: s.preparing,
     builder: (_, busy, _) => busy
-        ? const Text('Preparing the sound…', style: small)
+        ? Text(tr('Preparing the sound…'), style: small)
         : const SizedBox.shrink(),
   );
 
@@ -3054,6 +3394,12 @@ class Section extends StatelessWidget {
         c.props['keep'] as String,
         (v) => _patch({'keep': v}),
       ),
+    Btn(
+      _clear ? 'Speech as it was' : 'Clearer speech',
+      icon: _clear ? 'x' : 'mic',
+      onTap: () =>
+          _patch({'denoise': !_clear, 'voice': _clear ? 'none' : 'clear'}),
+    ),
     _toggle('Remove background noise', 'denoise'),
     Pick(
       'Voice',
@@ -3115,7 +3461,7 @@ class Section extends StatelessWidget {
         icon: 'x',
         onTap: () => s.edit('beats', {'clip': c.id, 'beats': <int>[]}),
       ),
-    if (isSound(s, c)) _replace(),
+    if (isSound(s, c)) ...[_takes(), _replace()],
     if (!isSound(s, c))
       Btn(
         'Move sound to its own track',
@@ -3123,6 +3469,33 @@ class Section extends StatelessWidget {
         onTap: () => s.edit('detach_audio', {'clip': c.id}),
       ),
   ];
+
+  bool get _clear => c.props['denoise'] == true && c.props['voice'] == 'clear';
+
+  /// The same moment recorded several times, one of which plays.
+  Widget _takes() => Builder(
+    builder: (context) => column([
+      if (c.cameras.isNotEmpty) ...[
+        const Label('Takes'),
+        Seg(
+          {for (var i = 0; i < c.cameras.length; i++) i: '${i + 1}'},
+          c.cameras.indexOf(c.media!['asset'] as String),
+          (i) => s.edit('take', {'clip': c.id, 'take': i}),
+        ),
+      ],
+      if (c.cameras.length < 9)
+        Btn(
+          'Record another take',
+          icon: 'mic',
+          onTap: () async {
+            final hush = (s.project!['tracks'] as List).length > 1;
+            if (await s.record(silent: hush, again: c) && context.mounted) {
+              await showRecorder(context, s);
+            }
+          },
+        ),
+    ]),
+  );
 
   /// Cuts by reading instead of listening.
   Widget _words() => ValueListenableBuilder(
@@ -3136,7 +3509,7 @@ class Section extends StatelessWidget {
                 : () => s.transcribe(c, _code(spoken), words: true),
           )
         : column([
-            Text('Listening… ${percent(done)}', style: small),
+            Text(tr('Listening… ${percent(done)}'), style: small),
             Btn('Stop', icon: 'x', onTap: () => s.run('stop_transcribing')),
           ]),
   );
@@ -3152,7 +3525,11 @@ class Section extends StatelessWidget {
           (v) => everyBeat.value = v,
         ),
         Btn(
-          'End clips on ${every == 1 ? 'a beat' : 'every ${every}th beat'.replaceFirst('2th', '2nd')}',
+          every == 1
+              ? 'End clips on a beat'
+              : every == 2
+              ? 'End clips on every 2nd beat'
+              : 'End clips on every ${every}th beat',
           icon: 'split',
           onTap: s.tracks.first.clips.isEmpty
               ? null
@@ -3536,7 +3913,7 @@ class Section extends StatelessWidget {
 
 /// Sections offered for a clip, in order, with their labels.
 Map<String, String> sectionsFor(Session s, Clip c) => {
-  if (c.cameras.isNotEmpty) 'cameras': 'Cameras',
+  if (c.cameras.isNotEmpty && !isSound(s, c)) 'cameras': 'Cameras',
   if (c.text != null) 'style': 'Text',
   if (c.shape != null) 'style': 'Colour',
   if (!isSound(s, c)) 'picture': c.isLayer ? 'Layer' : 'Picture',
@@ -3549,6 +3926,7 @@ Map<String, String> sectionsFor(Session s, Clip c) => {
     'crop': 'Crop',
     'mask': 'Mask',
     'chroma': 'Background',
+    'remove': 'Remove',
   },
 };
 
@@ -3624,7 +4002,9 @@ class ProjectPanel extends StatelessWidget {
       if (s.project!['cover'] case final int at)
         Row(
           children: [
-            Expanded(child: Text('Cover: ${clock(at, s.frame)}', style: small)),
+            Expanded(
+              child: Text(tr('Cover: ${clock(at, s.frame)}'), style: small),
+            ),
             Btn('Go there', onTap: () => s.seek(at)),
             const SizedBox(width: 8),
             Btn('Remove', onTap: () => s.edit('cover', {})),
@@ -3691,4 +4071,19 @@ List<Widget> previewSettings(Session s) => [
     ),
   ),
   const Empty('Exports always use the originals at full quality.'),
+  ValueListenableBuilder(
+    valueListenable: s.hard,
+    builder: (_, on, _) => toggle(
+      Platform.isAndroid
+          ? 'Decode and show videos with the phone’s video chip'
+          : 'Decode videos with the graphics chip',
+      on,
+      s.setHard,
+    ),
+  ),
+  Empty(
+    s.hardWorks == false
+        ? 'Tried on your videos: this device decodes them without it.'
+        : 'Faster and cooler with large videos. Turns itself off if it causes trouble.',
+  ),
 ];

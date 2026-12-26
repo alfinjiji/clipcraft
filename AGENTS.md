@@ -7,12 +7,14 @@ Scope and status: `docs/flutter/PLAN.md`.
 
 - `engine/`: Rust. `model` and `edit` are pure and hold all editing rules. `media`, `render`,
   `player`, `record` and `export` own native resources. `sound` prepares cleaned and stretched
-  sound ahead of playback, `voice` changes voices and lowers music, `study` finds people and
-  measures camera motion, `flow` works out moments between frames, `scopes` measures colours for charts, `follow` follows objects, `face` finds, reshapes and makes up faces, `body` finds and reshapes bodies, `split` parts voices from music, `screen` records the screen, `align` lines up cameras by their sound, `find` finds pauses, new shots and loudness,
-  `music` composes tunes, `lut` keeps colour looks from files, `speech` writes captions, `translate` translates them, `proxy`
+  sound ahead of playback, `hard` decodes with the graphics chip, `strain` heeds heat and memory, `voice` changes voices and lowers music, `study` finds people and
+  measures camera motion, `flow` works out moments between frames, `scopes` measures colours for charts, `follow` follows objects, `face` finds, reshapes and makes up faces, `body` finds and reshapes bodies, `erase` takes things out of pictures, `plane` leans pictures, `tone` improves colours, `stickers` draws moving stickers,
+  `split` parts voices from music, `screen` records the screen, `align` lines up cameras by their sound, `find` finds pauses, new shots and loudness,
+  `draft` makes first cuts, `music` composes tunes, `lut` keeps colour looks from files, `speech` writes captions, `translate` translates them, `proxy`
   makes light copies for the preview. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
   `Session.edit`. The interface never decides editing rules.
+- `app/lib/words.dart`: the menus' texts in Hindi and Malayalam; `keys.dart`: keyboard shortcuts.
 - `app/lib/platform.dart`: everything that differs between phone and desktop.
 - `app/linux/runner/preview.cc`, `app/android/app/src/main/cpp/preview.cpp`,
   `app/windows/runner/preview.cpp`, `app/macos/Runner/MainFlutterWindow.swift`: show engine
@@ -38,6 +40,9 @@ Scope and status: `docs/flutter/PLAN.md`.
 - A new filter, effect, transition or shape goes in the list in `model.rs`, then the shader or
   raster code, then regenerate its picture with the `looks` example. Same for a new template.
 - Exports never use light copies. After changing dependencies run `engine/licences.py`.
+
+- New or changed texts of the interface go in `words.dart`, too; its test finds stale ones.
+- Whatever a graphics driver may refuse needs a way that always works.
 
 ## Checks
 

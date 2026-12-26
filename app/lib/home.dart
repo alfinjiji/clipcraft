@@ -3,10 +3,12 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'export.dart';
+import 'keys.dart';
 import 'panels.dart';
 import 'session.dart';
 import 'ui.dart';
 import 'update.dart';
+import 'words.dart';
 
 class Home extends StatefulWidget {
   const Home(this.s, {super.key});
@@ -35,6 +37,24 @@ class _HomeState extends State<Home> {
     }
   }
 
+  Future<void> _draft() async {
+    final files = await chooseMedia(widget.s, picturesOnly: true);
+    if (files.isEmpty || !mounted) return;
+    final how = await showDialog<_How>(
+      context: context,
+      builder: (_) => DraftDialog(widget.s, files.length),
+    );
+    if (how == null) return;
+    widget.s.draft(
+      _nextName(),
+      ratios[ratio]!,
+      files,
+      tune: how.tune,
+      music: how.music,
+      seconds: how.seconds,
+    );
+  }
+
   late List<Map<String, dynamic>> templates = _templates();
   List<Map<String, dynamic>> _templates() =>
       ((widget.s.run('templates') as List?) ?? const []).cast();
@@ -52,9 +72,11 @@ class _HomeState extends State<Home> {
     final yes = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(t['name'], style: heading),
+        title: Text(tr(t['name']), style: heading),
         content: Text(
-          'Choose up to $n ${n == 1 ? 'video or photo' : 'videos or photos'}. With fewer, they repeat. Everything can be changed afterwards.',
+          tr(
+            'Choose up to $n ${n == 1 ? 'video or photo' : 'videos or photos'}. With fewer, they repeat. Everything can be changed afterwards.',
+          ),
           style: const TextStyle(fontSize: 13, height: 1.5),
         ),
         actions: [
@@ -78,9 +100,9 @@ class _HomeState extends State<Home> {
       await showDialog<bool>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text(title, style: heading),
+          title: Text(tr(title), style: heading),
           content: Text(
-            text,
+            tr(text),
             style: const TextStyle(fontSize: 13, height: 1.5),
           ),
           actions: [
@@ -153,7 +175,7 @@ class _HomeState extends State<Home> {
                         ),
                         const SizedBox(width: 10),
                         Text(
-                          'ClipCraft',
+                          tr('ClipCraft'),
                           style: heading.copyWith(fontSize: 18),
                         ),
                         const Spacer(),
@@ -173,9 +195,13 @@ class _HomeState extends State<Home> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
-                            busy && widget.s.packing.value == null
-                                ? 'Making your video…'
-                                : 'Templates',
+                            tr(
+                              busy &&
+                                      (widget.s.packing.value == null ||
+                                          widget.s.drafting.value)
+                                  ? 'Making your video…'
+                                  : 'Templates',
+                            ),
                             style: heading.copyWith(fontSize: 20),
                           ),
                           const SizedBox(height: 16),
@@ -198,7 +224,7 @@ class _HomeState extends State<Home> {
                       children: [
                         Expanded(
                           child: Text(
-                            'Projects',
+                            tr('Projects'),
                             style: heading.copyWith(fontSize: 20),
                           ),
                         ),
@@ -270,7 +296,7 @@ class _HomeState extends State<Home> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Start a new video',
+          tr('Start a new video'),
           style: heading.copyWith(fontSize: phone ? 20 : 26),
         ),
         const SizedBox(height: 16),
@@ -287,8 +313,8 @@ class _HomeState extends State<Home> {
           spacing: 10,
           runSpacing: 10,
           children: [
-            SizedBox(
-              width: 180,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 180),
               child: Btn(
                 'Choose files',
                 icon: 'folder',
@@ -297,28 +323,60 @@ class _HomeState extends State<Home> {
                 onTap: _create,
               ),
             ),
-            SizedBox(
-              width: 140,
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 140),
               child: Btn(
                 'Start empty',
                 height: 44,
                 onTap: () => _create(pick: false),
               ),
             ),
-            ValueListenableBuilder(
-              valueListenable: widget.s.packing,
-              builder: (_, done, _) => SizedBox(
-                width: 220,
-                child: Btn(
-                  done == null
-                      ? 'Open a project file'
-                      : 'Opening… ${percent(done)}. Stop',
-                  icon: done == null ? 'down' : 'x',
-                  height: 44,
-                  onTap: done == null
-                      ? widget.s.unpack
-                      : () => widget.s.run('stop_packing'),
-                ),
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                widget.s.packing,
+                widget.s.drafting,
+              ]),
+              builder: (_, _) {
+                final busy = widget.s.packing.value;
+                final own = widget.s.drafting.value;
+                return ConstrainedBox(
+                  constraints: const BoxConstraints(minWidth: 220),
+                  child: Btn(
+                    own
+                        ? 'Cutting… ${percent(busy ?? 0)}. Stop'
+                        : 'Make a first cut for me',
+                    icon: own ? 'x' : 'effect',
+                    height: 44,
+                    onTap: own
+                        ? () => widget.s.run('stop_packing')
+                        : busy != null
+                        ? null
+                        : _draft,
+                  ),
+                );
+              },
+            ),
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                widget.s.packing,
+                widget.s.drafting,
+              ]),
+              builder: (_, _) => ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 220),
+                child: switch (widget.s.packing.value) {
+                  final double done when !widget.s.drafting.value => Btn(
+                    'Opening… ${percent(done)}. Stop',
+                    icon: 'x',
+                    height: 44,
+                    onTap: () => widget.s.run('stop_packing'),
+                  ),
+                  final busy => Btn(
+                    'Open a project file',
+                    icon: 'down',
+                    height: 44,
+                    onTap: busy == null ? widget.s.unpack : null,
+                  ),
+                },
               ),
             ),
           ],
@@ -368,7 +426,7 @@ class _HomeState extends State<Home> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  name,
+                  tr(name),
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
@@ -470,6 +528,82 @@ class _HomeState extends State<Home> {
   }
 }
 
+typedef _How = ({String? tune, String? music, int seconds});
+
+/// Asks how a first cut should be made.
+class DraftDialog extends StatefulWidget {
+  const DraftDialog(this.s, this.files, {super.key});
+  final Session s;
+  final int files;
+  @override
+  State<DraftDialog> createState() => _DraftDialogState();
+}
+
+class _DraftDialogState extends State<DraftDialog> {
+  late final List<String> _all = (widget.s.options['music'] as List).cast();
+  late String music = _all.first;
+  String? tune;
+  int length = 30;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: Text(tr('Make a first cut'), style: heading),
+    content: SizedBox(
+      width: 420,
+      child: SingleChildScrollView(
+        child: column([
+          Text(
+            tr(
+              'The best moments of ${widget.files == 1 ? 'your file' : 'your ${widget.files} files'}, in the order you chose them. With music, the shots change on its beat. Everything can be changed afterwards.',
+            ),
+            style: const TextStyle(fontSize: 13, height: 1.5),
+          ),
+          Pick(
+            'Music',
+            [..._all, 'none', 'own'],
+            tune != null ? 'own' : music,
+            (v) async {
+              if (v != 'own') {
+                return setState(() {
+                  music = v;
+                  tune = null;
+                });
+              }
+              final f = await chooseMedia(widget.s, soundOnly: true);
+              if (f.isNotEmpty && mounted) setState(() => tune = f.first);
+            },
+            name: (v) => switch (v) {
+              'none' => 'No music, keep the sound',
+              'own' =>
+                tune?.split(Platform.pathSeparator).last ?? 'From a file…',
+              _ => title(v),
+            },
+          ),
+          const Label('Length'),
+          Seg(
+            const {15: '15 s', 30: '30 s', 60: '1 min', 180: '3 min'},
+            length,
+            (v) => setState(() => length = v),
+          ),
+        ]),
+      ),
+    ),
+    actions: [
+      Btn('Cancel', onTap: () => Navigator.pop(context)),
+      Btn(
+        'Make it',
+        icon: 'effect',
+        primary: true,
+        onTap: () => Navigator.pop<_How>(context, (
+          tune: tune,
+          music: tune == null && music != 'none' ? music : null,
+          seconds: length,
+        )),
+      ),
+    ],
+  );
+}
+
 /// Projects deleted in the last 30 days.
 class Deleted extends StatefulWidget {
   const Deleted(this.s, {super.key});
@@ -494,7 +628,7 @@ class _DeletedState extends State<Deleted> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Recently deleted', style: heading),
+    title: Text(tr('Recently deleted'), style: heading),
     content: SizedBox(
       width: 420,
       child: gone.isEmpty
@@ -552,15 +686,34 @@ class _SettingsState extends State<Settings> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Settings', style: heading),
+    title: Text(tr('Settings'), style: heading),
     content: SizedBox(
       width: 420,
       child: SingleChildScrollView(
         child: column([
+          const Label('Language of the menus'),
+          ValueListenableBuilder(
+            valueListenable: language,
+            builder: (_, now, _) => Seg(
+              const {'': 'Auto', ...languageNames},
+              now,
+              widget.s.setLanguage,
+            ),
+          ),
+          if (!Platform.isAndroid && !Platform.isIOS)
+            Btn(
+              'Keyboard shortcuts',
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (_) => KeysDialog(widget.s),
+              ),
+            ),
           ...previewSettings(widget.s),
           const Label('Storage'),
           Text(
-            'Media copied into ClipCraft: ${_size(used['media'])}\nPreviews and light copies: ${_size(used['cache'])}',
+            tr(
+              'Media copied into ClipCraft: ${_size(used['media'])}\nPreviews and light copies: ${_size(used['cache'])}',
+            ),
             style: const TextStyle(fontSize: 13, height: 1.6),
           ),
           Btn(
@@ -575,8 +728,8 @@ class _SettingsState extends State<Settings> {
           ),
           const Empty('They are made again when a project needs them.'),
           const Label('About'),
-          const Text(
-            'ClipCraft $version. Everything happens on this device.',
+          Text(
+            tr('ClipCraft $version. Everything happens on this device.'),
             style: TextStyle(fontSize: 13),
           ),
           if (canUpdate)

@@ -20,6 +20,9 @@
 - `voice.onnx`: takes voices out of music. Spleeter (two parts) by Deezer, MIT licence, from
   `https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16`, unchanged. Not in the repository;
   `fetch.sh` downloads it and checks it. Without it the app builds, without "Voice or music only".
+- `fill.onnx`: makes up what was behind something that was taken out. MI-GAN by Picsart AI Research, MIT licence, from
+  `https://huggingface.co/andraniksargsyan/migan`, unchanged. Not in the repository; `fetch.sh` downloads it and
+  checks it. Without it the app builds, without "Remove".
 - Indian languages, `more` languages and translation: files that users add themselves. `language.py` and
   `translate.py` make them and
   `.github/workflows/languages.yml` publishes them; sources and authors are named there.
