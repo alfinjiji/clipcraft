@@ -1916,6 +1916,46 @@ fn colours_are_improved_and_matched_and_a_draft_is_cut() {
 }
 
 #[test]
+fn a_colour_is_picked_from_the_picture_and_a_project_copied() {
+    let app = App::new();
+    let s = app.call(json!({ "cmd": "create", "name": "p", "width": 1280, "height": 720, "fps": 30 }));
+    let id = s["project"]["id"].clone();
+    let a = app.import(&["bars.mp4"]);
+    let clip = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].clone();
+    let pick = |x: f32, y: f32| {
+        app.call(json!({ "cmd": "pick_colour", "clip": clip, "at": FLICKS, "place": [x, y] }));
+        app.wait("colours", 1).remove(0)
+    };
+    let rgb = |e: &Value| { let c: [f32; 3] = serde_json::from_value(e["props"]["chroma_color"].clone()).unwrap_or_else(|_| panic!("{e}")); c };
+    // What an even place looks like in the finished picture.
+    let mut film = VideoDecoder::open(media().join("bars.mp4").to_str().unwrap(), 1280, 720).unwrap();
+    let i = film.frame_at(FLICKS).unwrap();
+    let seen = |x: f32, y: f32| { let k = ((y * i.height as f32) as usize * i.width as usize + (x * i.width as f32) as usize) * 4; [0, 1, 2].map(|j| i.data[k + j] as f32 / 255.0) };
+    let near = |a: [f32; 3], b: [f32; 3]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.12);
+    let even = |x: f32, y: f32| [(-0.02, 0.0), (0.02, 0.0), (0.0, 0.02), (0.0, -0.02)].iter().all(|o| near(seen(x + o.0, y + o.1), seen(x, y)));
+    let at: Vec<(f32, f32)> = (1..9).flat_map(|x| (1..9).map(move |y| (x as f32 / 9.0, y as f32 / 9.0))).filter(|p| even(p.0, p.1)).step_by(7).take(4).collect();
+    assert!(at.len() == 4, "{at:?}");
+    for (x, y) in &at {
+        assert!(near(rgb(&pick(x - 0.5, y - 0.5)), seen(*x, *y)), "{x} {y}");
+    }
+    // The same place of the picture wherever the clip is, mirrored, small and in other colours.
+    let (x, y) = at[0];
+    app.edit(json!({ "clip": clip, "patch": { "flip_h": true, "scale": 0.5, "x": 0.1, "filter": "noir", "chroma": true, "chroma_color": seen(x, y) } }), "props");
+    let e = pick(0.1 - (x - 0.5) / 2.0, (y - 0.5) / 2.0);
+    assert!(near(rgb(&e), seen(x, y)), "{e} {:?}", seen(x, y));
+    app.edit(json!({ "clip": clip, "patch": e["props"] }), "props");
+    assert!(pick(0.49, 0.49)["error"].is_string());
+
+    let copy = app.call(json!({ "cmd": "copy_project", "id": id, "name": "p (copy)" }));
+    assert_ne!(copy, id);
+    app.edit(json!({ "clips": [clip] }), "delete");
+    app.call(json!({ "cmd": "close" }));
+    let p = project(&app.call(json!({ "cmd": "open", "id": copy })));
+    assert!(p.name == "p (copy)" && p.tracks[0].clips.len() == 1);
+    assert!(app.raw(json!({ "cmd": "copy_project", "id": "../x", "name": "y" })).get("error").is_some());
+}
+
+#[test]
 fn hardware_that_gives_up_is_replaced_without_a_trace() {
     use clipcraft_engine::hard::{Pass, Way};
     let whole = media().join("bars.mp4");
@@ -2053,9 +2093,8 @@ fn words_after_a_pause_are_timed_where_they_are_said() {
 }
 
 #[test]
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn files_are_read_by_a_process_that_may_fall_over() {
-    use clipcraft_engine::hard::{Pass, Way};
     assert!(clipcraft_engine::reader::is_apart(), "clipcraft-reader is not where it should be");
     let path = media().join("bars.mp4");
     let path = path.to_str().unwrap();
@@ -2078,18 +2117,22 @@ fn files_are_read_by_a_process_that_may_fall_over() {
     assert!(a.frame_at(FLICKS * 2).is_err_and(|e| e.contains("stop")) && a.step().is_err());
     assert_eq!(b.frame_at(FLICKS).unwrap().data, first.data);
     // With a graphics chip its driver is the first suspect: software goes on at the same place.
-    let mut a = open().harden(Way::Name("h264".into()), Pass::take().unwrap()).unwrap();
-    let mut b = open();
-    for i in 0..60 {
-        if i == 25 {
-            kill(&a);
+    #[cfg(target_os = "linux")]
+    {
+        use clipcraft_engine::hard::{Pass, Way};
+        let mut a = open().harden(Way::Name("h264".into()), Pass::take().unwrap()).unwrap();
+        let mut b = open();
+        for i in 0..60 {
+            if i == 25 {
+                kill(&a);
+            }
+            let ((t, x), (u, y)) = (a.step().unwrap().unwrap(), b.step().unwrap().unwrap());
+            assert!(t == u && x.data == y.data, "frame {i}");
+            assert_eq!(a.is_hard(), i < 25);
         }
-        let ((t, x), (u, y)) = (a.step().unwrap().unwrap(), b.step().unwrap().unwrap());
-        assert!(t == u && x.data == y.data, "frame {i}");
-        assert_eq!(a.is_hard(), i < 25);
     }
     // Nothing is left behind.
-    let id = a.process().unwrap();
-    drop(a);
-    assert!(!Path::new(&format!("/proc/{id}")).exists());
+    let id = b.process().unwrap();
+    drop(b);
+    assert!(!Command::new("kill").args(["-0", &id.to_string()]).stderr(std::process::Stdio::null()).status().unwrap().success());
 }

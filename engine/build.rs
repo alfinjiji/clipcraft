@@ -7,7 +7,13 @@ fn main() {
             println!("cargo::rustc-cfg={name}");
         }
     }
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+    let system = std::env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    // Where media files are read by a process of its own; see `reader.rs`.
+    println!("cargo::rustc-check-cfg=cfg(apart)");
+    if ["linux", "android", "macos"].contains(&system.as_str()) {
+        println!("cargo::rustc-cfg=apart");
+    }
+    if system == "windows" {
         // The speech code asks the registry for the processor's name.
         println!("cargo::rustc-link-arg=-ladvapi32");
     }

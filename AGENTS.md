@@ -11,7 +11,7 @@ Scope and status: `docs/flutter/PLAN.md`.
   measures camera motion, `flow` works out moments between frames, `scopes` measures colours for charts, `follow` follows objects, `face` finds, reshapes and makes up faces, `body` finds and reshapes bodies, `erase` takes things out of pictures, `plane` leans pictures, `tone` improves colours, `stickers` draws moving stickers,
   `split` parts voices from music, `screen` records the screen, `align` lines up cameras by their sound, `find` finds pauses, new shots and loudness,
   `draft` makes first cuts, `music` composes tunes, `lut` keeps colour looks from files, `speech` writes captions, `translate` translates them, `proxy`
-  makes light copies for the preview, `reader` reads media in processes of their own on Linux. `api` and `ffi` are the only boundary.
+  makes light copies for the preview, `reader` reads media in processes of their own on Linux, Android and Macs. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
   `Session.edit`. The interface never decides editing rules.
 - `app/lib/words.dart`: the menus' texts in Hindi and Malayalam; `keys.dart`: keyboard shortcuts.

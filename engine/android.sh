@@ -36,11 +36,13 @@ for abi in "${@:-arm64-v8a}"; do
     CMAKE_TOOLCHAIN_FILE="$out/cmake/android.toolchain.cmake" CMAKE_GENERATOR=Ninja \
     FFMPEG_DIR="$out" ANDROID_NDK_HOME="$NDK" \
     BINDGEN_EXTRA_CLANG_ARGS="--target=$triple$API --sysroot=$NDK/toolchains/llvm/prebuilt/linux-x86_64/sysroot" \
-    cargo build --release --locked --lib --target "$triple"
+    cargo build --release --locked --lib --bins --target "$triple"
   mkdir -p "$JNI/$abi"
   for l in $LIBS; do cp "$out/lib/lib$l.so" "$JNI/$abi/"; done
   cp "$BIN/../sysroot/usr/lib/$triple/libc++_shared.so" "$JNI/$abi/"
   cp "target/$triple/release/libclipcraft_engine.so" "$JNI/$abi/"
+  # A program, but Android only packs what is called like a library.
+  cp "target/$triple/release/clipcraft-reader" "$JNI/$abi/libclipcraft-reader.so"
   "$BIN/llvm-strip" --strip-unneeded "$JNI/$abi/"*.so
   ls -la "$JNI/$abi"
 done

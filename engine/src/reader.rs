@@ -1,8 +1,9 @@
 //! Reading media files apart from the app. FFmpeg and the drivers of graphics chips are large and
-//! written in C, and a file from a stranger may be made to break them. On Linux each file is read
-//! by a process of its own, which may read this one file and otherwise nothing of the user's, and
-//! can neither write, reach a network, nor start programs. If it falls over, the app goes on.
-//! Its answers are not trusted either. Elsewhere, or if it cannot be started, reading happens here.
+//! written in C, and a file from a stranger may be made to break them. On Linux, Android and Macs each
+//! file is read by a process of its own, which may read this one file and otherwise nothing of the
+//! user's, and can neither write, reach a network, nor start programs. If it falls over, the app goes
+//! on. Its answers are not trusted either. On Windows, or if it cannot be started, reading happens
+//! here; so it does on Android and Macs once the system's video hardware has taken over a file.
 
 use crate::hard::{self, Pass, Way};
 use crate::media::{self, Decoder, Image};
@@ -20,35 +21,35 @@ pub struct VideoDecoder {
     pub keep: bool,
     kind: (u8, i32),
     how: How,
-    #[cfg(target_os = "linux")]
+    #[cfg(apart)]
     path: String,
-    #[cfg(target_os = "linux")]
+    #[cfg(apart)]
     bound: (u32, u32),
     /// When the last frame of `step` began.
-    #[cfg(target_os = "linux")]
+    #[cfg(apart)]
     at: Option<Time>,
     /// How often another process may still take over: the system may have ended one for want of memory.
-    #[cfg(target_os = "linux")]
+    #[cfg(apart)]
     lives: u8,
     /// Set while the graphics chip decodes.
     pass: Option<Pass>,
 }
 
 /// More often than this, it is the file.
-#[cfg(target_os = "linux")]
+#[cfg(apart)]
 const LIVES: u8 = 3;
 
 enum How {
     Here(Box<Decoder>),
-    #[cfg(target_os = "linux")]
+    #[cfg(apart)]
     Apart(apart::Reader),
 }
 
 /// Whether files are read by a process of its own.
 pub fn is_apart() -> bool {
-    #[cfg(target_os = "linux")]
+    #[cfg(apart)]
     return apart::program().is_some();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(apart))]
     false
 }
 
@@ -60,7 +61,7 @@ pub fn stay_here() {
 
 /// What is known about a file.
 pub fn probe(path: &str) -> Res<Asset> {
-    #[cfg(target_os = "linux")]
+    #[cfg(apart)]
     if let Some(r) = apart::probe(path) {
         return r;
     }
@@ -69,7 +70,7 @@ pub fn probe(path: &str) -> Res<Asset> {
 
 /// Writes the sound of a file to `out` as 48 kHz stereo.
 pub fn sound(path: &str, out: File) -> Res<()> {
-    #[cfg(target_os = "linux")]
+    #[cfg(apart)]
     let out = match apart::sound(path, out) {
         Ok(r) => return r,
         Err(out) => out,
@@ -79,16 +80,16 @@ pub fn sound(path: &str, out: File) -> Res<()> {
 
 /// The process that reads one file. Never returns.
 pub fn serve() -> ! {
-    #[cfg(target_os = "linux")]
+    #[cfg(apart)]
     apart::serve();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(apart))]
     std::process::exit(2)
 }
 
 impl VideoDecoder {
     pub fn open(path: &str, max_w: u32, max_h: u32) -> Res<Self> {
         let bound = (max_w, max_h);
-        #[cfg(target_os = "linux")]
+        #[cfg(apart)]
         if let Some(r) = apart::Reader::open(path, bound, None) {
             let (how, (source, kind)) = r?;
             return Ok(VideoDecoder { source, keep: false, kind, how: How::Apart(how), path: path.into(), bound, at: None, lives: LIVES, pass: None });
@@ -99,13 +100,13 @@ impl VideoDecoder {
             keep: false,
             kind: d.kind(),
             how: How::Here(Box::new(d)),
-            #[cfg(target_os = "linux")]
+            #[cfg(apart)]
             path: path.into(),
-            #[cfg(target_os = "linux")]
+            #[cfg(apart)]
             bound,
-            #[cfg(target_os = "linux")]
+            #[cfg(apart)]
             at: None,
-            #[cfg(target_os = "linux")]
+            #[cfg(apart)]
             lives: 0,
             pass: None,
         })
@@ -119,7 +120,7 @@ impl VideoDecoder {
     pub fn process(&self) -> Option<u32> {
         match &self.how {
             How::Here(_) => None,
-            #[cfg(target_os = "linux")]
+            #[cfg(apart)]
             How::Apart(r) => Some(r.process.child.id()),
         }
     }
@@ -132,6 +133,9 @@ impl VideoDecoder {
             How::Here(d) => How::Here(Box::new(d.harden(way)?)),
             #[cfg(target_os = "linux")]
             How::Apart(_) => How::Apart(apart::Reader::open(&self.path, self.bound, Some(way))?.ok()?.0),
+            // The hardware is reached through services of the system, which the other process may not ask.
+            #[cfg(all(apart, not(target_os = "linux")))]
+            How::Apart(_) => How::Here(Box::new(Decoder::open(&self.path, self.bound.0, self.bound.1).ok()?.harden(way)?)),
         };
         self.pass = Some(pass);
         Some(self)
@@ -141,7 +145,7 @@ impl VideoDecoder {
     fn look(&mut self) {
         let hard = match &self.how {
             How::Here(d) => d.is_hard(),
-            #[cfg(target_os = "linux")]
+            #[cfg(apart)]
             How::Apart(r) => r.hard,
         };
         if !hard {
@@ -150,7 +154,7 @@ impl VideoDecoder {
     }
 
     /// Asks the other process. If it fell over, another goes on, and in software.
-    #[cfg(target_os = "linux")]
+    #[cfg(apart)]
     fn ask(&mut self, what: apart::Ask) -> Res<apart::Told> {
         let How::Apart(r) = &mut self.how else { unreachable!() };
         let mut told = r.ask(&what);
@@ -181,7 +185,7 @@ impl VideoDecoder {
     pub(crate) fn seek(&mut self, t: Time) -> Res<()> {
         match &mut self.how {
             How::Here(d) => d.seek(t),
-            #[cfg(target_os = "linux")]
+            #[cfg(apart)]
             How::Apart(_) => {
                 self.at = None;
                 self.ask(apart::Ask::From { t }).map(|_| self.at = Some(t - 1))
@@ -199,7 +203,7 @@ impl VideoDecoder {
                 self.look();
                 r
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(apart)]
             How::Apart(_) => match self.ask(apart::Ask::Frame { t, keep })? {
                 apart::Told::Frame(i) => Ok(i),
                 _ => Err(apart::NONSENSE.into()),
@@ -211,7 +215,7 @@ impl VideoDecoder {
     pub(crate) fn around(&mut self, t: Time) -> Option<(Time, Time, Arc<Image>)> {
         match &mut self.how {
             How::Here(d) => d.around(t),
-            #[cfg(target_os = "linux")]
+            #[cfg(apart)]
             How::Apart(_) => match self.ask(apart::Ask::Around { t }) {
                 Ok(apart::Told::Around(r)) => r,
                 _ => None,
@@ -229,7 +233,7 @@ impl VideoDecoder {
                 self.look();
                 r
             }
-            #[cfg(target_os = "linux")]
+            #[cfg(apart)]
             How::Apart(_) => match self.ask(apart::Ask::Step { keep })? {
                 apart::Told::Step(r) => {
                     self.at = r.as_ref().map(|r| r.0).or(self.at);
@@ -241,7 +245,7 @@ impl VideoDecoder {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(apart)]
 mod apart {
     use super::*;
     use serde::{Deserialize, Serialize};
@@ -257,7 +261,7 @@ mod apart {
     pub const NONSENSE: &str = "the file cannot be read: a strange answer";
     const GONE: &str = "this file cannot be read: it made the part that reads it stop";
     /// Said first. Another number belongs to another version of the app.
-    const HELLO: [u8; 4] = *b"CCr1";
+    const HELLO: [u8; 4] = *b"CCr2";
     /// The largest picture, which has eight bytes for each of its points.
     const MOST: usize = (media::MAX_SIDE as usize * media::MAX_SIDE as usize) * 8;
     /// Longest message of either side.
@@ -272,6 +276,8 @@ mod apart {
         Video { bound: (u32, u32), way: Option<Way> },
         Probe,
         Sound,
+        /// Only shows that nothing can be reached any more.
+        Nothing,
     }
 
     #[derive(Serialize, Deserialize)]
@@ -347,9 +353,13 @@ mod apart {
             // A program only knows the name it was called by.
             let own = own.filter(|p| p.is_absolute() && p.exists()).or_else(|| std::env::current_exe().ok())?;
             let dir = own.parent()?;
-            let found = [dir, dir.parent()?].map(|d| d.join("clipcraft-reader")).into_iter().find(|p| p.is_file())?;
-            // It has to work at all before anything is left to it.
-            start(&found, Stdio::null()).ok().map(|_| found)
+            // Android only unpacks what is called like a library.
+            let name = if cfg!(target_os = "android") { "libclipcraft-reader.so" } else { "clipcraft-reader" };
+            let found = [dir, dir.parent()?].map(|d| d.join(name)).into_iter().find(|p| p.is_file())?;
+            // It has to work at all, and to be locked in, before anything is left to it.
+            let mut p = start(&found, Stdio::null()).ok()?;
+            send(&mut p.talk, &("", Job::Nothing)).ok()?;
+            matches!(receive::<Reply>(&mut p.talk).ok()?.said, Ok(Said::Done)).then_some(found)
         }).clone()
     }
 
@@ -371,6 +381,8 @@ mod apart {
         c.env_clear().envs(std::env::vars_os().filter(|(k, _)| {
             ["LD_LIBRARY_PATH", "LIBVA_DRIVER_NAME", "LIBVA_DRIVERS_PATH"].iter().any(|n| k == n)
         }));
+        #[cfg(target_os = "android")]
+        c.env("LD_LIBRARY_PATH", program.parent().unwrap_or(program));
         let child = c.current_dir("/").stdin(OwnedFd::from(theirs)).stdout(out).stderr(Stdio::null()).spawn()?;
         drop(c); // Its end of the line must not stay open here.
         let mut p = Process { child, talk };
@@ -434,9 +446,10 @@ mod apart {
     type Size = ((u32, u32), (u8, i32));
 
     /// Memory that both processes see. The other one cannot make it smaller under our feet.
+    #[cfg(not(target_os = "macos"))]
     fn shared() -> std::io::Result<File> {
-        // Safety: a new file without a name; the result is checked.
-        let f = unsafe { libc::memfd_create(c"clipcraft".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) };
+        // Safety: a new file without a name; the result is checked. Android 10 has the call but no name for it.
+        let f = unsafe { libc::syscall(libc::SYS_memfd_create, c"clipcraft".as_ptr(), libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING) } as i32;
         if f < 0 {
             return Err(std::io::Error::last_os_error());
         }
@@ -448,13 +461,33 @@ mod apart {
         }
         Ok(f)
     }
+    /// On a Mac the size of such memory can be set only once.
+    #[cfg(target_os = "macos")]
+    fn shared() -> std::io::Result<File> {
+        // At most 31 letters.
+        let name = std::ffi::CString::new(format!("/cc{}", &new_id()[..20]))?;
+        // Safety: a new object whose name is taken away at once; the results are checked.
+        let f = unsafe {
+            let f = libc::shm_open(name.as_ptr(), libc::O_RDWR | libc::O_CREAT | libc::O_EXCL, 0o600);
+            if f < 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            libc::shm_unlink(name.as_ptr());
+            libc::fcntl(f, libc::F_SETFD, libc::FD_CLOEXEC);
+            File::from_raw_fd(f)
+        };
+        if unsafe { libc::ftruncate(f.as_raw_fd(), MOST as libc::off_t) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(f)
+    }
 
     impl Reader {
         /// None if files have to be read here.
         pub fn open(path: &str, bound: (u32, u32), way: Option<Way>) -> Option<Res<(Reader, Size)>> {
             program()?;
             let f = shared().ok()?;
-            let memory = memmap2::MmapRaw::map_raw(&f).ok()?;
+            let memory = memmap2::MmapOptions::new().len(MOST).map_raw(&f).ok()?;
             let hard = way.is_some();
             Some(begin(path, Job::Video { bound, way }, f.into())?.and_then(|(process, said)| match said? {
                 Said::Opened(s, kind) if s.0 > 0 && s.1 > 0 && s.0 <= media::MAX_SIDE && s.1 <= media::MAX_SIDE => {
@@ -549,11 +582,25 @@ mod apart {
         let (mut talk, out) = unsafe { (UnixStream::from_raw_fd(0), File::from_raw_fd(1)) };
         let run = || -> std::io::Result<()> {
             // Nothing else the app had open is any business of this process.
+            #[cfg(target_os = "linux")]
             unsafe { libc::syscall(libc::SYS_close_range, 3, u32::MAX, 0) };
+            // Android's own fence ends whoever makes a call that it does not know.
+            #[cfg(not(target_os = "linux"))]
+            for f in 3..1024 {
+                unsafe { libc::close(f) };
+            }
             talk.write_all(&HELLO)?;
             let (path, job): (String, Job) = receive(&mut talk)?;
-            super::cage::enter(&path, matches!(job, Job::Video { way: Some(_), .. }));
+            let memory = match job {
+                Job::Video { .. } => Some(memmap2::MmapOptions::new().len(MOST).map_raw(&out)?),
+                _ => None,
+            };
+            let file = if matches!(job, Job::Nothing) { None } else { Some(path.as_str()) };
+            if let Err(e) = super::cage::enter(file, matches!(job, Job::Video { way: Some(_), .. })) {
+                return send(&mut talk, &Reply { hard: false, said: Err(e) });
+            }
             match job {
+                Job::Nothing => send(&mut talk, &Reply { hard: false, said: Ok(Said::Done) }),
                 Job::Probe => send(&mut talk, &Reply { hard: false, said: media::probe_here(&path).map(|a| Said::Known(Box::new(a))) }),
                 Job::Sound => send(&mut talk, &Reply { hard: false, said: media::sound_here(&path, out).map(|_| Said::Done) }),
                 Job::Video { bound, way } => {
@@ -565,7 +612,8 @@ mod apart {
                         Ok(d) => d,
                         Err(e) => return send(&mut talk, &Reply { hard: false, said: Err(e) }),
                     };
-                    let mut shower = Shower { memory: memmap2::MmapRaw::map_raw(&out)?, held: VecDeque::new() };
+                    let Some(memory) = memory else { return Ok(()) };
+                    let mut shower = Shower { memory, held: VecDeque::new() };
                     send(&mut talk, &Reply { hard: d.is_hard(), said: Ok(Said::Opened(d.source, d.kind())) })?;
                     loop {
                         let said = match receive(&mut talk)? {
@@ -611,13 +659,17 @@ mod apart {
 }
 
 /// What the reading process may still do. Everything here is taken away for good.
-#[cfg(target_os = "linux")]
+#[cfg(apart)]
 pub mod cage {
+    #[cfg(target_os = "linux")]
     use std::ffi::CString;
+    #[cfg(target_os = "linux")]
     use std::os::unix::ffi::OsStrExt;
+    #[cfg(target_os = "linux")]
     use std::path::Path;
 
     /// From `linux/landlock.h`.
+    #[cfg(target_os = "linux")]
     mod landlock {
         pub const READ: u64 = 1 << 2 | 1 << 3;
         pub const WRITE: u64 = 1 << 1;
@@ -635,18 +687,57 @@ pub mod cage {
     }
 
     /// Keeps only what reading `path` needs, and what the graphics chip needs if it is used.
-    pub fn enter(path: &str, chip: bool) {
-        // Safety: these calls only take rights away from this process, with valid arguments.
+    pub fn enter(path: Option<&str>, chip: bool) -> Result<(), String> {
+        // Safety: this only takes a right away from this process, with valid arguments.
         unsafe {
-            libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0);
             let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
             libc::setrlimit(libc::RLIMIT_CORE, &none);
         }
-        files(path, chip);
-        calls(chip);
+        lock(path, chip)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn lock(path: Option<&str>, chip: bool) -> Result<(), String> {
+        quiet();
+        files(path.unwrap_or_default(), chip);
+        calls(chip)
+    }
+
+    /// Opens the file while that is still possible: afterwards nothing can be opened, not even this.
+    #[cfg(not(target_os = "linux"))]
+    fn hold(path: Option<&str>) -> Result<(), String> {
+        path.map_or(Ok(()), |p| std::fs::File::open(p).map(crate::media::only).map_err(|e| format!("cannot open the file: {e}")))
+    }
+
+    #[cfg(target_os = "android")]
+    fn lock(path: Option<&str>, chip: bool) -> Result<(), String> {
+        hold(path)?;
+        quiet();
+        calls(chip)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn lock(path: Option<&str>, _: bool) -> Result<(), String> {
+        unsafe extern "C" {
+            fn sandbox_init(profile: *const libc::c_char, flags: u64, error: *mut *mut libc::c_char) -> libc::c_int;
+        }
+        hold(path)?;
+        // Everything is forbidden but to ask how long a file is, the open one included, and about the processor.
+        let rules = c"(version 1)(deny default)(allow file-read-metadata)(allow sysctl-read)(allow signal (target self))";
+        let mut why = std::ptr::null_mut();
+        // Safety: both arguments live until the call returns; the message is never needed.
+        if unsafe { sandbox_init(rules.as_ptr(), 0, &mut why) } == 0 { Ok(()) } else { Err("the reader cannot be locked in".into()) }
+    }
+
+    /// Nothing started from here gets more rights; the kernel wants to know before it takes a filter.
+    #[cfg(not(target_os = "macos"))]
+    fn quiet() {
+        // Safety: takes a right away from this thread.
+        unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
     }
 
     /// Older systems do not know these rules; there the second fence has to do.
+    #[cfg(target_os = "linux")]
     fn files(path: &str, chip: bool) {
         use landlock::*;
         unsafe {
@@ -686,9 +777,19 @@ pub mod cage {
     }
 
     /// Forbids system calls that reading a file never needs.
-    #[cfg(target_arch = "x86_64")]
-    fn calls(chip: bool) {
+    #[cfg(not(target_os = "macos"))]
+    fn calls(chip: bool) -> Result<(), String> {
         use libc::*;
+        // From `linux/bpf_common.h`, which not every system's list has.
+        const BPF_LD: u32 = 0;
+        const BPF_JMP: u32 = 5;
+        const BPF_RET: u32 = 6;
+        const BPF_W: u32 = 0;
+        const BPF_ABS: u32 = 0x20;
+        const BPF_JEQ: u32 = 0x10;
+        const BPF_JGE: u32 = 0x30;
+        const BPF_JSET: u32 = 0x40;
+        const BPF_K: u32 = 0;
         const LOAD: u16 = (BPF_LD | BPF_W | BPF_ABS) as u16;
         const SAME: u16 = (BPF_JMP | BPF_JEQ | BPF_K) as u16;
         const ANY: u16 = (BPF_JMP | BPF_JSET | BPF_K) as u16;
@@ -699,26 +800,41 @@ pub mod cage {
         let argument = |n: u32| op(LOAD, 16 + n * 8, 0, 0);
         let never = [
             SYS_socket, SYS_connect, SYS_bind, SYS_listen, SYS_accept, SYS_accept4,
-            SYS_execve, SYS_execveat, SYS_fork, SYS_vfork, SYS_ptrace, SYS_process_vm_readv, SYS_process_vm_writev,
+            SYS_execve, SYS_execveat, SYS_ptrace, SYS_process_vm_readv, SYS_process_vm_writev,
             SYS_kill, SYS_tkill, SYS_rt_sigqueueinfo, SYS_rt_tgsigqueueinfo, SYS_pidfd_open, SYS_pidfd_send_signal, SYS_pidfd_getfd,
             SYS_mount, SYS_umount2, SYS_move_mount, SYS_open_tree, SYS_fsopen, SYS_mount_setattr, SYS_pivot_root, SYS_chroot,
             SYS_unshare, SYS_setns, SYS_bpf, SYS_perf_event_open, SYS_userfaultfd, SYS_io_uring_setup, SYS_keyctl, SYS_add_key, SYS_request_key,
             SYS_open_by_handle_at, SYS_name_to_handle_at, SYS_init_module, SYS_finit_module, SYS_delete_module, SYS_kexec_load, SYS_reboot,
-            SYS_unlink, SYS_unlinkat, SYS_rename, SYS_renameat, SYS_renameat2, SYS_mkdir, SYS_mkdirat, SYS_rmdir, SYS_link, SYS_linkat,
-            SYS_symlink, SYS_symlinkat, SYS_truncate, SYS_creat, SYS_chmod, SYS_fchmodat, SYS_chown, SYS_lchown, SYS_fchownat,
-            SYS_setxattr, SYS_lsetxattr, SYS_removexattr, SYS_utimensat, SYS_mknod, SYS_mknodat,
+            SYS_unlinkat, SYS_renameat, SYS_renameat2, SYS_mkdirat, SYS_linkat, SYS_symlinkat, SYS_truncate, SYS_fchmodat, SYS_fchownat,
+            SYS_setxattr, SYS_lsetxattr, SYS_removexattr, SYS_utimensat, SYS_mknodat,
         ];
+        // The same under older names, which newer processors no longer have.
+        #[cfg(target_arch = "x86_64")]
+        const OLD: &[c_long] = &[
+            SYS_fork, SYS_vfork, SYS_unlink, SYS_rename, SYS_mkdir, SYS_rmdir, SYS_link, SYS_symlink, SYS_creat, SYS_chmod, SYS_chown, SYS_lchown, SYS_mknod,
+        ];
+        #[cfg(target_arch = "x86_64")]
+        const OPEN: &[(c_long, u32)] = &[(SYS_open, 1), (SYS_openat, 2)];
+        #[cfg(not(target_arch = "x86_64"))]
+        const OLD: &[c_long] = &[];
+        #[cfg(not(target_arch = "x86_64"))]
+        const OPEN: &[(c_long, u32)] = &[(SYS_openat, 2)];
+        // The kernel's names of the two kinds of processors this is built for.
+        #[cfg(target_arch = "x86_64")]
+        const KIND: u32 = 0xc000_003e;
+        #[cfg(target_arch = "aarch64")]
+        const KIND: u32 = 0xc000_00b7;
         let mut f = vec![
             // Only calls of this kind of processor, and not its odd 32-bit ones.
             op(LOAD, 4, 0, 0),
-            op(SAME, 0xc000_003e, 1, 0),
+            op(SAME, KIND, 1, 0),
             op(END, SECCOMP_RET_KILL_PROCESS, 0, 0),
             op(LOAD, 0, 0, 0),
             op((BPF_JMP | BPF_JGE | BPF_K) as u16, 0x4000_0000, 0, 1),
             no(EPERM),
         ];
-        for n in never {
-            f.extend([op(SAME, n as u32, 0, 1), no(EPERM)]);
+        for n in never.iter().chain(OLD) {
+            f.extend([op(SAME, *n as u32, 0, 1), no(EPERM)]);
         }
         // Threads yes, processes no. The newer call hides what it is asked for; without it the older is used.
         f.extend([op(SAME, SYS_clone3 as u32, 0, 1), no(ENOSYS)]);
@@ -726,23 +842,29 @@ pub mod cage {
         // Signals only to itself, as when it gives up.
         let own = unsafe { getpid() } as u32;
         f.extend([op(SAME, SYS_tgkill as u32, 0, 4), argument(0), op(SAME, own, 0, 1), yes, no(EPERM)]);
-        if !chip {
+        if cfg!(target_os = "android") {
+            // The file is open already.
+            for (n, _) in OPEN {
+                f.extend([op(SAME, *n as u32, 0, 1), no(EACCES)]);
+            }
+            f.extend([op(SAME, SYS_openat2 as u32, 0, 1), no(ENOSYS)]);
+        } else if !chip {
             // Files only to be read, also where the first fence is not known.
             let writes = (O_WRONLY | O_RDWR | O_CREAT | O_TRUNC | O_APPEND) as u32;
-            for (n, a) in [(SYS_open, 1), (SYS_openat, 2)] {
-                f.extend([op(SAME, n as u32, 0, 4), argument(a), op(ANY, writes, 0, 1), no(EACCES), yes]);
+            for (n, a) in OPEN {
+                f.extend([op(SAME, *n as u32, 0, 4), argument(*a), op(ANY, writes, 0, 1), no(EACCES), yes]);
             }
             f.extend([op(SAME, SYS_openat2 as u32, 0, 1), no(ENOSYS)]);
         }
         f.push(yes);
         let program = sock_fprog { len: f.len() as u16, filter: f.as_mut_ptr() };
         // Safety: the program outlives the call, which copies it.
-        unsafe { prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program as *const sock_fprog) };
+        let set = unsafe { prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program as *const sock_fprog) } == 0;
+        // Some containers do not know such filters; there the first fence has to do.
+        if set || cfg!(target_os = "linux") { Ok(()) } else { Err("the reader cannot be locked in".into()) }
     }
-    #[cfg(not(target_arch = "x86_64"))]
-    fn calls(_: bool) {}
 
-    #[cfg(test)]
+    #[cfg(all(test, target_os = "linux"))]
     mod tests {
         use std::fs;
         use std::io::ErrorKind::PermissionDenied;
@@ -762,14 +884,14 @@ pub mod cage {
                         let refused = |r: std::io::Result<()>| assert!(r.as_ref().is_err_and(|e| e.kind() == PermissionDenied), "{chip} {fences} {r:?}");
                         let path = film.to_str().unwrap();
                         match fences {
-                            "both" => super::enter(path, chip),
+                            "both" => super::enter(Some(path), chip).unwrap(),
                             "files" => {
                                 unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
                                 super::files(path, chip);
                             }
                             _ => {
                                 unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) };
-                                super::calls(chip);
+                                super::calls(chip).unwrap();
                             }
                         }
                         assert_eq!(fs::read(&film).unwrap(), b"film");
@@ -800,6 +922,56 @@ pub mod cage {
             }
             assert_eq!(fs::read(&film).unwrap(), b"film");
             fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[cfg(all(test, not(target_os = "linux")))]
+    mod tests {
+        use std::io::{Error, ErrorKind::PermissionDenied};
+        use std::path::Path;
+        use std::{env, fs, process::Command};
+
+        /// The whole process is locked in, so this starts itself again.
+        #[test]
+        fn only_the_open_file_can_be_read() {
+            if let Some(dir) = env::var_os("CLIPCRAFT_CAGE") {
+                return inside(Path::new(&dir));
+            }
+            let dir = env::temp_dir().join(format!("clipcraft-cage-{}", crate::model::new_id()));
+            fs::create_dir(&dir).unwrap();
+            let picture = tiny_skia::Pixmap::new(20, 10).unwrap().encode_png().unwrap();
+            fs::write(dir.join("film"), &picture).unwrap();
+            fs::write(dir.join("diary"), "secret").unwrap();
+            let me = env::current_exe().unwrap();
+            let r = Command::new(me).args(["--exact", "reader::cage::tests::only_the_open_file_can_be_read"]).env("CLIPCRAFT_CAGE", &dir).output().unwrap();
+            assert!(r.status.success(), "{} {}", String::from_utf8_lossy(&r.stdout), String::from_utf8_lossy(&r.stderr));
+            assert!(fs::read(dir.join("film")).unwrap() == picture && fs::read_dir(&dir).unwrap().count() == 2);
+            fs::remove_dir_all(dir).unwrap();
+        }
+
+        fn inside(dir: &Path) {
+            let (film, diary) = (dir.join("film"), dir.join("diary"));
+            let path = film.to_str().unwrap();
+            super::enter(Some(path), false).unwrap();
+            for _ in 0..2 {
+                let a = crate::media::probe_here(path).unwrap();
+                assert_eq!((a.width, a.height), (20, 10));
+            }
+            let refused = |what: &str, r: Result<(), Error>| assert!(r.as_ref().is_err_and(|e| e.kind() == PermissionDenied), "{what}: {r:?}");
+            refused("another file", fs::read(&diary).map(|_| ()));
+            refused("by its name", fs::read(&film).map(|_| ()));
+            refused("a folder", fs::read_dir(dir).map(|_| ()));
+            refused("a new file", fs::write(dir.join("new"), "x"));
+            refused("changing it", fs::write(&film, "x"));
+            refused("removing", fs::remove_file(&film));
+            refused("renaming", fs::rename(&film, dir.join("other")));
+            refused("a program", Command::new("/bin/ls").status().map(|_| ()));
+            refused("the network", std::net::TcpStream::connect("127.0.0.1:9").map(|_| ()));
+            refused("listening", std::net::UdpSocket::bind("127.0.0.1:0").map(|_| ()));
+            // Safety: signal 0 only asks whether it could be sent.
+            let r = unsafe { libc::kill(libc::getppid(), 0) };
+            refused("others", if r < 0 { Err(Error::last_os_error()) } else { Ok(()) });
+            assert_eq!(std::thread::spawn(|| 7).join().unwrap(), 7);
         }
     }
 }

@@ -84,7 +84,32 @@ pub fn premultiply(data: &mut [u8]) {
     }
 }
 
+/// Playlists and containers that refer to other files.
+const BLOCKED: &str = "hls,concat,dash,sdp,rtsp,imf";
+
+/// The one file this process may read, once it has been locked in with it.
+#[cfg(all(apart, not(target_os = "linux")))]
+static ONLY: std::sync::OnceLock<File> = std::sync::OnceLock::new();
+#[cfg(all(apart, not(target_os = "linux")))]
+pub(crate) fn only(f: File) {
+    let _ = ONLY.set(f);
+}
+
 fn open(path: &str) -> Res<ff::format::context::Input> {
+    #[cfg(all(apart, not(target_os = "linux")))]
+    if let Some(mut f) = ONLY.get() {
+        use std::os::fd::AsRawFd;
+        if !f.metadata().is_ok_and(|m| m.is_file()) {
+            return Err("that is not a file".into());
+        }
+        // Whoever read it before is done.
+        std::io::Seek::rewind(&mut f).map_err(err("cannot open the file"))?;
+        let mut o = ff::Dictionary::new();
+        o.set("fd", &f.as_raw_fd().to_string());
+        o.set("protocol_whitelist", "fd");
+        o.set("format_blacklist", BLOCKED);
+        return ff::format::input_with_dictionary("fd:", o).map_err(err("unsupported or damaged file"));
+    }
     let meta = std::fs::metadata(path).map_err(err("cannot open the file"))?;
     if !meta.is_file() {
         return Err("that is not a file".into());
@@ -92,7 +117,7 @@ fn open(path: &str) -> Res<ff::format::context::Input> {
     let mut o = ff::Dictionary::new();
     // Playlists and reference containers must not reach the network or other protocols.
     o.set("protocol_whitelist", "file");
-    o.set("format_blacklist", "hls,concat,dash,sdp,rtsp,imf");
+    o.set("format_blacklist", BLOCKED);
     ff::format::input_with_dictionary(&format!("file:{path}"), o)
         .map_err(err("unsupported or damaged file"))
 }

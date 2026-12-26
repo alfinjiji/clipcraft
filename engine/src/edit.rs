@@ -33,6 +33,10 @@ pub enum Edit {
     Split { clip: String, at: Time },
     /// Shows another part of the file at the same moment of the film: the one that begins at `from`.
     Slip { clip: String, from: Time },
+    /// Moves the cut between a clip and the one before it, by as much as both files allow. The rest stays.
+    Roll { clip: String, by: Time },
+    /// Writes other words in the texts of a track, however they are capitalised.
+    Reword { track: String, find: String, with: String },
     Delete { clips: Vec<String> },
     Duplicate { clip: String },
     Props { clip: String, patch: Value },
@@ -610,6 +614,85 @@ fn detach(p: &mut Project, clip: &str) -> Result<String, String> {
     Ok(id)
 }
 
+/// `text` with `with` wherever it says `find`, or None if it never does.
+fn reworded(text: &str, find: &str, with: &str) -> Option<String> {
+    let find: Vec<char> = find.chars().flat_map(char::to_lowercase).collect();
+    if find.is_empty() {
+        return None;
+    }
+    let (mut out, mut rest, mut any) = (String::new(), text, false);
+    while let Some(first) = rest.chars().next() {
+        // How far the words reach from here. Some letters become two in lower case.
+        let mut left = &find[..];
+        let end = rest.char_indices().find_map(|(i, c)| {
+            for l in c.to_lowercase() {
+                match left.split_first() {
+                    Some((f, more)) if *f == l => left = more,
+                    _ => return Some(None),
+                }
+            }
+            left.is_empty().then_some(Some(i + c.len_utf8()))
+        });
+        if let Some(Some(n)) = end {
+            out.push_str(with);
+            (rest, any) = (&rest[n..], true);
+        } else {
+            out.push(first);
+            rest = &rest[first.len_utf8()..];
+        }
+    }
+    any.then_some(out)
+}
+
+/// Moves the cut before `clip`. Whatever one of the two gains the other loses.
+fn roll(p: &mut Project, clip: String, by: Time) -> Result<(), String> {
+    let (ti, ci) = locate(p, &clip)?;
+    let cs = &p.tracks[ti].clips;
+    if ci == 0 || cs[ci - 1].end() != cs[ci].start {
+        return Err("this needs a clip directly before it".into());
+    }
+    let (before, transition) = (cs[ci - 1].id.clone(), cs[ci].transition.clone());
+    let end = cs[ci].end();
+    let mut by = p.snap(by.clamp(-MAX_TIME, MAX_TIME));
+    let long = |p: &Project, id: &str| p.clip(id).map_or(0, |c| c.duration);
+    // Each may allow less than what is asked for.
+    for _ in 0..4 {
+        if by == 0 {
+            return Err("the cut cannot go further that way".into());
+        }
+        let mut q = p.clone();
+        let sooner = |q: &mut Project| {
+            let e = q.clip(&before).map_or(0, Clip::end) + by;
+            run(q, Edit::Trim { clip: before.clone(), start: None, end: Some(e) })
+        };
+        let later = |q: &mut Project| {
+            let s = q.clip(&clip).map_or(0, |c| c.start) + by;
+            run(q, Edit::Trim { clip: clip.clone(), start: Some(s), end: None })
+        };
+        // The one that gets shorter first, so that there is room.
+        if by < 0 {
+            sooner(&mut q)?;
+            later(&mut q)?;
+        } else {
+            later(&mut q)?;
+            sooner(&mut q)?;
+        }
+        let gained = long(&q, &before) - long(p, &before);
+        let lost = long(p, &clip) - long(&q, &clip);
+        if gained == lost && q.clip(&clip).is_some_and(|c| c.end() == end) {
+            let frame = q.frame();
+            let longest = long(&q, &clip).min(long(&q, &before));
+            let (ti, ci) = q.find(&clip).ok_or("that clip no longer exists")?;
+            q.tracks[ti].clips[ci].transition =
+                transition.filter(|_| longest >= frame * 2).map(|t| Transition { duration: t.duration.min(longest), ..t });
+            *p = q;
+            return Ok(());
+        }
+        by = if by < 0 { gained.max(lost).min(0) } else { gained.min(lost).max(0) };
+    }
+    Err("the cut cannot go further that way".into())
+}
+
 /// What `PasteLook` carries over.
 const LOOK: &[&str] = &[
     "opacity", "blend", "round", "outline", "outline_color", "shade", "motion_blur", "brightness", "contrast", "saturation", "temperature", "tint", "highlights", "shadows", "vignette", "grain",
@@ -914,6 +997,27 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
                 _ => {}
             }
             select = Some(clip);
+        }
+        Edit::Roll { clip, by } => {
+            select = Some(clip.clone());
+            roll(p, clip, by)?;
+        }
+        Edit::Reword { track, find, with } => {
+            let t = p.tracks.iter_mut().find(|t| t.id == track).ok_or("that track no longer exists")?;
+            if t.locked {
+                return Err("the track is locked".into());
+            }
+            let mut any = false;
+            for c in &mut t.clips {
+                if let Content::Text(s) = &mut c.content
+                    && let Some(new) = reworded(&s.text, &find, &with)
+                {
+                    (s.text, any) = (new, true);
+                }
+            }
+            if !any {
+                return Err("these words are in none of the captions".into());
+            }
         }
         Edit::Split { clip, at } => {
             let (ti, ci) = locate(p, &clip)?;
@@ -1446,6 +1550,49 @@ mod tests {
             let want = if reverse { (10 * FLICKS, 0) } else { (0, 10 * FLICKS) };
             assert_eq!((src(&cs[0]).0, src(&cs[1]).1), want);
         }
+    }
+
+    #[test]
+    fn a_cut_moves_and_the_film_stays_as_long() {
+        let (mut e, a) = editor();
+        let s = FLICKS;
+        let whole = e.project.duration();
+        let b = go(&mut e, json!({"op":"split","clip":a,"at":4 * s})).unwrap();
+        go(&mut e, json!({"op":"transition","clip":b,"kind":"dissolve","duration":s})).unwrap();
+        let part = |e: &Editor, id: &str| { let c = e.project.clip(id).unwrap(); (c.start, c.source_time(c.start), c.duration) };
+        for by in [s, -2 * s] {
+            let was = part(&e, &b);
+            go(&mut e, json!({"op":"roll","clip":b,"by":by})).unwrap();
+            assert_eq!(part(&e, &b), (was.0 + by, was.1 + by, was.2 - by));
+            assert_eq!((part(&e, &a).2, e.project.duration()), (was.0 + by, whole));
+            assert_eq!(e.project.clip(&b).unwrap().transition.as_ref().unwrap().duration, s);
+        }
+        // No further than the files go, and never to nothing.
+        go(&mut e, json!({"op":"roll","clip":b,"by":-99 * s})).unwrap();
+        assert_eq!((part(&e, &a).2, e.project.duration()), (e.project.frame(), whole));
+        assert!(go(&mut e, json!({"op":"roll","clip":b,"by":-s})).is_err());
+        assert!(go(&mut e, json!({"op":"roll","clip":a,"by":s})).is_err());
+    }
+
+    #[test]
+    fn words_are_replaced_in_all_captions() {
+        let (mut e, _) = editor();
+        let s = FLICKS;
+        let items: Vec<Value> = ["Clip craft, clip CRAFT!", "നല്ല ക്ലിപ്പ്", "İstanbul"].iter().enumerate()
+            .map(|(i, t)| json!({"start":i as Time * s,"end":(i as Time + 1) * s,"text":t})).collect();
+        go(&mut e, json!({"op":"add_captions","items":items})).unwrap();
+        let t = e.project.tracks.iter().find(|t| t.captions).unwrap().id.clone();
+        let mut change = |find: &str, with: &str| {
+            go(&mut e, json!({"op":"reword","track":t,"find":find,"with":with})).map(|_| {
+                let t = e.project.tracks.iter().find(|x| x.id == t).unwrap();
+                t.clips.iter().map(|c| match &c.content { Content::Text(s) => s.text.clone(), _ => String::new() }).collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(change("clip craft", "ClipCraft").unwrap()[0], "ClipCraft, ClipCraft!");
+        assert_eq!(change("ക്ലിപ്പ്", "വീഡിയോ").unwrap()[1], "നല്ല വീഡിയോ");
+        assert_eq!(change("İSTANBUL", "Rome").unwrap()[2], "Rome");
+        assert!(change("", "x").is_err());
+        assert!(change("not there", "x").is_err());
     }
 
     #[test]
@@ -2006,7 +2153,7 @@ mod tests {
                 let part = r(101) as f64 / 100.0;
                 let copy = e.project.clip(&one).cloned();
                 let prop = ["x", "scale", "opacity", "volume", "rotation", "mask_size"][r(6)];
-                let edit = match r(47) {
+                let edit = match r(49) {
                     0 | 1 => json!({"op":"add_media","asset":(["v","a","i"][r(3)]),"at":a,"overlay":r(2)==0}),
                     2 => json!({"op":"add_text","at":a,"style":{"text":"x"}}),
                     3 => json!({"op":"add_captions","items":[{"start":a.min(b),"end":a.max(b),"text":"x"},{"start":c,"end":c.saturating_add(FLICKS),"text":"y"}]}),
@@ -2035,6 +2182,8 @@ mod tests {
                     34 => json!({"op":"ease","clip":one,"at":a,"ease":"hold"}),
                     35 | 36 => json!({"op":"transition","clip":one,"kind":"fade","duration":a}),
                     37 => json!({"op":"track_flags","track":track,"locked":r(5) == 0,"muted":r(2) == 0,"solo":r(3) == 0}),
+                    46 => json!({"op":"roll","clip":one,"by":if r(2) == 0 { a } else { a.saturating_neg() }}),
+                    47 => json!({"op":"reword","track":track,"find":"X","with":(["", "xx", "İy"][r(3)])}),
                     45 => json!({"op":"slip","clip":one,"from":a}),
                     38 => json!({"op":"fps","fps":([24, 25, 30, 60, 1, 120][r(6)])}),
                     39 => json!({"op":"cut_out","clip":one,"spans":[[a.min(b),a.max(b)]]}),

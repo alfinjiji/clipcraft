@@ -117,6 +117,13 @@ class _HomeState extends State<Home> {
       ) ==
       true;
 
+  void _copy(Map<String, dynamic> p) {
+    // Names have a limit.
+    final name = '${p['name']}'.characters.take(100);
+    widget.s.run('copy_project', {'id': p['id'], 'name': '$name (copy)'});
+    _refresh();
+  }
+
   Future<void> _delete(Map<String, dynamic> p) async {
     final yes = await _sure(
       'Delete “${p['name']}”?',
@@ -483,13 +490,14 @@ class _HomeState extends State<Home> {
     );
   }
 
-  Widget _bin(String label, VoidCallback onTap) => Container(
-    decoration: BoxDecoration(
-      color: C.ink.withValues(alpha: 0.7),
-      borderRadius: BorderRadius.circular(8),
-    ),
-    child: IconBtn('trash', label, size: 32, iconSize: 16, onTap: onTap),
-  );
+  Widget _bin(String label, VoidCallback onTap, [String icon = 'trash']) =>
+      Container(
+        decoration: BoxDecoration(
+          color: C.ink.withValues(alpha: 0.7),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: IconBtn(icon, label, size: 32, iconSize: 16, onTap: onTap),
+      );
 
   Widget _project(Map<String, dynamic> p) {
     final cover = p['cover'] as String?;
@@ -521,7 +529,13 @@ class _HomeState extends State<Home> {
         Positioned(
           right: 4,
           top: 4,
-          child: _bin('Delete ${p['name']}', () => _delete(p)),
+          child: Row(
+            children: [
+              _bin('Copy ${p['name']}', () => _copy(p), 'copy'),
+              const SizedBox(width: 4),
+              _bin('Delete ${p['name']}', () => _delete(p)),
+            ],
+          ),
         ),
       ],
     );

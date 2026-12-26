@@ -126,6 +126,38 @@ fn richer(patch: &mut Value, now: f32, wanted: f32) {
 
 /// The pictures of a clip by itself, with `patch` instead of its own settings.
 fn pictures(p: &Project, c: &Clip, patch: Option<&Value>, studies: &Studies, r: &mut Renderer) -> Res<Vec<Vec<u8>>> {
+    let at: Vec<Time> = LOOKS.iter().map(|x| (c.duration as f64 * x) as Time).collect();
+    Ok(images(p, c, patch, &at, studies, r)?.into_iter().map(|i| i.data).collect())
+}
+
+/// The colour around a place on the canvas, from its middle, as removing a colour sees it.
+pub fn pick(p: &Project, c: &Clip, at: Time, place: [f32; 2], studies: &Studies) -> Res<[f32; 3]> {
+    let at = at.clamp(c.start, (c.end() - p.frame()).max(c.start));
+    let [x, y] = crate::follow::into_picture(p, c, at, &[place], studies).ok_or("choose a video or photo")?[0];
+    if !(-1.0..=1.0).contains(&x) || !(-1.0..=1.0).contains(&y) {
+        return Err("tap a place in the picture of this clip".into());
+    }
+    // Whole and the right way round, as places are given.
+    let mut before = plain();
+    for (k, v) in [("filter", json!("none")), ("lut", json!("")), ("mixer", json!(vec![[0.0; 3]; 6])), ("flip_h", json!(false)), ("flip_v", json!(false)), ("stabilise", json!(0.0))] {
+        before[k] = v;
+    }
+    let i = images(p, c, Some(&before), &[at - c.start], studies, &mut Renderer::new()?)?.remove(0);
+    let spot = |v: f32, side: u32| (((v + 1.0) / 2.0 * side as f32) as i64, side as i64);
+    let ((x, w), (y, h)) = (spot(x, i.width), spot(y, i.height));
+    let (mut sum, mut n) = ([0f32; 3], 0f32);
+    for (x, y) in (-1..=1).flat_map(|a| (-1..=1).map(move |b| (x + a, y + b))).filter(|q| (0..w).contains(&q.0) && (0..h).contains(&q.1)) {
+        let k = (y * w + x) as usize * 4;
+        (0..3).for_each(|j| sum[j] += i.data[k + j] as f32 / 255.0);
+        n += 1.0;
+    }
+    if n == 0.0 {
+        return Err("tap a place in the picture of this clip".into());
+    }
+    Ok(sum.map(|v| v / n))
+}
+
+fn images(p: &Project, c: &Clip, patch: Option<&Value>, at: &[Time], studies: &Studies, r: &mut Renderer) -> Res<Vec<crate::render::Frame>> {
     let Content::Media { asset, .. } = &c.content else { return Err("choose a video or photo".into()) };
     let a = p.assets.get(asset).filter(|a| a.kind != AssetKind::Audio).ok_or("choose a video or photo")?;
     let mut own = c.clone();
@@ -141,24 +173,23 @@ fn pictures(p: &Project, c: &Clip, patch: Option<&Value>, studies: &Studies, r: 
     (q.x, q.y, q.shift_x, q.shift_y, q.scale, q.rotation, q.tilt_x, q.tilt_y, q.opacity, q.crop, q.cutout, q.chroma, q.portrait) = (0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, [0.0; 4], false, false, 0.0);
     q.pin.clear();
     (q.mask, q.effect, q.anim_in, q.anim_out, q.anim_loop, q.blend) = ("none".into(), "none".into(), "none".into(), "none".into(), "none".into(), "normal".into());
-    (q.vignette, q.grain, q.blur) = (0.0, 0.0, 0.0);
+    (q.vignette, q.grain, q.blur, q.round, q.outline, q.shade, q.motion_blur) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     let k = 320.0 / a.width.min(a.height).max(1) as f32;
     let side = |v: u32| ((v as f32 * k / 2.0).round() as u32 * 2).clamp(16, 4096);
     let mut film = Project { width: side(a.width), height: side(a.height), backdrop: 0.0, ..p.clone() };
     own.start = 0;
-    let at: Vec<Time> = LOOKS.iter().map(|x| (own.duration as f64 * x) as Time).collect();
     film.tracks = vec![Track::new(TrackKind::Main)];
     film.tracks[0].clips.push(own);
     let size = fit_size(&film, 180);
     let mut pool = FramePool::new(size);
     pool.studies = studies.clone();
     let mut out = vec![];
-    for t in at {
+    for &t in at {
         let (f, errors) = r.render(&film, film.snap(t).min((film.duration() - film.frame()).max(0)), size, &mut pool, 0)?;
         if let Some(e) = errors.into_iter().next() {
             return Err(e);
         }
-        out.push(f.data);
+        out.push(f);
     }
     Ok(out)
 }

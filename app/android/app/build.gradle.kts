@@ -39,6 +39,13 @@ android {
         }
     }
 
+    // Unpacked at installation: the engine starts libclipcraft-reader.so, a program, for each media file.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
     // The key of published versions: see "Signing" in README.md.
     val key = System.getenv("CLIPCRAFT_KEYSTORE")
     if (!key.isNullOrEmpty()) {

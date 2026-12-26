@@ -80,6 +80,15 @@ extension type Clip(Map<String, dynamic> j) {
   Map<String, dynamic>? get media =>
       content['type'] == 'media' ? content : null;
   Map<String, dynamic>? get text => content['type'] == 'text' ? content : null;
+
+  /// The words of a text, without the stars around those in another colour.
+  String get words {
+    final t = text!['text'] as String;
+    return ((text!['accent'] as List?)?.last ?? 0) > 0
+        ? t.replaceAllMapped(RegExp(r'\*([^*]*)\*'), (m) => m[1]!)
+        : t;
+  }
+
   Map<String, dynamic>? get shape =>
       content['type'] == 'shape' ? content : null;
 
@@ -360,6 +369,9 @@ class Session extends ChangeNotifier {
   /// The clip whose corners are being put in place.
   final pinning = ValueNotifier<String?>(null);
 
+  /// The clip whose picture is about to be tapped, for the colour to remove.
+  final choosing = ValueNotifier<String?>(null);
+
   /// Whether better colours are being worked out.
   final colouring = ValueNotifier<bool>(false);
 
@@ -371,6 +383,7 @@ class Session extends ChangeNotifier {
     if (drawing.value != null && drawing.value != id) finishDrawing();
     if (painting.value != id) stopPainting();
     if (pinning.value != id) pinning.value = null;
+    if (choosing.value != id) choosing.value = null;
   }
 
   Map<String, dynamic> _before = const {}, _keysBefore = const {};
@@ -661,6 +674,7 @@ class Session extends ChangeNotifier {
     }
     if (find(painting.value) == null) stopPainting();
     if (find(pinning.value) == null) pinning.value = null;
+    if (find(choosing.value) == null) choosing.value = null;
     notifyListeners();
     return true;
   }
@@ -1199,6 +1213,33 @@ class Session extends ChangeNotifier {
     if (run('colours', args, true) != null) colouring.value = true;
   }
 
+  void startPicking(Clip c) {
+    selected = c.id;
+    _handsOff(null);
+    if (playing.value) togglePlay();
+    final t = playhead.value;
+    if (t < c.start || t >= c.end) seek(c.start);
+    choosing.value = c.id;
+  }
+
+  /// Removes the colour that is seen at [place], from the middle of the canvas.
+  void pickColour(Offset place) {
+    final args = {
+      'clip': choosing.value,
+      'at': playhead.value,
+      'place': [place.dx, place.dy],
+    };
+    choosing.value = null;
+    if (run('pick_colour', args, true) != null) colouring.value = true;
+  }
+
+  /// The clip directly before [c], which shares a cut with it.
+  Clip? before(Clip c) => tracks
+      .where((t) => !t.locked && t.clips.any((x) => x.id == c.id))
+      .expand((t) => t.clips)
+      .where((x) => x.end == c.start)
+      .firstOrNull;
+
   /// Makes a project of the best moments of [paths].
   void draft(
     String name,
@@ -1426,7 +1467,7 @@ class Session extends ChangeNotifier {
     final id = project?['id'], at = c.start;
     speaking.value = true;
     try {
-      final path = await speak(c.text!['text'], language);
+      final path = await speak(c.words, language);
       if (project?['id'] == id) import([path], at: at, keepSelection: true);
     } on FileSystemException catch (e) {
       say(e.message);

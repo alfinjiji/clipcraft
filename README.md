@@ -15,7 +15,8 @@ Flutter interface, Rust engine.
 
 - **Edit:** several tracks of video, photos, sound, text and stickers. Trim, split, snap,
   duplicate, freeze, reverse, speed curves, keyframes with a choice of easing or a curve you draw, undo, autosave.
-  Slip a clip to show another part of its file at the same moment.
+  Slip a clip to show another part of its file at the same moment, or move the cut between two clips
+  while the rest of the film stays.
   Select several clips to move, copy or delete them together, join them so that they stay
   together, and set markers. Copy only a
   clip's look, and replace a file while keeping its edits. Combine clips into one, to
@@ -29,7 +30,7 @@ Flutter interface, Rust engine.
 - **Picture:** crop, masks to move and turn or to draw by hand, 14 blend modes, 16 filters, 37 effects, 34 transitions, slow
   motion with the moments between frames worked out, perspective to lean a picture or pin its corners to a screen or sign,
   entrance, exit and continuous movement, with motion blur if you like. Round corners, an outline and a shadow for pictures,
-  cut-out people and stickers. Adjust light and colour, by itself or like another clip if you wish, with curves, looks from
+  cut-out people and stickers. Take out a green screen, or any colour you tap in the picture. Adjust light and colour, by itself or like another clip if you wish, with curves, looks from
   `.cube` files, or one colour by itself; sharpen, smooth skin, and fill empty edges with the
   blurred picture. Charts show brightness, levels and hues while you do. HDR video looks right beside ordinary video.
 - **Layers:** put a filter, effect, blur or colour change over the whole film or a part of the
@@ -41,9 +42,9 @@ Flutter interface, Rust engine.
   tall one. Make faces slimmer, eyes bigger, noses smaller, or add a smile. Add lipstick, blush
   and eye shadow in any colour, and whiten teeth. Make bodies slimmer, taller or
   stronger. Shaky footage can be steadied.
-- **Text:** 21 styles, fonts, letter and line spacing, two-colour fills, glow, text on an arc, text that types itself, comes word by word
+- **Text:** 21 styles, fonts, letter and line spacing, two-colour fills, glow, text on an arc, single words in another colour, text that types itself, comes word by word
   or lights up each word, letters that rise, fall or gather, stickers that move, colour emoji, captions written from speech, SRT and VTT files,
-  captions translated into 44 languages, reading aloud with the device's own voices.
+  other words for some in all captions at once, captions translated into 44 languages, reading aloud with the device's own voices.
 - **Music:** 8 tunes composed on the device to the length of your film, free to use anywhere.
 - **Sound:** only the voices or only the music of a song or film, voice-over with your text moving past to read out, several takes to choose from, clearer speech with one tap, 13 voice changers, music that lowers itself under speech, clips made
   equally loud, a loudness meter that warns of distortion, 27 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed, sound that
@@ -56,10 +57,11 @@ Flutter interface, Rust engine.
   a cover you choose, or several projects one after the other.
 - **Fast:** videos are decoded by the graphics chip or the phone's video hardware where that works, and otherwise
   without it. On a phone that gets hot or short of memory, the preview gets smaller; exports never do.
-- **Safe:** on Linux, each media file is opened by a small process of its own that can read this one file of yours,
-  and can neither write, go online nor start programs. A broken file, or a graphics driver that crashes while decoding, does not take the app down.
+- **Safe:** on Linux, Android and Macs, each media file is opened by a small process of its own that can read this one file of yours,
+  and can neither write, go online nor start programs. A broken file does not take the app down; on Linux, neither does
+  a graphics driver that crashes while decoding. On Android and Macs the app itself reads a video once the device's video hardware plays it.
 - **Your way:** menus in English, Hindi or Malayalam, and keyboard shortcuts you can change.
-- **Keep:** save a project with all its files as one `.clipcraft` file, as a backup or to go on
+- **Keep:** copy a project to try something else. Save a project with all its files as one `.clipcraft` file, as a backup or to go on
   with it on another device. Lines on the preview show what other apps cover.
 
 Captions can be written from speech in Chinese, Dutch, English, French, German, Indonesian, Italian,

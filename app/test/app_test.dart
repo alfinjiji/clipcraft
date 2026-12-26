@@ -1487,6 +1487,57 @@ void main() {
     expect(find.text('Export'), findsWidgets);
   });
 
+  testWidgets('a cut moves, a colour is picked, and words change', (t) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    final first = s.tracks.first.clips.first;
+    s.edit('split', {'clip': first.id, 'at': first.duration ~/ 2});
+    final next = s.tracks.first.clips[1];
+    s.selected = next.id;
+    await pump(t);
+    final cut = next.start, end = next.end;
+    await tapOn(t, find.text('Speed'));
+    await t.ensureVisible(find.text('+10'));
+    await tapOn(t, find.text('+10'));
+    expect(s.clip!.start, cut + 10 * s.frame);
+    expect((s.find(first.id)!.end, s.clip!.end), (s.clip!.start, end));
+
+    s.edit('props', {
+      'clip': next.id,
+      'patch': {'chroma': true},
+    });
+    s.startPicking(s.clip!);
+    s.pickColour(Offset.zero);
+    expect(s.choosing.value, isNull);
+    for (var i = 0; i < 100 && s.colouring.value; i++) {
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+      await pump(t);
+    }
+    expect(s.clip!.props['chroma_color'], isNot([0.0, 1.0, 0.0]));
+
+    s.edit('add_captions', {
+      'items': [
+        for (final (i, x) in ['one *two*', 'Two three'].indexed)
+          {'start': i * flicks, 'end': (i + 1) * flicks, 'text': x},
+      ],
+    });
+    final id = s.tracks
+        .firstWhere((x) => x.clips.any((c) => c.text != null))
+        .id;
+    s.edit('reword', {'track': id, 'find': 'two', 'with': '2'});
+    final lines = s.tracks.firstWhere((x) => x.id == id).clips;
+    expect([for (final c in lines) c.words], ['one *2*', '2 three']);
+    s.edit('style', {
+      'clip': lines.first.id,
+      'patch': {
+        'accent': [1.0, 0.0, 0.0, 1.0],
+      },
+    });
+    expect(s.find(lines.first.id)!.words, 'one 2');
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('a project reopens as it was and can be deleted', (t) async {
     await start(t, const Size(1440, 900));
     await tapOn(t, find.text('Start empty'));
@@ -1497,6 +1548,8 @@ void main() {
     await tapOn(t, find.text(name));
     expect(s.project.toString(), saved);
     await tapOn(t, tip('Back to projects'));
+    await tapOn(t, tip('Copy $name'));
+    expect(find.text('$name (copy)'), findsOneWidget);
     await tapOn(t, tip('Delete $name'));
     await tapOn(t, find.text('Delete project'));
     expect(find.text(name), findsNothing);

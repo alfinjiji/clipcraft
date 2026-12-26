@@ -182,6 +182,7 @@ jobs:
           hdiutil create -volname ClipCraft -srcfolder disk -format UDZO -ov "dist/clipcraft_${VERSION}_macos_arm64.dmg"
           # It must not need anything of the building computer.
           mkdir "$RUNNER_TEMP/away" && mv engine/target/ffmpeg-* "$RUNNER_TEMP/away/"
+          "disk/ClipCraft.app/Contents/Frameworks/clipcraft-reader" < /dev/null # Ends at once, if it can start.
           "disk/ClipCraft.app/Contents/MacOS/ClipCraft" > run.log 2>&1 &
           sleep 20
           screencapture -x screen.png || true

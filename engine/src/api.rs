@@ -25,6 +25,8 @@ enum Command {
     Close,
     /// Moves a project to the recently deleted ones.
     DeleteProject { id: String },
+    /// Makes a second project of one; answers with its id.
+    CopyProject { id: String, name: String },
     Deleted,
     Restore { id: String },
     /// Deletes a recently deleted project for good.
@@ -83,6 +85,9 @@ enum Command {
     /// Works out better colours for a clip, or those of another; answers with a `colours` event
     /// that has settings for a `props` edit.
     Colours { clip: String, #[serde(default)] like: Option<String> },
+    /// Removes the colour that is seen at a place of the canvas, from its middle, at `at`; answers
+    /// with a `colours` event, too.
+    PickColour { clip: String, at: Time, place: [f32; 2] },
     /// Takes something out of a clip's picture. Lines are painted on the canvas at `at`: places
     /// from its middle, and widths, in canvases. Added to what was painted before with `more`.
     TakeOut { clip: String, at: Time, strokes: Vec<Stroke>, #[serde(default)] moves: bool, #[serde(default)] more: bool },
@@ -457,6 +462,7 @@ impl Engine {
                 self.shelves.projects.hand_over(&id, &self.shelves.deleted)?;
                 Value::Null
             }
+            Command::CopyProject { id, name } => json!(self.shelves.projects.copy(&id, &name)?),
             Command::Deleted => json!(self.shelves.deleted.list()),
             Command::Restore { id } => {
                 self.shelves.deleted.hand_over(&id, &self.shelves.projects)?;
@@ -929,18 +935,26 @@ impl Engine {
                 });
                 Value::Null
             }
-            Command::Colours { clip, like } => {
+            Command::Colours { .. } | Command::PickColour { .. } => {
                 if inner.finding.is_some() {
                     return Err("wait for the current search to finish".into());
                 }
                 let p = inner.editor.as_ref().ok_or(none)?.project.clone();
+                let (clip, like, spot) = match c {
+                    Command::Colours { clip, like } => (clip, like, None),
+                    Command::PickColour { clip, at, place } => (clip, None, Some((at, place))),
+                    _ => unreachable!(),
+                };
                 let target = p.clip(&clip).ok_or("that clip no longer exists")?.clone();
                 let other = like.map(|id| p.clip(&id).cloned().ok_or("that clip no longer exists")).transpose()?;
                 let halt = Arc::new(AtomicBool::new(false));
                 inner.finding = Some(halt.clone());
                 let me = self.clone();
                 in_background(move || {
-                    let r = crate::tone::settings(&p, &target, other.as_ref(), &me.studies);
+                    let r = match spot {
+                        Some((at, place)) => crate::tone::pick(&p, &target, at, place, &me.studies).map(|c| json!({ "chroma": true, "chroma_color": c })),
+                        None => crate::tone::settings(&p, &target, other.as_ref(), &me.studies),
+                    };
                     let gone = halt.load(SeqCst) || me.open_project().is_none_or(|n| n.id != p.id);
                     me.inner.lock().unwrap().finding.take_if(|f| Arc::ptr_eq(f, &halt));
                     me.event(match r {
@@ -1175,7 +1189,7 @@ impl Engine {
                 for id in clips {
                     let c = p.clip(&id).ok_or("that clip no longer exists")?;
                     let Content::Text(style) = &c.content else { return Err("only text can be translated".into()) };
-                    lines.push((c.start, c.end(), style.text.clone(), id));
+                    lines.push((c.start, c.end(), style.marked().0, id));
                 }
                 lines.sort_by_key(|l| l.0);
                 let job = Arc::new(Transcript::default());

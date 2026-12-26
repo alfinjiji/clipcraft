@@ -7,7 +7,7 @@ LIBS="avutil swresample swscale avcodec avformat"
 PARTS=(--enable-shared --disable-static --enable-pic
   --disable-programs --disable-doc --disable-debug --disable-autodetect --enable-zlib
   --disable-network --disable-avdevice --disable-avfilter --disable-postproc
-  --disable-protocols --enable-protocol=file
+  --disable-protocols --enable-protocol=file,fd
   --disable-encoders --disable-muxers --enable-muxer=mp4,mov)
 
 mkdir -p "$WORK"
