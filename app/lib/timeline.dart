@@ -560,7 +560,10 @@ class _LanesPainter extends CustomPainter {
       final top = r.top - v.y;
       if (top > size.height || top + r.height < _ruler) continue;
       final faded =
-          r.track.hidden || (r.track.kind == 'audio' && r.track.muted);
+          r.track.hidden ||
+          (r.track.kind == 'audio' &&
+              (r.track.muted ||
+                  !r.track.solo && t.s.tracks.any((o) => o.solo)));
       if (faded) {
         canvas.saveLayer(
           Rect.fromLTWH(0, top, size.width, r.height),

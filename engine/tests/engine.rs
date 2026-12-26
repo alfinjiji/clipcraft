@@ -823,7 +823,8 @@ fn every_look_changes_the_picture() {
         check(seen, format!("loop {x}"));
     }
     type Tweak = (&'static str, fn(&mut Props));
-    let tweaks: [Tweak; 24] = [
+    let tweaks: [Tweak; 27] = [
+        ("round", |p| p.round = 1.0), ("outline", |p| { p.scale = 0.7; p.outline = 1.0 }), ("shade", |p| { p.scale = 0.7; p.shade = 1.0 }),
         ("tilt", |p| { p.tilt_x = 40.0; p.tilt_y = -15.0 }), ("pin", |p| p.pin = vec![[-0.9, -0.5], [0.6, -0.9], [0.8, 0.9], [-0.5, 0.6]]),
         ("brightness", |p| p.brightness = 0.4), ("contrast", |p| p.contrast = 0.6), ("saturation", |p| p.saturation = -0.8),
         ("temperature", |p| p.temperature = 0.7), ("tint", |p| p.tint = 0.7), ("highlights", |p| p.highlights = -0.8),
@@ -839,6 +840,19 @@ fn every_look_changes_the_picture() {
     ];
     for (name, f) in tweaks {
         check(differs(&draw(name.into(), &with(&|c| f(&mut c.props)), t1), &plain), format!("{name}"));
+    }
+    // Two pictures in every blend mode, each unlike all others.
+    let mut blended: Vec<(&str, Frame)> = vec![];
+    for x in BLENDS {
+        let mut p = base.clone();
+        let mut over = p.tracks[0].clips[1].clone();
+        (over.id, over.start, over.props.blend) = ("over".into(), 0, x.to_string());
+        p.tracks.push(Track { clips: vec![over], ..Track::new(TrackKind::Overlay) });
+        let f = draw(format!("blend {x}"), &p, t1);
+        for (y, g) in &blended {
+            check(differs(&f, g), format!("blend {x} is like {y}"));
+        }
+        blended.push((x, f));
     }
     for x in TRANSITIONS {
         let mut p = base.clone();
@@ -1787,6 +1801,85 @@ fn a_picture_is_pinned_and_people_stand_out() {
     // The face is as it was, and its colour did not run into the field beside it.
     assert!(close(pixel(&soft, 0.2, 0.42), pixel(&sharp, 0.2, 0.42), 6));
     assert!(close(pixel(&soft, 0.7, 0.42), pixel(&sharp, 0.7, 0.42), 6));
+}
+
+#[test]
+fn pictures_get_round_corners_lines_shadows_and_blur_when_they_move() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "p", "width": 640, "height": 360, "fps": 30 }));
+    let a = app.import(&["green.mp4"]);
+    app.edit(json!({ "color": [1, 1, 1] }), "background");
+    let id = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].clone();
+    let mut pool = FramePool::new((640, 360));
+    let mut r = Renderer::new().unwrap();
+    let mut see = |name: &str, patch: Value| {
+        let s = app.edit(json!({ "clip": id, "patch": patch }), "props");
+        let (f, e) = r.render(&project(&s), FLICKS, (640, 360), &mut pool, 0).unwrap();
+        assert!(e.is_empty(), "{e:?}");
+        save_sheet(name, &f);
+        f
+    };
+    // Half the size: from 0.25 to 0.75 both ways, 90 pixels to each side of the middle at most.
+    const WHITE: [i32; 3] = [255; 3];
+    let f = see("round", json!({ "scale": 0.5, "round": 1.0 }));
+    assert!(close(pixel(&f, 0.26, 0.27), WHITE, 3) && close(pixel(&f, 0.26, 0.5), GREEN, 14) && close(pixel(&f, 0.5, 0.26), GREEN, 14));
+    let far = ((pixel(&f, 0.25 + 0.0412 + 0.006, 0.25 + 0.0732 + 0.01)), pixel(&f, 0.25 + 0.0412 - 0.006, 0.25 + 0.0732 - 0.01));
+    assert!(close(far.0, GREEN, 14) && close(far.1, WHITE, 3), "{far:?}");
+    // 0.5 of 14.4 pixels.
+    let f = see("outline", json!({ "round": 0.0, "outline": 0.5, "outline_color": [1, 0, 0] }));
+    let across = |f: &Frame, px: f32| pixel(f, (px + 0.5) / 640.0, 0.5);
+    assert!(close(across(&f, 155.0), [255, 0, 0], 3) && close(across(&f, 150.0), WHITE, 3) && close(across(&f, 162.0), GREEN, 14), "{:?}", across(&f, 155.0));
+    // The line does not shine through a picture that lets light through.
+    let f = see("outline half", json!({ "opacity": 0.5 }));
+    assert!(close(across(&f, 320.0), GREEN.map(|v| (v + 255) / 2), 10), "{:?}", across(&f, 320.0));
+    let f = see("shade", json!({ "opacity": 1.0, "outline": 0.0, "shade": 1.0 }));
+    let (below, above) = (pixel(&f, 0.5, 0.765), pixel(&f, 0.5, 0.235));
+    assert!(below[0] < 185 && below[0] == below[2] && above[0] > below[0] + 20 && close(pixel(&f, 0.5, 0.5), GREEN, 14), "{below:?} {above:?}");
+
+    // 0.4 of the width in a second: 8.5 pixels a frame. Sharp edges become ramps of that length.
+    app.edit(json!({ "clip": id, "patch": { "shade": 0 } }), "props");
+    app.edit(json!({ "clip": id, "keys": { "x": [{ "t": 0, "v": -0.2, "ease": "steady" }, { "t": 2 * FLICKS, "v": 0.6 }] } }), "set_keys");
+    let ramp = |f: &Frame| (150..620).filter(|x| { let r = across(f, *x as f32)[0]; r > 45 && r < 240 }).count();
+    let sharp = see("moving", json!({ "motion_blur": 0 }));
+    let soft = see("smeared", json!({ "motion_blur": 1 }));
+    assert!(ramp(&sharp) <= 4 && (12..=20).contains(&ramp(&soft)), "{} {}", ramp(&sharp), ramp(&soft));
+    // What stands still stays as it is, to the last bit.
+    app.edit(json!({ "clip": id, "prop": "x" }), "clear_keys");
+    assert!(see("still", json!({ "motion_blur": 0 })).data == see("still too", json!({ "motion_blur": 1 })).data);
+}
+
+#[test]
+fn exports_can_leave_out_the_background() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "p", "width": 640, "height": 360, "fps": 30 }));
+    let a = app.import(&["green.mp4"]);
+    app.edit(json!({ "color": [1, 0, 0] }), "background");
+    app.edit(json!({ "amount": 1.0 }), "backdrop");
+    let id = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].clone();
+    app.edit(json!({ "clip": id, "patch": { "scale": 0.5, "opacity": 0.5 } }), "props");
+    let see = |f: &Path| {
+        let o = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(f).args(["-frames:v", "1", "-vf", "scale=in_color_matrix=bt709,format=rgba", "-f", "rawvideo", "-"]).output().unwrap();
+        assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
+        o.stdout
+    };
+    let at = |d: &[u8], x: usize, y: usize, w: usize| <[u8; 4]>::try_from(&d[(y * w + x) * 4..][..4]).unwrap();
+    for codec in ["picture", "clear"] {
+        if codec == "clear" && app.call(json!({ "cmd": "options" }))["clear"] != true {
+            continue;
+        }
+        let to = app.1.join(if codec == "clear" { "a.mov" } else { "a.png" });
+        app.call(json!({ "cmd": "export", "settings": { "path": to, "short": 360, "fps": 30, "quality": "best", "codec": codec, "clear": true, "part": [0, FLICKS / 2] } }));
+        app.wait("exported", 1);
+        let d = see(&to);
+        assert_eq!(at(&d, 40, 180, 640)[3], 0, "{codec}");
+        let c = at(&d, 320, 180, 640);
+        assert!(c[3].abs_diff(128) < 3 && close([c[0] as i32, c[1] as i32, c[2] as i32], GREEN, 16), "{codec} {c:?}");
+        if codec == "clear" {
+            let v = ffprobe(&to, "stream=codec_name,pix_fmt,nb_read_frames", "v:0");
+            assert!(v.contains("prores") && v.contains("yuva444p") && v.contains("nb_read_frames=15"), "{v}");
+            assert!(ffprobe(&to, "stream=codec_name", "a:0").contains("aac"));
+        }
+    }
 }
 
 #[test]

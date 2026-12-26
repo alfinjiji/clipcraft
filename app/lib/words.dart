@@ -116,6 +116,9 @@ Moves by itself in chats and pages. No sound, few colours, at most a minute.|च
 Sound|आवाज़|ശബ്ദം
 Only the sound, as AAC.|सिर्फ़ आवाज़, AAC में।|ശബ്ദം മാത്രം, AAC ആയി.
 Picture|तस्वीर|ചിത്രം
+Transparent|पारदर्शी|സുതാര്യം
+A MOV with ProRes 4444 that has no background, to lay over other videos in any editor. Very large files.|बिना पृष्ठभूमि वाला ProRes 4444 का MOV, जिसे किसी भी एडिटर में दूसरे वीडियो पर रखा जा सकता है। फ़ाइलें बहुत बड़ी।|പശ്ചാത്തലമില്ലാത്ത ProRes 4444 MOV, ഏത് എഡിറ്ററിലും മറ്റ് വീഡിയോകൾക്കു മുകളിൽ വയ്ക്കാം. വളരെ വലിയ ഫയലുകൾ.
+Leave out the background|पृष्ठभूमि न रखें|പശ്ചാത്തലം ഒഴിവാക്കുക
 What is at the playhead now, as a PNG.|अभी जो दिख रहा है, PNG के रूप में।|ഇപ്പോൾ കാണുന്നത്, PNG ആയി.
 Close|बंद करें|അടയ്ക്കുക
 Export several|कई एक्सपोर्ट करें|പലതും എക്സ്പോർട്ട് ചെയ്യുക
@@ -409,6 +412,8 @@ Opacity|अपारदर्शिता|അതാര്യത
 Blend|मिश्रण|ബ്ലെൻഡ്
 Change what is inside|अंदर की चीज़ें बदलें|അകത്തുള്ളത് മാറ്റുക
 Take it apart|इसे अलग-अलग करें|ഇത് വേർതിരിക്കുക
+Round corners|गोल कोने|ഉരുണ്ട കോണുകൾ
+Motion blur|गति का धुंधलापन|ചലന മങ്ങൽ
 Fit frame|फ़्रेम में पूरा दिखाएँ|ഫ്രെയിമിൽ ഒതുക്കുക
 Fill frame|फ़्रेम भरें|ഫ്രെയിം നിറയ്ക്കുക
 Looking for the person…|व्यक्ति खोजा जा रहा है…|ആളെ തിരയുന്നു…
@@ -461,6 +466,8 @@ Range|दायरा|പരിധി
 Studying the picture… #%|तस्वीर समझी जा रही है… #%|ചിത്രം പഠിക്കുന്നു… #%
 Preparing the sound…|आवाज़ तैयार हो रही है…|ശബ്ദം തയ്യാറാക്കുന്നു…
 Volume|आवाज़ का स्तर|ശബ്ദനില
+Left or right|बाएँ या दाएँ|ഇടത് അല്ലെങ്കിൽ വലത്
+Hear only this track|सिर्फ़ यह ट्रैक सुनें|ഈ ട്രാക്ക് മാത്രം കേൾക്കുക
 Fade in|धीरे से शुरू|മെല്ലെ തുടങ്ങുക
 Fade out|धीरे से बंद|മെല്ലെ അവസാനിപ്പിക്കുക
 Equaliser|इक्वलाइज़र|ഇക്വലൈസർ
@@ -497,6 +504,7 @@ Steady|एक समान|ഒരേപോലെ
 Curve|कर्व|കർവ്
 Drag the points. Tap an empty place to add one.|बिंदु खींचें। नया जोड़ने के लिए खाली जगह पर टैप करें।|ബിന്ദുക്കൾ വലിക്കുക. പുതിയത് ചേർക്കാൻ ഒഴിഞ്ഞിടത്ത് ടാപ്പ് ചെയ്യുക.
 Speed|गति|വേഗം
+Begins in the file at|फ़ाइल में शुरुआत|ഫയലിൽ തുടങ്ങുന്നത്
 Play forwards|सीधा चलाएँ|മുന്നോട്ട് പ്ലേ ചെയ്യുക
 Play in reverse|उल्टा चलाएँ|പിന്നോട്ട് പ്ലേ ചെയ്യുക
 Smooth slow motion|सहज स्लो मोशन|സുഗമമായ സ്ലോ മോഷൻ
@@ -625,6 +633,11 @@ Multiply|गुणा|മൾട്ടിപ്ലൈ
 Darken|गहरा करें|ഇരുണ്ടതാക്കുക
 Lighten|हल्का करें|തെളിച്ചമാക്കുക
 Difference|अंतर|വ്യത്യാസം
+Soft light|हल्की रोशनी|മൃദുവായ വെളിച്ചം
+Hard light|तेज़ रोशनी|കടുത്ത വെളിച്ചം
+Dodge|डॉज|ഡോഡ്ജ്
+Exclusion|अपवर्जन|ഒഴിവാക്കൽ
+Subtract|घटाना|കുറയ്ക്കൽ
 Circle|वृत्त|വൃത്തം
 Rectangle|आयत|ദീർഘചതുരം
 Square|वर्ग|ചതുരം

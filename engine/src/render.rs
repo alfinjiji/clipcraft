@@ -315,6 +315,9 @@ pub struct Painter {
     behind: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
     comp: wgpu::RenderPipeline,
+    /// Lines around pictures and their shadows, and movement while the shutter is open.
+    dress: wgpu::RenderPipeline,
+    smear: wgpu::RenderPipeline,
     /// Turns the finished picture into HLG; only in HDR.
     /// Turns light into what leaves the renderer, when there is light brighter than white.
     last: Option<wgpu::RenderPipeline>,
@@ -333,6 +336,10 @@ pub struct Painter {
     tick: u64,
     max_side: u32,
     pub bounds: Vec<Bounds>,
+    /// Between a clip as it is and with what goes around it.
+    extra: Vec<wgpu::TextureView>,
+    /// Leaves out the background, so that what is behind the clips can be seen through.
+    pub clear: bool,
 }
 
 struct Draw<'a> {
@@ -528,6 +535,8 @@ impl Renderer {
             behind: pipe("fs_behind", &layout_layer),
             blur: pipe("fs_blur", &layout2),
             comp: pipe("fs_comp", &layout4),
+            dress: pipe("fs_dress", &layout4),
+            smear: pipe("fs_smear", &layout2),
             last: deep.then(|| pipe(if screen { "fs_dim" } else { "fs_hlg" }, &layout2)),
             screen: screen || !deep,
             adapter: format!("{} ({:?})", info.name, info.backend),
@@ -540,6 +549,8 @@ impl Renderer {
             inner: vec![],
             output: vec![],
             soft: vec![],
+            extra: vec![],
+            clear: false,
             out: None,
             size: (0, 0),
             tick: 0,
@@ -567,6 +578,7 @@ impl Painter {
                 .collect();
             self.inner.clear();
             self.soft.clear();
+            self.extra.clear();
             self.targets = self.output.iter().map(|t| t.create_view(&Default::default())).collect();
             let row = (w * if self.last.is_some() { 8 } else { 4 }).next_multiple_of(256);
             let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -722,6 +734,7 @@ impl Painter {
                 (Some(i), w, h)
             }
         };
+        let frame = p.frame();
         let p = &d.props;
         let blur = p.blur * w.min(h) * 0.12;
         let soften = |s: &Self, enc: &mut wgpu::CommandEncoder, from: usize, by: usize, to: usize| {
@@ -821,7 +834,11 @@ impl Painter {
                 None => [[0.0; 4]; 3],
             },
             behind: d.gone.as_ref().map_or([[0.0; 4]; 3], |g| g.places),
-            rows: d.body.rows,
+            rows: {
+                let [was, mut to] = d.body.rows;
+                to[3] = p.round;
+                [was, to]
+            },
         };
         let gone = match &d.gone {
             Some(g) => Some([
@@ -844,11 +861,80 @@ impl Painter {
             self.pass_to(enc, &self.blur, &self.soft[0], bytemuck::bytes_of(&[0.0, k, 0.0, 0.0]), &[(2, &self.soft[1])]);
             tex[9].1 = &self.soft[0];
         }
-        self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &tex);
-        if blur > 0.3 && !under {
-            soften(self, enc, target, 4, target);
+        let dressed = (p.outline > 0.0 || p.shade > 0.0) && !under && !d.behind;
+        let way = if p.motion_blur > 0.0 && !under && !d.behind { self.way(p, d.clip, t, frame, (bw, bh)) } else { None };
+        if !dressed && way.is_none() {
+            self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &tex);
+            if blur > 0.3 && !under {
+                soften(self, enc, target, 4, target);
+            }
+            return Ok(());
+        }
+        if self.extra.is_empty() {
+            // Shadows are so soft that a quarter of the size is enough.
+            let small = (self.size.0.div_ceil(4), self.size.1.div_ceil(4));
+            self.extra = [self.size, self.size, small, small].map(|s| self.texture(s.0, s.1, self.last.is_some(), wgpu::TextureUsages::RENDER_ATTACHMENT).create_view(&Default::default())).into();
+        }
+        let (mut now, scratch, to) = (&self.extra[0], &self.targets[4], &self.targets[target]);
+        let blurred = |enc: &mut wgpu::CommandEncoder, from: &wgpu::TextureView, by: &wgpu::TextureView, into: &wgpu::TextureView, reach: f32| {
+            let k = reach / 16.0;
+            self.pass_to(enc, &self.blur, by, bytemuck::bytes_of(&[k / w, 0.0, 0.0, 0.0]), &[(2, from)]);
+            self.pass_to(enc, &self.blur, into, bytemuck::bytes_of(&[0.0, k / h, 0.0, 0.0]), &[(2, by)]);
+        };
+        self.pass_to(enc, &self.layer, now, bytemuck::bytes_of(&u), &tex);
+        if blur > 0.3 {
+            blurred(enc, now, scratch, now, blur);
+        }
+        if dressed {
+            let into = if way.is_some() { &self.extra[1] } else { to };
+            let unit = w.min(h);
+            if p.shade > 0.0 {
+                blurred(enc, now, &self.extra[2], &self.extra[3], unit * (0.02 + 0.04 * p.shade));
+            }
+            let [r, g, b] = p.outline_color;
+            let away = unit * 0.012 * p.shade;
+            let how = [[p.outline * unit * 0.04, p.shade * 0.75, away, away], [r, g, b, w], [h, 0.0, 0.0, 0.0]];
+            // Nothing is drawn further from the picture than this.
+            let m = crate::plane::forward(p, half);
+            let corners: Option<Vec<_>> = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)].iter().map(|c| crate::plane::put(&m, *c)).collect();
+            let area = corners.map(|c| {
+                let reach = blur + how[0][0] + if p.shade > 0.0 { unit * (0.02 + 0.04 * p.shade) + away } else { 0.0 } + 2.0;
+                let side = |v: fn(&(f64, f64)) -> f64, at: f32, most: u32| {
+                    let (lo, hi) = c.iter().map(v).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+                    let lo = ((at + lo as f32 - reach).floor().max(0.0) as u32).min(most);
+                    (lo, ((at + hi as f32 + reach).ceil().max(0.0) as u32).min(most).saturating_sub(lo))
+                };
+                let ((x, w), (y, h)) = (side(|c| c.0, cx, self.size.0), side(|c| c.1, cy, self.size.1));
+                [x, y, w, h]
+            });
+            self.pass_in(enc, &self.dress, into, bytemuck::bytes_of(&how), &[(2, now), (3, &self.extra[3]), (4, &self.extra[3])], area);
+            now = into;
+        }
+        if let Some(way) = way {
+            self.pass_to(enc, &self.smear, to, bytemuck::bytes_of(&way), &[(2, now)]);
         }
         Ok(())
+    }
+
+    /// Where what is at each pixel is halfway through the exposure and at its end, unless nothing
+    /// moves. It ends before the next frame: a jump there is not a movement.
+    fn way(&self, now: &Props, clip: &Clip, t: Time, frame: Time, (bw, bh): (f32, f32)) -> Option<[[f32; 4]; 6]> {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        fn put<'a>(p: &'a Props, (bw, bh, w, h): (f32, f32, f32, f32)) -> (&'a Props, (f32, f32), (f32, f32)) {
+            (p, ((bw * p.scale / 2.0).max(0.5), (bh * p.scale / 2.0).max(0.5)), (w * (0.5 + p.x), h * (0.5 + p.y)))
+        }
+        let size = (bw, bh, w, h);
+        let later = |part: f64| {
+            let then = animated(clip, t + (frame as f64 * 0.98 * part * now.motion_blur as f64) as Time);
+            crate::plane::moved(put(now, size), put(&then, size))
+        };
+        let (half, end) = (later(0.5)?, later(1.0)?);
+        let still = [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)].iter().all(|c| {
+            let c = (c.0 as f64, c.1 as f64);
+            [&half, &end].iter().all(|m| crate::plane::put(m, c).is_some_and(|q| (q.0 - c.0).abs() + (q.1 - c.1).abs() < 0.3))
+        });
+        let column = |m: &crate::plane::Matrix, c: usize| [m[0][c] as f32, m[1][c] as f32, m[2][c] as f32, [w, h, 0.0][c]];
+        (!still).then(|| std::array::from_fn(|i| column(if i < 3 { &half } else { &end }, i % 3)))
     }
 
     fn pass(&self, enc: &mut wgpu::CommandEncoder, pipe: &wgpu::RenderPipeline, target: usize, uniform: &[u8], tex: &[(u32, &wgpu::TextureView)]) {
@@ -856,6 +942,12 @@ impl Painter {
     }
 
     fn pass_to(&self, enc: &mut wgpu::CommandEncoder, pipe: &wgpu::RenderPipeline, target: &wgpu::TextureView, uniform: &[u8], tex: &[(u32, &wgpu::TextureView)]) {
+        self.pass_in(enc, pipe, target, uniform, tex, None);
+    }
+
+    /// Only within `area`: left, top, width and height in pixels. The rest is left empty.
+    #[allow(clippy::too_many_arguments)]
+    fn pass_in(&self, enc: &mut wgpu::CommandEncoder, pipe: &wgpu::RenderPipeline, target: &wgpu::TextureView, uniform: &[u8], tex: &[(u32, &wgpu::TextureView)], area: Option<[u32; 4]>) {
         let buf = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: None,
             contents: uniform,
@@ -880,6 +972,12 @@ impl Painter {
         let mut rp = Self::begin(enc, target, wgpu::Color::TRANSPARENT);
         rp.set_pipeline(pipe);
         rp.set_bind_group(0, &group, &[]);
+        if let Some([x, y, w, h]) = area {
+            if w == 0 || h == 0 {
+                return;
+            }
+            rp.set_scissor_rect(x, y, w, h);
+        }
         rp.draw(0..3, 0..1);
     }
 
@@ -941,7 +1039,7 @@ impl Painter {
         let mut acc = 0;
         let mut layers = vec![];
         for (mut incoming, mut outgoing, transition, backdrop) in plan {
-            if backdrop && let Some(b) = incoming.backdrop(p.backdrop, self.size) {
+            if backdrop && !self.clear && let Some(b) = incoming.backdrop(p.backdrop, self.size) {
                 let old = outgoing.as_mut().and_then(|o| o.backdrop(p.backdrop, self.size));
                 let mix = old.is_some().then(|| ("dissolve", transition.map_or(1.0, |t| t.1)));
                 layers.push((b, old, mix));
@@ -1004,8 +1102,9 @@ impl Painter {
         let plan = self.plan(p, &p.tracks, t, pool, step);
         let _turn = Turn::take(self.software);
         let mut enc = self.device.create_command_encoder(&Default::default());
-        let bg = p.background;
-        drop(Self::begin(&mut enc, &self.targets[0], wgpu::Color { r: bg[0] as f64, g: bg[1] as f64, b: bg[2] as f64, a: 1.0 }));
+        let [r, g, b] = p.background.map(f64::from);
+        let behind = if self.clear { wgpu::Color::TRANSPARENT } else { wgpu::Color { r, g, b, a: 1.0 } };
+        drop(Self::begin(&mut enc, &self.targets[0], behind));
         let mut acc = self.compose(&mut enc, p, plan, t, &mut errors);
         if let Some(last) = &self.last {
             self.pass(&mut enc, last, 1 - acc, &[0; 16], &[(2, &self.targets[acc])]);

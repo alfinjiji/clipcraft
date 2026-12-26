@@ -54,6 +54,9 @@ class _ExportViewState extends State<ExportView> {
   String quality = 'balanced', codec = 'h264';
   double megabits = 12;
 
+  /// Whether a picture leaves out the background.
+  bool clear = false;
+
   /// The part to export, or null for the whole film.
   RangeValues? part;
 
@@ -69,6 +72,11 @@ class _ExportViewState extends State<ExportView> {
       'mp4',
       'HEVC in ten bits that keeps the bright light of HDR videos. For HDR screens; not every device can make or show it.',
     ),
+    'clear': (
+      'Transparent',
+      'mov',
+      'A MOV with ProRes 4444 that has no background, to lay over other videos in any editor. Very large files.',
+    ),
     'gif': (
       'GIF',
       'gif',
@@ -78,7 +86,7 @@ class _ExportViewState extends State<ExportView> {
     'picture': ('Picture', 'png', 'What is at the playhead now, as a PNG.'),
   };
 
-  bool get _moves => const {'h264', 'hevc', 'hdr'}.contains(codec);
+  bool get _moves => const {'h264', 'hevc', 'hdr', 'clear'}.contains(codec);
 
   @override
   void initState() {
@@ -121,7 +129,8 @@ class _ExportViewState extends State<ExportView> {
       'at': widget.s.playhead.value,
       'quality': quality,
       'codec': codec,
-      if (quality == 'own' && _moves) 'megabits': megabits,
+      'clear': clear,
+      if (quality == 'own' && _moves && codec != 'clear') 'megabits': megabits,
       if (part case final r? when codec != 'picture')
         'part': [timeOf(r.start), timeOf(r.end)],
     };
@@ -214,7 +223,8 @@ class _ExportViewState extends State<ExportView> {
         Seg(
           {
             for (final e in _formats.entries)
-              if ((e.key != 'hdr' || widget.s.options['hdr'] == true) &&
+              if ((!const {'hdr', 'clear'}.contains(e.key) ||
+                      widget.s.options[e.key] == true) &&
                   (e.key != 'picture' || widget.several.isEmpty))
                 e.key: e.value.$1,
           },
@@ -262,7 +272,16 @@ class _ExportViewState extends State<ExportView> {
             (v) => setState(() => fps = v),
           ),
         ),
-      if (_moves || codec == 'gif')
+      if (codec == 'picture')
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: toggle(
+            'Leave out the background',
+            clear,
+            (v) => setState(() => clear = v),
+          ),
+        ),
+      if (_moves && codec != 'clear' || codec == 'gif')
         row(
           'Quality',
           Seg(
@@ -276,7 +295,7 @@ class _ExportViewState extends State<ExportView> {
             (v) => setState(() => quality = v),
           ),
         ),
-      if (_moves && quality == 'own')
+      if (_moves && codec != 'clear' && quality == 'own')
         Padding(
           padding: const EdgeInsets.only(bottom: 14),
           child: Dial(

@@ -61,6 +61,9 @@ extension type Track(Map<String, dynamic> j) {
   String get id => j['id'];
   String get kind => j['kind'];
   bool get muted => j['muted'];
+
+  /// While any track has this, only those that have it are heard.
+  bool get solo => j['solo'] == true;
   bool get hidden => j['hidden'];
   bool get locked => j['locked'];
   List<Clip> get clips => (j['clips'] as List).cast<Clip>();
@@ -156,6 +159,9 @@ extension type Clip(Map<String, dynamic> j) {
     final offset = m['reversed'] == true ? _offset(duration) - played : played;
     return (m['source_in'] as int) + offset.round();
   }
+
+  /// How much of its file the clip plays.
+  int get used => _offset(duration).round();
 
   double _offset(int rel) {
     final c = media!['curve'] as List? ?? const [];

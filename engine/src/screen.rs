@@ -377,7 +377,7 @@ fn write(to: &Path, from: &mut dyn Source, sound: bool, state: &State) -> Res<()
     let k = (3840.0 / p.width.max(p.height) as f64).min(2160.0 / p.width.min(p.height) as f64).min(1.0);
     let side = |v: u32| (((v as f64 * k / 2.0).round() as u32) * 2).max(128);
     let (size, seen) = ((side(p.width), side(p.height)), (p.width, p.height));
-    let settings = Settings { short: size.0.min(size.1), fps: FPS, quality: "best".into(), codec: "h264".into(), path: to.to_path_buf(), at: 0, part: None, megabits: None };
+    let settings = Settings { short: size.0.min(size.1), fps: FPS, quality: "best".into(), codec: "h264".into(), path: to.to_path_buf(), at: 0, part: None, megabits: None, clear: false };
     let mut out = ff::format::output_as(to, "mp4").map_err(err("cannot save the recording"))?;
     let global = out.format().flags().contains(ff::format::flag::Flags::GLOBAL_HEADER);
     let VideoOut { enc: mut video, pixels, .. } = export::open_video(&settings, size, global)?;

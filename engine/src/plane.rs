@@ -71,6 +71,18 @@ pub fn forward(p: &Props, half: (f32, f32)) -> Matrix {
     times(&[[cos, -sin, 0.0], [sin, cos, 0.0], [0.0, 0.0, 1.0]], &m)
 }
 
+/// Where on a canvas what is at a pixel now, with `now`, is with `then`: the same picture elsewhere.
+/// Each is its place, size and turn, half its size and the pixel its centre is on.
+pub fn moved(now: (&Props, (f32, f32), (f32, f32)), then: (&Props, (f32, f32), (f32, f32))) -> Option<Matrix> {
+    let on = |(p, half, at): (&Props, (f32, f32), (f32, f32))| {
+        times(&[[1.0, 0.0, at.0 as f64], [0.0, 1.0, at.1 as f64], [0.0, 0.0, 1.0]], &forward(p, half))
+    };
+    let m = times(&on(now), &inverse(&on(then))?);
+    // The same place in all three, whatever they are multiplied by.
+    let k = m[2][2];
+    (k.abs() > 1e-9).then(|| m.map(|r| r.map(|v| v / k)))
+}
+
 /// From pixels to places in the picture, 0 to 1. The third number is above 0 in front.
 pub fn back(p: &Props, half: (f32, f32)) -> Option<Matrix> {
     inverse(&forward(p, half)).map(|m| times(&[[0.5, 0.0, 0.5], [0.0, 0.5, 0.5], [0.0, 0.0, 1.0]], &m))
