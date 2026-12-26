@@ -77,6 +77,15 @@ enum Command {
     /// Finds out by their sound how several videos of one moment lie to each other; answers
     /// with an `aligned` event that has everything the `cameras` edit wants.
     LineUp { clips: Vec<String> },
+    /// Works out better colours for a clip, or those of another; answers with a `colours` event
+    /// that has settings for a `props` edit.
+    Colours { clip: String, #[serde(default)] like: Option<String> },
+    /// Takes something out of a clip's picture. Lines are painted on the canvas at `at`: places
+    /// from its middle, and widths, in canvases. Added to what was painted before with `more`.
+    TakeOut { clip: String, at: Time, strokes: Vec<Stroke>, #[serde(default)] moves: bool, #[serde(default)] more: bool },
+    /// Makes a project of the best moments of some files, to a tune from a file or one composed
+    /// here; answers with a `made` event.
+    Draft { name: String, width: u32, height: u32, fps: u32, paths: Vec<String>, #[serde(default)] tune: Option<String>, #[serde(default)] music: Option<String>, length: Time },
     StopFinding,
     /// Plays a sound file of the project, a sound effect or music, on its own.
     TryOut { #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String>, #[serde(default)] music: Option<String> },
@@ -873,6 +882,80 @@ impl Engine {
                 });
                 Value::Null
             }
+            Command::Colours { clip, like } => {
+                if inner.finding.is_some() {
+                    return Err("wait for the current search to finish".into());
+                }
+                let p = inner.editor.as_ref().ok_or(none)?.project.clone();
+                let target = p.clip(&clip).ok_or("that clip no longer exists")?.clone();
+                let other = like.map(|id| p.clip(&id).cloned().ok_or("that clip no longer exists")).transpose()?;
+                let halt = Arc::new(AtomicBool::new(false));
+                inner.finding = Some(halt.clone());
+                let me = self.clone();
+                in_background(move || {
+                    let r = crate::tone::settings(&p, &target, other.as_ref(), &me.studies);
+                    let gone = halt.load(SeqCst) || me.open_project().is_none_or(|n| n.id != p.id);
+                    me.inner.lock().unwrap().finding.take_if(|f| Arc::ptr_eq(f, &halt));
+                    me.event(match r {
+                        _ if gone => json!({ "type": "colours", "clip": clip }),
+                        Ok(v) => json!({ "type": "colours", "clip": clip, "props": v }),
+                        Err(e) => json!({ "type": "colours", "clip": clip, "error": e }),
+                    });
+                });
+                Value::Null
+            }
+            Command::TakeOut { clip, at, strokes, moves, more } => {
+                let ed = inner.editor.as_mut().ok_or(none)?;
+                let p = ed.project.clone();
+                let c = p.clip(&clip).ok_or("that clip no longer exists")?;
+                if !matches!(c.content, Content::Media { .. }) {
+                    return Err("choose a video or photo".into());
+                }
+                let k = crate::follow::picture_scale(&p, c, at, &self.studies).ok_or("choose a video or photo")?;
+                let mut erase = if more { c.props.erase.clone() } else { vec![] };
+                for s in strokes {
+                    let points = crate::follow::into_picture(&p, c, at, &s.points, &self.studies).ok_or("choose a video or photo")?;
+                    let points: Vec<[f32; 2]> = points.into_iter().map(|p| p.map(|v| v.clamp(-1.2, 1.2))).collect();
+                    erase.push(Stroke { size: (s.size * k).clamp(0.002, 1.0), points });
+                }
+                let whole = match &c.content {
+                    Content::Media { asset, .. } => p.assets.get(asset).map_or(0, |a| a.duration),
+                    _ => 0,
+                };
+                // Lines painted later belong to the moment the first ones were painted at.
+                let first = if more && !c.props.erase.is_empty() { c.props.erase_at } else { c.shown_time(at, p.frame(), whole) };
+                let patch = json!({ "erase": erase, "erase_at": first, "erase_moves": moves });
+                let select = ed.apply(Edit::Props { clip, patch }, "")?;
+                self.changed(ed);
+                Self::state(ed, select)
+            }
+            Command::Draft { name, width, height, fps, paths, tune, music, length } => {
+                if inner.packing.is_some() || inner.editor.is_some() {
+                    return Err("close the project first".into());
+                }
+                if paths.is_empty() || paths.len() > crate::draft::FILES {
+                    return Err(format!("choose 1 to {} videos or photos", crate::draft::FILES));
+                }
+                if music.as_ref().is_some_and(|m| !crate::music::names().contains(&m.as_str())) {
+                    return Err("unknown music".into());
+                }
+                let p = Project::new(&name, width, height, fps);
+                p.validate()?;
+                let halt = Arc::new(AtomicBool::new(false));
+                inner.packing = Some((halt.clone(), 0.0));
+                let me = self.clone();
+                let here = self.working.clone();
+                in_background(move || {
+                    let _here = here;
+                    let r = me.draft(p, &paths, tune, music, length.clamp(5 * FLICKS, 600 * FLICKS), &halt);
+                    me.inner.lock().unwrap().packing = None;
+                    me.event(match r {
+                        Ok(id) => json!({ "type": "made", "project": id }),
+                        Err(e) => json!({ "type": "made", "cancelled": e == export::CANCELLED, "error": e }),
+                    });
+                });
+                Value::Null
+            }
             Command::StopFinding => {
                 if let Some(f) = &inner.finding {
                     f.store(true, SeqCst);
@@ -1230,7 +1313,7 @@ impl Engine {
                 let (speech, more) = crate::speech::languages(&self.data.join("speech"));
                 json!({
                     "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
-                    "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "voices": VOICES, "keeps": if crate::split::available() { KEEPS } else { &[] }, "music": crate::music::names(), "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
+                    "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "moving": MOVING, "erase": crate::erase::fills(),  "loops": LOOPS, "voices": VOICES, "keeps": if crate::split::available() { KEEPS } else { &[] }, "music": crate::music::names(), "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
                     "speech": speech, "more_speech": more, "translations": crate::translate::LANGUAGES,
                     "files": crate::speech::EXTRA.iter().map(|e| json!({
                         "name": e.name, "file": e.file, "languages": e.languages, "size": e.size,
@@ -1240,6 +1323,54 @@ impl Engine {
                 })
             }
         })
+    }
+
+    fn draft(&self, p: Project, paths: &[String], tune: Option<String>, music: Option<String>, length: Time, halt: &AtomicBool) -> Result<String, String> {
+        let stop = || halt.load(SeqCst);
+        let check = || if stop() { Err(export::CANCELLED.to_string()) } else { Ok(()) };
+        let progress = |x: f32| {
+            if let Some(p) = &mut self.inner.lock().unwrap().packing {
+                p.1 = x;
+            }
+        };
+        let tune = match (tune, music) {
+            (Some(path), _) => Some((media::probe(&path)?, None)),
+            (_, Some(name)) => {
+                let title = format!("{}{}", name[..1].to_uppercase(), &name[1..]);
+                let samples = crate::music::make(&name, (seconds(length) + 2.0) as f32);
+                let dir = self.data.join("media").join(new_id());
+                let path = dir.join(format!("{title}.wav"));
+                std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, crate::fx::wav(&samples))).map_err(|e| format!("cannot save the music: {e}"))?;
+                Some((Asset { name: title, ..media::probe(&path.to_string_lossy())? }, Some(media::Pcm::made(samples))))
+            }
+            _ => None,
+        };
+        let tune = match tune {
+            Some((a, _)) if !a.has_audio => return Err(format!("\"{}\" has no sound", a.name)),
+            Some((a, pcm)) => {
+                let pcm = match pcm {
+                    Some(p) => p,
+                    None => {
+                        media::cache_audio(&a, &self.cache)?;
+                        media::Pcm::load(&media::pcm_path(&self.cache, &a.id))?
+                    }
+                };
+                Some(crate::draft::Tune { beats: crate::sound::beats(&pcm), asset: Asset { kind: AssetKind::Audio, ..a } })
+            }
+            None => None,
+        };
+        let mut files = vec![];
+        for (i, path) in paths.iter().enumerate() {
+            check()?;
+            let part = |x: f32| progress((i as f32 + x) / paths.len() as f32);
+            let a = media::probe(path)?;
+            let moments = if a.kind == AssetKind::Video { crate::draft::study(&a, &stop, &part)? } else { vec![] };
+            files.push((a, moments));
+        }
+        check()?;
+        let p = crate::draft::cut(p, &files, tune, length)?;
+        self.shelves.projects.save(&p)?;
+        Ok(p.id)
     }
 
     fn event(&self, v: Value) {

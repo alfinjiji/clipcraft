@@ -26,6 +26,7 @@ runs:
         path: |
           engine/models/speech.bin
           engine/models/voice.onnx
+          engine/models/fill.onnx
         key: models-${{ hashFiles('engine/models/fetch.sh') }}
     - name: Models that are not in the repository
       if: inputs.system != 'windows'

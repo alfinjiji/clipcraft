@@ -172,6 +172,13 @@ impl Raster {
         self.cached(format!("{shape}|{color:?}|{side}"), |_| draw_shape(shape, color, side.clamp(8, 2048)))
     }
 
+    /// A sticker that moves, `at` seconds after it appeared.
+    pub fn moving(&mut self, name: &str, color: [f32; 4], side: u32, at: f32) -> Arc<Image> {
+        use crate::stickers::{ROUND, STEPS, draw};
+        let step = ((at / ROUND).rem_euclid(1.0) * STEPS as f32).round() as u32 % STEPS;
+        self.cached(format!("{name}|{color:?}|{side}|{step}"), |_| draw(name, color, side.clamp(8, 1024), step as f32 / STEPS as f32))
+    }
+
     fn draw_text(&mut self, s: &TextStyle, short: f32, wrap: f32, part: Reveal) -> Image {
         let flat = self.draw_flat(s, short, wrap, part);
         if s.bend.abs() < 0.01 { flat } else { bend(&flat, s.bend) }

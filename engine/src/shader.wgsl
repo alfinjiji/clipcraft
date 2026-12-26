@@ -35,6 +35,8 @@ struct Layer {
   corners: array<vec4f, 16>, // of a drawn mask, two in each
   makeup: array<vec4f, 3>, // colour and strength on lips, cheeks and eyelids
   bands: array<vec4f, 20>, // of a body, in pairs: middle, direction; half length, reach aside, how much narrower
+  plane: array<vec4f, 3>, // from pixels to the picture when it leans: three columns; w: 1 = it does, blur behind people
+  behind: array<vec4f, 3>, // from the picture to the background and to what was painted: two moves; one over their sizes, 0 = none
   rows: array<vec4f, 2>, // top of the head, hip and ankle: where they were and where they go
 }
 @group(0) @binding(0) var<uniform> u: Layer;
@@ -45,6 +47,11 @@ struct Layer {
 @group(0) @binding(7) var later: texture_2d<f32>;
 @group(0) @binding(8) var flow: texture_2d<f32>; // right, left, down, up
 @group(0) @binding(9) var places: texture_2d<f32>; // of make-up: lips, cheeks, eyelids, teeth
+
+@group(0) @binding(10) var plate: texture_2d<f32>; // what is behind something taken out
+@group(0) @binding(11) var painted: texture_2d<f32>; // where that was
+@group(0) @binding(12) var tints: texture_2d<f32>; // how the background's colour differs there
+@group(0) @binding(13) var soft: texture_2d<f32>; // all but the people, blurred
 
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 
@@ -103,6 +110,18 @@ fn moment(uv: vec2f) -> vec4f {
   return mix(textureSampleLevel(src, smp, uv - d * f, 0.0), textureSampleLevel(later, smp, uv + d * (1.0 - f), 0.0), f);
 }
 
+// The picture without what was painted over. `q` is in picture heights from the centre.
+fn without(s: vec4f, q: vec2f) -> vec4f {
+  let a = u.behind[0];
+  let b = u.behind[1];
+  let k = u.behind[2];
+  let m = vec2f(b.x * q.x - b.y * q.y + b.z, b.y * q.x + b.x * q.y + b.w) * k.zw;
+  if (any(abs(m - 0.5) > vec2f(0.5))) { return s; }
+  let p = vec2f(a.x * q.x - a.y * q.y + a.z, a.y * q.x + a.x * q.y + a.w) * k.xy;
+  let c = textureSampleLevel(plate, smp, p, 0.0).rgb + (textureSampleLevel(tints, smp, m, 0.0).rgb - 128.0 / 255.0) * 2.0;
+  return vec4f(mix(s.rgb, max(c, vec3f(0.0)) * s.a, textureSampleLevel(painted, smp, m, 0.0).r), s.a);
+}
+
 // Make-up colours the skin but keeps its light and shade.
 fn made_up(s: vec4f, uv: vec2f) -> vec4f {
   let m = textureSampleLevel(places, smp, uv, 0.0) * vec4f(u.makeup[0].w, u.makeup[1].w, u.makeup[2].w, u.mixer[5].w);
@@ -122,14 +141,20 @@ fn fetch(uv_in: vec2f) -> vec4f {
   let q = (uv - 0.5) * vec2f(u.canvas.w, 1.0);
   let seen = vec2f(u.look.x * q.x - u.look.y * q.y + u.look.z, u.look.y * q.x + u.look.x * q.y + u.look.w);
   uv = reshaped(seen) / vec2f(u.canvas.w, 1.0) + 0.5;
-  let there = select(1.0, smoothstep(0.4, 0.75, person(uv)), u.key.w > 0.5);
+  var there = 1.0;
+  if (u.key.w > 0.5) { there = smoothstep(0.4, 0.75, person(uv)); }
   let upright = uv;
   let turns = i32(u.rot.z);
   if (turns == 1) { uv = vec2f(uv.y, 1.0 - uv.x); }
   if (turns == 2) { uv = 1.0 - uv; }
   if (turns == 3) { uv = vec2f(1.0 - uv.y, uv.x); }
   var s = moment(uv);
+  if (u.behind[2].x > 0.0) { s = without(s, (upright - 0.5) * vec2f(u.canvas.w, 1.0)); }
   if (u.mixer[4].w > 0.5) { s = made_up(s, upright); }
+  if (u.key.w > 1.5) {
+    let b = textureSampleLevel(soft, smp, upright, 0.0);
+    return mix(vec4f(b.rgb / max(b.a, 0.004) * s.a, s.a), s, there);
+  }
   return s * there;
 }
 
@@ -458,10 +483,19 @@ fn mask_alpha(uv: vec2f) -> f32 {
 @fragment fn fs_layer(in: Vs) -> @location(0) vec4f {
   let d = in.uv * u.canvas.xy - u.rect.xy;
   let local = vec2f(d.x * u.rot.x + d.y * u.rot.y, d.y * u.rot.x - d.x * u.rot.y);
-  let uv = local / (u.rect.zw * 2.0) + 0.5;
+  var uv = local / (u.rect.zw * 2.0) + 0.5;
+  var size = u.rect.zw * 2.0; // of the picture, in the pixels around this place
+  if (u.plane[0].w > 0.5) {
+    let q = u.plane[0].xyz * d.x + u.plane[1].xyz * d.y + u.plane[2].xyz;
+    if (q.z <= 0.0) { return vec4f(0.0); }
+    uv = q.xy / q.z;
+    let across = (u.plane[0].xy - uv * u.plane[0].z) / q.z;
+    let down = (u.plane[1].xy - uv * u.plane[1].z) / q.z;
+    size = 1.0 / max(sqrt(across * across + down * down), vec2f(0.00001));
+  }
   // Anti-aliased edge of the cropped rectangle, in pixels.
-  let lo = (uv - u.crop.xy) * u.rect.zw * 2.0;
-  let hi = (1.0 - u.crop.zw - uv) * u.rect.zw * 2.0;
+  let lo = (uv - u.crop.xy) * size;
+  let hi = (1.0 - u.crop.zw - uv) * size;
   let edge = clamp(min(min(lo.x, lo.y), min(hi.x, hi.y)) + 0.5, 0.0, 1.0);
   if (edge <= 0.0) { return vec4f(0.0); }
 
@@ -574,6 +608,20 @@ struct Blur { step: vec4f }  // texel step x, y
     w += g;
   }
   return sum / w;
+}
+
+// Upright and without the people, whose colours must not run into what is behind them. What was
+// taken out stays out: that is done here too.
+@fragment fn fs_behind(in: Vs) -> @location(0) vec4f {
+  var uv = in.uv;
+  let away = 1.0 - smoothstep(0.2, 0.6, person(uv));
+  let turns = i32(u.rot.z);
+  if (turns == 1) { uv = vec2f(uv.y, 1.0 - uv.x); }
+  if (turns == 2) { uv = 1.0 - uv; }
+  if (turns == 3) { uv = vec2f(1.0 - uv.y, uv.x); }
+  var s = textureSampleLevel(src, smp, uv, 0.0);
+  if (u.behind[2].x > 0.0) { s = without(s, (in.uv - 0.5) * vec2f(u.canvas.w, 1.0)); }
+  return vec4f(s.rgb / max(s.a, 0.0001), 1.0) * (away * s.a + 0.003);
 }
 
 struct Comp { a: vec4f }  // transition (-1 = none), progress, blend, aspect
