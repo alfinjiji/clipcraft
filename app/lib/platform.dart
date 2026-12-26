@@ -416,6 +416,10 @@ Future<String> videosFolder() async {
   return Directory(videos).existsSync() ? videos : home;
 }
 
+/// Opens the file that was published last in another app, or lets one be chosen to share it with.
+Future<bool> passOn({required bool open}) async =>
+    await _ask<bool>('pass_on', open) ?? false;
+
 /// Moves a finished export to where the phone keeps such files. Returns where it can be found.
 Future<String> publish(String path) async =>
     Platform.isAndroid ? await _ask<String>('publish', path) ?? path : path;

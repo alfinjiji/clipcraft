@@ -430,6 +430,12 @@ class _ExportViewState extends State<ExportView> {
     Btn('Cancel export', onTap: widget.s.cancelExport),
   ];
 
+  Future<void> _pass(bool open) async {
+    if (!await passOn(open: open)) {
+      widget.s.say(tr('No app on this phone can open it'));
+    }
+  }
+
   List<Widget> _done() => [
     _head(widget.several.isEmpty ? 'Your file is ready' : 'Finished'),
     SelectableText(
@@ -450,6 +456,19 @@ class _ExportViewState extends State<ExportView> {
         ),
       ),
       const SizedBox(height: 8),
+    ] else if (widget.several.isEmpty) ...[
+      Row(
+        children: [
+          Expanded(
+            child: Btn('Open', icon: 'eye', onTap: () => _pass(true)),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Btn('Share', icon: 'share', onTap: () => _pass(false)),
+          ),
+        ],
+      ),
+      const SizedBox(height: 12),
     ],
     Btn('Done', primary: true, onTap: _leave),
   ];

@@ -1470,11 +1470,29 @@ class LayerButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => s.clip?.isLayer ?? false
       ? Text(tr('Changes everything beneath the layer'), style: small)
-      : Btn(
-          'Add a layer over the film',
-          icon: 'layer',
-          onTap: s.isEmpty ? null : () => s.addLayer({}),
-        );
+      : column([
+          if (_hidden)
+            Text(
+              tr('Changes the main clip. For another, tap that one first.'),
+              style: small,
+            ),
+          Btn(
+            'Add a layer over the film',
+            icon: 'layer',
+            onTap: s.isEmpty ? null : () => s.addLayer({}),
+          ),
+        ]);
+
+  /// Whether nothing is chosen, and something may cover the clip that is changed.
+  bool get _hidden =>
+      s.clip == null &&
+      s.tracks.any(
+        (t) =>
+            t.kind == 'overlay' &&
+            t.clips.any(
+              (c) => c.start <= s.playhead.value && c.end > s.playhead.value,
+            ),
+      );
 }
 
 /// Looks the user brought along as `.cube` files.

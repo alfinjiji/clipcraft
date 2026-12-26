@@ -100,6 +100,7 @@ class MainActivity : FlutterActivity() {
                         speak(text!!, language, File(to!!), result)
                     }
                     "publish" -> publish(File(call.arguments as String), result)
+                    "pass_on" -> result.success(passOn(call.arguments == true))
                     else -> result.notImplemented()
                 }
             }
@@ -394,6 +395,28 @@ class MainActivity : FlutterActivity() {
     }
 
     /** Moves a finished export to where the phone keeps such files, which needs no storage permission. */
+    /** What was published last, and its kind. */
+    private var latest: Pair<Uri, String>? = null
+
+    /** Shows it in another app, or offers the apps that can send it. False if there is none. */
+    private fun passOn(open: Boolean): Boolean {
+        val (item, type) = latest ?: return false
+        val wish = if (open) {
+            Intent(Intent.ACTION_VIEW).setDataAndType(item, type)
+        } else {
+            Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, item)
+        }
+        // Only this file, and only for the app that is chosen.
+        wish.clipData = ClipData.newRawUri(null, item)
+        wish.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        return try {
+            startActivity(if (open) wish else Intent.createChooser(wish, null))
+            true
+        } catch (_: ActivityNotFoundException) {
+            false
+        }
+    }
+
     private fun publish(file: File, result: MethodChannel.Result) = thread {
         val on = MediaStore.VOLUME_EXTERNAL_PRIMARY
         val (type, place, collection) = when (file.extension) {
@@ -430,6 +453,7 @@ class MainActivity : FlutterActivity() {
             e.message ?: "unknown error"
         }
         runOnUiThread {
+            if (error == null) latest = item!! to type
             if (error == null) result.success("$folder/$name") else result.error("publish", error, null)
         }
     }

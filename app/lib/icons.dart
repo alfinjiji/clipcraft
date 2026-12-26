@@ -19,6 +19,7 @@ const icons = <String, String>{
   'twin': 'M4 4h11v11H4zM9 20h11V9M9.5 7v5M7 9.5h5',
   'over': 'M3 5h18v14H3zM11 11h7v5h-7z',
   'tracks': 'M4 5h10v4H4zM8 11h12v4H8zM4 17h8v3H4z',
+  'share': 'M3 10h5v4H3zM16 4h5v4h-5zM16 16h5v4h-5zM8 11l8-4M8 13l8 4',
   'open': 'M12 15V5M8 9l4-4 4 4M4 14v6h16v-6',
   'fliph': 'M12 3v18M9 7L4 17h5zM15 7l5 10h-5z',
   'flipv': 'M3 12h18M7 9L17 4v5zM7 15l10 5v-5z',

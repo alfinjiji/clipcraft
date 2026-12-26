@@ -96,9 +96,11 @@ class _TimelineState extends State<Timeline> {
     super.initState();
     s.playhead.addListener(_follow);
     s.addListener(_reveal);
-    // It may have moved while something else was on screen.
+    // Both may have changed while something else was on screen.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _follow();
+      if (!mounted) return;
+      _follow();
+      _reveal();
     });
   }
 

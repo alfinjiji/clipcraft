@@ -350,6 +350,15 @@ void main() {
     s.selected = film.id;
     await pump(t);
     expect(view.y, greaterThan(0));
+    // Also when it was selected while a sheet covered the timeline.
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Captions'));
+    s.edit('add_text', {'at': 0});
+    await pump(t);
+    await tapOn(t, tip('Done'));
+    await pump(t);
+    expect(t.widget<Timeline>(find.byType(Timeline)).view.y, 0);
   });
 
   testWidgets('the list of captions is not one of titles', (t) async {
