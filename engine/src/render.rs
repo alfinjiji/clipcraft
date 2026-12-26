@@ -16,6 +16,16 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// For HDR: more than 1 is brighter than white.
 const DEEP: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// A picture on its way out of the graphics memory.
+pub struct Leaving {
+    buf: wgpu::Buffer,
+    /// Bytes from one line to the next.
+    row: u32,
+    size: (u32, u32),
+    work: Option<wgpu::SubmissionIndex>,
+    rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+}
+
 pub struct Frame {
     pub width: u32,
     pub height: u32,
@@ -332,7 +342,8 @@ pub struct Painter {
     inner: Vec<wgpu::TextureView>,
     /// What is blurred behind people, and room to do it in; made when wanted.
     soft: Vec<wgpu::TextureView>,
-    out: Option<(wgpu::Buffer, u32)>,
+    /// Room for finished pictures on their way out, used again and again.
+    spare: Vec<wgpu::Buffer>,
     output: Vec<wgpu::Texture>,
     size: (u32, u32),
     tick: u64,
@@ -553,7 +564,7 @@ impl Renderer {
             soft: vec![],
             extra: vec![],
             clear: false,
-            out: None,
+            spare: vec![],
             size: (0, 0),
             tick: 0,
             max_side,
@@ -582,14 +593,7 @@ impl Painter {
             self.soft.clear();
             self.extra.clear();
             self.targets = self.output.iter().map(|t| t.create_view(&Default::default())).collect();
-            let row = (w * if self.last.is_some() { 8 } else { 4 }).next_multiple_of(256);
-            let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: row as u64 * h as u64,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            self.out = Some((buf, row));
+            self.spare.clear();
             self.size = (w, h);
         }
         Ok(())
@@ -1178,27 +1182,51 @@ impl Painter {
 
     /// The painted picture, in ordinary memory.
     pub fn read(&mut self) -> Res<Frame> {
+        let leaving = self.send_out()?;
+        self.receive(leaving)
+    }
+
+    /// Lets the painted picture leave the graphics memory without waiting for it, so that the
+    /// next can be painted meanwhile. `receive` waits.
+    pub fn send_out(&mut self) -> Res<Leaving> {
         let _turn = Turn::take(self.software);
-        let (size, acc) = (self.size, self.done);
+        let (w, h) = self.size;
+        let picture = self.output.get(self.done).ok_or("nothing was drawn")?;
+        let row = (w * if self.last.is_some() { 8 } else { 4 }).next_multiple_of(256);
+        let buf = self.spare.pop().unwrap_or_else(|| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: row as u64 * h as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        let (buf, row) = self.out.as_ref().ok_or("nothing was drawn")?;
         enc.copy_texture_to_buffer(
-            self.output[acc].as_image_copy(),
+            picture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
-                buffer: buf,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(*row), rows_per_image: None },
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
             },
-            self.output[acc].size(),
+            picture.size(),
         );
-        self.queue.submit([enc.finish()]);
+        let work = self.queue.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         buf.map_async(wgpu::MapMode::Read, .., move |r| drop(tx.send(r)));
-        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("graphics driver error: {e}"))?;
+        Ok(Leaving { buf, row, size: self.size, work, rx })
+    }
+
+    /// Waits for a picture that was sent out.
+    pub fn receive(&mut self, Leaving { buf, row, size, work, rx }: Leaving) -> Res<Frame> {
+        let _turn = Turn::take(self.software);
+        self.device
+            .poll(wgpu::PollType::Wait { submission_index: work, timeout: None })
+            .map_err(|e| format!("graphics driver error: {e}"))?;
         rx.recv().map_err(|e| e.to_string())?.map_err(|e| format!("graphics driver error: {e}"))?;
         let mut data = Vec::with_capacity((size.0 * size.1 * if self.screen { 4 } else { 8 }) as usize);
         {
             let view = buf.get_mapped_range(..).map_err(|e| format!("graphics driver error: {e}"))?;
-            for line in view.chunks(*row as usize) {
+            for line in view.chunks(row as usize) {
                 if self.last.is_some() && self.screen {
                     data.extend(line[..size.0 as usize * 8].chunks_exact(2).map(|b| (whole(u16::from_le_bytes([b[0], b[1]])) >> 8) as u8));
                 } else if self.last.is_some() {
@@ -1209,6 +1237,9 @@ impl Painter {
             }
         }
         buf.unmap();
+        if size == self.size {
+            self.spare.push(buf);
+        }
         Ok(Frame { width: size.0, height: size.1, data })
     }
 }
