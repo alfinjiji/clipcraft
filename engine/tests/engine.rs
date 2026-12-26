@@ -633,6 +633,15 @@ fn other_formats_voices_and_quiet_music() {
         let s = &s[20_000..68_000];
         sounds.push(s.windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count() as i32);
     }
+    // Without loss, and as long as the film.
+    app.call(export("a.wav", "wave", 720));
+    app.wait("exported", 1);
+    let s = ffprobe(&out("a.wav"), "stream=codec_name,channels,duration", "a");
+    assert!(s.contains("codec_name=pcm_s24le") && s.contains("channels=2") && s.contains("duration=2.0"), "{s}");
+    let raw = Command::new("ffmpeg").args(["-v", "error", "-i"]).arg(out("a.wav")).args(["-f", "s16le", "-ac", "1", "-"]).output().unwrap().stdout;
+    let s: Vec<i16> = raw.chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+    let high = s[20_000..68_000].windows(2).filter(|w| w[0] < 0 && w[1] >= 0).count() as i32;
+    assert!((high - 1320).abs() < 12, "{high}");
     assert!((sounds[0] - 880).abs() < 5 && (sounds[1] - 1320).abs() < 12, "{sounds:?}");
 
     assert!(app.raw(export("x.gif", "gif", 1080)).get("ok").is_some());
@@ -823,7 +832,7 @@ fn every_look_changes_the_picture() {
         check(seen, format!("loop {x}"));
     }
     type Tweak = (&'static str, fn(&mut Props));
-    let tweaks: [Tweak; 27] = [
+    let tweaks: [Tweak; 30] = [
         ("round", |p| p.round = 1.0), ("outline", |p| { p.scale = 0.7; p.outline = 1.0 }), ("shade", |p| { p.scale = 0.7; p.shade = 1.0 }),
         ("tilt", |p| { p.tilt_x = 40.0; p.tilt_y = -15.0 }), ("pin", |p| p.pin = vec![[-0.9, -0.5], [0.6, -0.9], [0.8, 0.9], [-0.5, 0.6]]),
         ("brightness", |p| p.brightness = 0.4), ("contrast", |p| p.contrast = 0.6), ("saturation", |p| p.saturation = -0.8),
@@ -833,6 +842,8 @@ fn every_look_changes_the_picture() {
         ("sharpen", |p| p.sharpen = 1.0), ("shift", |p| p.shift_x = 0.3),
         ("mixer hue", |p| p.mixer = [[0.8, 0.0, 0.0]; 6]), ("mixer saturation", |p| p.mixer = [[0.0, -1.0, 0.0]; 6]),
         ("mixer light", |p| p.mixer = [[0.0, 0.0, -0.8]; 6]),
+        ("wheel of shadows", |p| p.wheels[0] = [0.8, 0.0, 0.0]), ("wheel of the middle", |p| p.wheels[1] = [0.0, 0.8, 0.0]),
+        ("wheel of highlights", |p| p.wheels[2] = [0.0, 0.0, -0.8]),
         ("mask moved", |p| { p.mask = "circle".into(); p.mask_x = -0.5; p.mask_y = 0.4 }),
         ("mask turned", |p| { p.mask = "rectangle".into(); p.mask_rotation = 30.0 }),
         ("mask split", |p| { p.mask = "split".into(); p.mask_size = 0.2; p.mask_rotation = 45.0 }),
@@ -1913,6 +1924,53 @@ fn colours_are_improved_and_matched_and_a_draft_is_cut() {
     app.call(json!({ "cmd": "stop_packing" }));
     assert_eq!(app.wait("made", 1)[0]["cancelled"], true);
     assert!(app.raw(json!({ "cmd": "draft", "name": "x", "width": 1080, "height": 1920, "fps": 30, "paths": [], "length": FLICKS })).get("error").is_some());
+}
+
+#[test]
+fn films_fill_shapes_and_wheels_and_keys_change_colours() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "p", "width": 1280, "height": 720, "fps": 30 }));
+    let a = app.import(&["green.mp4"]);
+    let clip = app.edit(json!({ "asset": a[0], "at": 0 }), "add_media")["select"].clone();
+    let mut r = Renderer::new().unwrap();
+    let mut see = |app: &App| {
+        let p = project(&app.call(json!({ "cmd": "state" })));
+        let mut pool = FramePool::new((640, 360));
+        let (f, errors) = r.render(&p, FLICKS / 2, (640, 360), &mut pool, 0).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        f
+    };
+    // The film only where the shape is, and the other way round.
+    let shape = app.edit(json!({ "at": 0, "shape": "circle", "color": [1, 0, 0, 1], "props": { "scale": 0.5, "blend": "inside" } }), "add_shape")["select"].clone();
+    for (blend, middle, corner) in [("inside", GREEN, [0; 3]), ("outside", [0; 3], GREEN)] {
+        app.edit(json!({ "clip": shape, "patch": { "blend": blend } }), "props");
+        let f = see(&app);
+        assert!(close(pixel(&f, 0.5, 0.5), middle, 4) && close(pixel(&f, 0.05, 0.1), corner, 4), "{blend}");
+        // A picture of it is not see-through.
+        let to = app.1.join("x.png");
+        app.call(json!({ "cmd": "export", "settings": { "path": to, "short": 360, "fps": 30, "quality": "best", "codec": "picture" } }));
+        app.wait("exported", 1);
+        assert!(tiny_skia::Pixmap::load_png(&to).unwrap().data().chunks(4).all(|p| p[3] == 255));
+    }
+    app.edit(json!({ "clips": [shape] }), "delete");
+    // Each colour goes where the wheel points; without light it gets neither lighter nor darker in sum.
+    let plain = pixel(&see(&app), 0.5, 0.5);
+    for (to, i) in [([0.6f32, 0.0], 0), ([-0.3, 0.52], 1), ([-0.3, -0.52], 2)] {
+        app.edit(json!({ "clip": clip, "patch": { "wheels": [[to[0], to[1], 0], [to[0], to[1], 0], [to[0], to[1], 0]] } }), "props");
+        let q = pixel(&see(&app), 0.5, 0.5);
+        let up: Vec<i32> = (0..3).map(|k| q[k] - plain[k]).collect();
+        assert!((0..3).all(|k| k == i || up[k] <= 1 && up[k] < up[i]) && up[i] > 8, "{plain:?} {q:?}");
+    }
+    app.edit(json!({ "clip": clip, "patch": { "wheels": [[0, 0, 0], [0, 0, 0], [0, 0, 0]] } }), "props");
+    // A colour near the one that goes: half gone with a soft edge, and green unless that is taken off.
+    let near = |app: &App, soft: f32, spill: f32| app.edit(json!({ "clip": clip, "patch": { "chroma": true, "chroma_color": [0.35, 0.65, 0.2], "chroma_range": 0.05, "chroma_soft": soft, "chroma_spill": spill } }), "props");
+    near(&app, 0.0, 0.0);
+    let hard = pixel(&see(&app), 0.5, 0.5);
+    near(&app, 1.0, 0.0);
+    let soft = pixel(&see(&app), 0.5, 0.5);
+    near(&app, 0.0, 1.0);
+    let clean = pixel(&see(&app), 0.5, 0.5);
+    assert!(soft[1] < hard[1] - 10 && clean[1] < hard[1] - 10, "{hard:?} {soft:?} {clean:?}");
 }
 
 #[test]

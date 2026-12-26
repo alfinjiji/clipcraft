@@ -59,6 +59,11 @@ pub enum Edit {
     Transition { clip: String, kind: Option<String>, #[serde(default)] duration: Option<Time> },
     TrackFlags { track: String, muted: Option<bool>, hidden: Option<bool>, locked: Option<bool>, #[serde(default)] solo: Option<bool> },
     DeleteTrack { track: String },
+    /// Puts a track in front of the next one, or behind the one before it. The main track stays lowest.
+    MoveTrack { track: String, up: bool },
+    /// Shows two to four clips at the same time, for as long as the shortest: `side` by side, in a
+    /// `stack`, in a `grid`, or all but the first small in the `corners`.
+    Arrange { clips: Vec<String>, layout: String },
     Canvas { width: u32, height: u32 },
     Fps { fps: u32 },
     Background { color: [f32; 3] },
@@ -644,6 +649,79 @@ fn reworded(text: &str, find: &str, with: &str) -> Option<String> {
     any.then_some(out)
 }
 
+/// Shows `clips` at the same time; answers with the one that starts them.
+fn arrange(p: &mut Project, clips: Vec<String>, layout: &str) -> Result<String, String> {
+    let mut chosen = vec![];
+    for id in clips.iter().collect::<std::collections::BTreeSet<_>>() {
+        let (ti, ci) = locate(p, id)?;
+        let c = &p.tracks[ti].clips[ci];
+        let shape = match &c.content {
+            Content::Media { asset, .. } if p.tracks[ti].kind != TrackKind::Audio => {
+                p.assets.get(asset).filter(|a| a.kind != AssetKind::Audio).map(|a| a.width.max(1) as f32 / a.height.max(1) as f32)
+            }
+            Content::Film { .. } => Some(p.width as f32 / p.height as f32),
+            _ => None,
+        };
+        chosen.push((c.start, ti, c.duration, id.clone(), shape.ok_or("choose videos and photos only")?));
+    }
+    if !(2..=4).contains(&chosen.len()) {
+        return Err("choose two to four videos or photos".into());
+    }
+    chosen.sort_by_key(|c| (c.0, c.1));
+    let n = chosen.len();
+    // Centre and size, in parts of the canvas.
+    let cells: Vec<Option<[f32; 4]>> = (0..n).map(|i| {
+        let k = (i as f32 + 0.5) / n as f32;
+        let quarter = |i: usize| [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]][i];
+        Ok(match layout {
+            "side" => Some([k, 0.5, 1.0 / n as f32, 1.0]),
+            "stack" => Some([0.5, k, 1.0, 1.0 / n as f32]),
+            "grid" if n == 2 => Some([k, 0.5, 0.5, 1.0]),
+            "grid" if n == 3 && i == 0 => Some([0.25, 0.5, 0.5, 1.0]),
+            "grid" => { let [x, y] = quarter(if n == 3 { i * 2 - 1 } else { i }); Some([x, y, 0.5, 0.5]) }
+            "corners" if i == 0 => None,
+            "corners" => { let [x, y] = [[0.82, 0.82], [0.18, 0.82], [0.82, 0.18]][i - 1]; Some([x, y, 0.3, 0.3]) }
+            _ => return Err("unknown split screen"),
+        })
+    }).collect::<Result<_, _>>()?;
+    let short = chosen.iter().map(|c| c.2).min().unwrap_or(0);
+    for c in &chosen {
+        let end = p.clip(&c.3).map_or(0, |c| c.start) + short;
+        run(p, Edit::Trim { clip: c.3.clone(), start: None, end: Some(end) })?;
+    }
+    let mut rest = vec![];
+    for c in &chosen[1..] {
+        let (ti, ci) = locate(p, &c.3)?;
+        rest.push(p.tracks[ti].clips.remove(ci));
+    }
+    pack(p);
+    let (ti, ci) = locate(p, &chosen[0].3)?;
+    let start = p.tracks[ti].clips[ci].start;
+    let above = Some(ti).filter(|t| *t > 0);
+    for mut c in rest {
+        (c.start, c.transition) = (start, None);
+        place(p, c, above);
+    }
+    let canvas = p.width as f32 / p.height as f32;
+    for ((.., id, shape), cell) in chosen.iter().zip(cells) {
+        let Some([x, y, w, h]) = cell else { continue };
+        let (ti, ci) = locate(p, id)?;
+        let c = &mut p.tracks[ti].clips[ci];
+        for k in ["x", "y", "scale", "rotation", "tilt_x", "tilt_y"] {
+            c.keys.remove(k);
+        }
+        // How much of the canvas the picture takes as it is, and how much larger it has to be.
+        let (pw, ph) = ((shape / canvas).min(1.0), (canvas / shape).min(1.0));
+        let scale = (w / pw).max(h / ph).clamp(0.01, 20.0);
+        let cut = |cell: f32, whole: f32| ((1.0 - cell / (whole * scale)) / 2.0).clamp(0.0, 0.48);
+        let (a, b) = (cut(w, pw), cut(h, ph));
+        let q = &mut c.props;
+        (q.x, q.y, q.scale, q.rotation, q.tilt_x, q.tilt_y, q.fill, q.crop) = (x - 0.5, y - 0.5, scale, 0.0, 0.0, 0.0, false, [a, b, a, b]);
+        q.pin.clear();
+    }
+    Ok(chosen[0].3.clone())
+}
+
 /// Moves the cut before `clip`. Whatever one of the two gains the other loses.
 fn roll(p: &mut Project, clip: String, by: Time) -> Result<(), String> {
     let (ti, ci) = locate(p, &clip)?;
@@ -696,8 +774,8 @@ fn roll(p: &mut Project, clip: String, by: Time) -> Result<(), String> {
 /// What `PasteLook` carries over.
 const LOOK: &[&str] = &[
     "opacity", "blend", "round", "outline", "outline_color", "shade", "motion_blur", "brightness", "contrast", "saturation", "temperature", "tint", "highlights", "shadows", "vignette", "grain",
-    "sharpen", "smooth", "face", "body", "makeup", "makeup_colors", "mixer", "curves", "filter", "filter_amount", "lut", "lut_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
-    "mask_feather", "mask_invert", "mask_x", "mask_y", "mask_rotation", "mask_points", "chroma", "chroma_color", "chroma_range", "anim_in",
+    "sharpen", "smooth", "face", "body", "makeup", "makeup_colors", "mixer", "curves", "wheels", "filter", "filter_amount", "lut", "lut_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
+    "mask_feather", "mask_invert", "mask_x", "mask_y", "mask_rotation", "mask_points", "chroma", "chroma_color", "chroma_range", "chroma_soft", "chroma_spill", "anim_in",
     "anim_in_time", "anim_out", "anim_out_time", "anim_loop",
 ];
 
@@ -1253,6 +1331,18 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             }
             if i == 0 { p.tracks[0].clips.clear() } else { drop(p.tracks.remove(i)) }
         }
+        Edit::MoveTrack { track, up } => {
+            let i = p.tracks.iter().position(|t| t.id == track).ok_or("unknown track")?;
+            let j = if up { i + 1 } else { i.saturating_sub(1) };
+            let seen = |i: usize| i > 0 && p.tracks.get(i).is_some_and(|t| t.kind != TrackKind::Audio);
+            if !seen(i) || !seen(j) {
+                return Err(if up { "this track is already in front" } else { "this track is already at the back" }.into());
+            }
+            p.tracks.swap(i, j);
+        }
+        Edit::Arrange { clips, layout } => {
+            select = Some(arrange(p, clips, &layout)?);
+        }
         Edit::Canvas { width, height } => (p.width, p.height) = (width, height),
         Edit::Fps { fps } => {
             if p.tracks.iter().any(|t| !t.clips.is_empty()) {
@@ -1549,6 +1639,42 @@ mod tests {
             assert_eq!(src(&cs[0]).1, src(&cs[1]).0);
             let want = if reverse { (10 * FLICKS, 0) } else { (0, 10 * FLICKS) };
             assert_eq!((src(&cs[0]).0, src(&cs[1]).1), want);
+        }
+    }
+
+    #[test]
+    fn clips_share_the_screen_and_tracks_change_places() {
+        let (mut e, a) = editor();
+        let s = FLICKS;
+        let b = go(&mut e, json!({"op":"split","clip":a,"at":2 * s})).unwrap();
+        let c = go(&mut e, json!({"op":"split","clip":b,"at":3 * s})).unwrap();
+        let (long, short) = (e.project.clip(&c).unwrap().duration, s);
+        assert!(long >= short);
+        for (layout, wide, high) in [("side", 1.0 / 3.0, 1.0), ("stack", 1.0, 1.0 / 3.0), ("grid", 0.5, 0.5), ("corners", 0.3, 0.3)] {
+            go(&mut e, json!({"op":"arrange","clips":[c, a, b],"layout":layout})).unwrap();
+            let p = &e.project;
+            let asset = p.assets.values().find(|a| a.kind == AssetKind::Video).unwrap();
+            let shape = (asset.width as f32 / asset.height as f32) / (p.width as f32 / p.height as f32);
+            for id in [&a, &b, &c] {
+                let x = p.clip(id).unwrap();
+                assert_eq!((x.start, x.duration), (0, short), "{layout}");
+                // What is left of the picture is as large as its place.
+                let q = &x.props;
+                let size = (shape.min(1.0) * q.scale * (1.0 - q.crop[0] - q.crop[2]), (1.0 / shape).min(1.0) * q.scale * (1.0 - q.crop[1] - q.crop[3]));
+                if id == &c {
+                    assert!((size.0 - wide).abs() < 0.01 && (size.1 - high).abs() < 0.01, "{layout} {size:?}");
+                }
+                assert!(q.x.abs() + size.0 / 2.0 < 0.51 && q.y.abs() + size.1 / 2.0 < 0.51);
+            }
+            assert_eq!(p.tracks.len(), 3);
+        }
+        assert!(go(&mut e, json!({"op":"arrange","clips":[a],"layout":"side"})).is_err());
+        let order = |e: &Editor| e.project.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        let was = order(&e);
+        go(&mut e, json!({"op":"move_track","track":was[1],"up":true})).unwrap();
+        assert_eq!(order(&e), [was[0].clone(), was[2].clone(), was[1].clone()]);
+        for (t, up) in [(&was[1], true), (&was[2], false), (&was[0], true)] {
+            assert!(go(&mut e, json!({"op":"move_track","track":t,"up":up})).is_err());
         }
     }
 
@@ -2153,7 +2279,7 @@ mod tests {
                 let part = r(101) as f64 / 100.0;
                 let copy = e.project.clip(&one).cloned();
                 let prop = ["x", "scale", "opacity", "volume", "rotation", "mask_size"][r(6)];
-                let edit = match r(49) {
+                let edit = match r(51) {
                     0 | 1 => json!({"op":"add_media","asset":(["v","a","i"][r(3)]),"at":a,"overlay":r(2)==0}),
                     2 => json!({"op":"add_text","at":a,"style":{"text":"x"}}),
                     3 => json!({"op":"add_captions","items":[{"start":a.min(b),"end":a.max(b),"text":"x"},{"start":c,"end":c.saturating_add(FLICKS),"text":"y"}]}),
@@ -2182,6 +2308,8 @@ mod tests {
                     34 => json!({"op":"ease","clip":one,"at":a,"ease":"hold"}),
                     35 | 36 => json!({"op":"transition","clip":one,"kind":"fade","duration":a}),
                     37 => json!({"op":"track_flags","track":track,"locked":r(5) == 0,"muted":r(2) == 0,"solo":r(3) == 0}),
+                    48 => json!({"op":"move_track","track":track,"up":r(2) == 0}),
+                    49 => json!({"op":"arrange","clips":[one, ids.get(r(ids.len())).cloned().unwrap_or_default()],"layout":(["side", "stack", "grid", "corners", "x"][r(5)])}),
                     46 => json!({"op":"roll","clip":one,"by":if r(2) == 0 { a } else { a.saturating_neg() }}),
                     47 => json!({"op":"reword","track":track,"find":"X","with":(["", "xx", "İy"][r(3)])}),
                     45 => json!({"op":"slip","clip":one,"from":a}),

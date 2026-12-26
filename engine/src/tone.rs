@@ -61,7 +61,7 @@ const PLACES: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0];
 
 /// All that this decides about, as it is when nothing is changed.
 fn plain() -> Value {
-    json!({ "brightness": 0.0, "contrast": 0.0, "saturation": 0.0, "temperature": 0.0, "tint": 0.0, "highlights": 0.0, "shadows": 0.0, "curves": ([STRAIGHT; 4]) })
+    json!({ "brightness": 0.0, "contrast": 0.0, "saturation": 0.0, "temperature": 0.0, "tint": 0.0, "highlights": 0.0, "shadows": 0.0, "curves": ([STRAIGHT; 4]), "wheels": ([[0.0; 3]; 3]) })
 }
 
 /// Uses the full range of light, evens out a colour cast and makes dull colours a little richer.

@@ -337,6 +337,7 @@ class MainActivity : FlutterActivity() {
         val (type, place, collection) = when (file.extension) {
             "gif" -> Triple("image/gif", Environment.DIRECTORY_PICTURES, MediaStore.Images.Media.getContentUri(on))
             "png" -> Triple("image/png", Environment.DIRECTORY_PICTURES, MediaStore.Images.Media.getContentUri(on))
+            "wav" -> Triple("audio/x-wav", Environment.DIRECTORY_MUSIC, MediaStore.Audio.Media.getContentUri(on))
             "m4a" -> Triple("audio/mp4", Environment.DIRECTORY_MUSIC, MediaStore.Audio.Media.getContentUri(on))
             else -> Triple("video/mp4", Environment.DIRECTORY_MOVIES, MediaStore.Video.Media.getContentUri(on))
         }
