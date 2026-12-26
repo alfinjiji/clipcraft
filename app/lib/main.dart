@@ -32,8 +32,24 @@ Future<void> main(List<String> files) async {
           s.exportPhase.value == ExportPhase.running,
     );
     s.playing.addListener(awake);
+    s.playing.addListener(() => showPlaying(s.playing.value));
+    onQuiet = () {
+      if (s.playing.value) s.togglePlay();
+    };
     s.exportPhase.addListener(awake);
     s.recording.addListener(awake);
+    int? told;
+    void exporting() {
+      final now = s.exportPhase.value == ExportPhase.running
+          ? (s.exportProgress.value * 100).floor()
+          : null;
+      if (now == told) return;
+      told = now;
+      showExporting(tr('Exporting'), now);
+    }
+
+    s.exportPhase.addListener(exporting);
+    s.exportProgress.addListener(exporting);
   } on Object catch (e) {
     problem = '$e';
   }
@@ -137,6 +153,7 @@ class _AppState extends State<App> {
     debugShowCheckedModeBanner: false,
     theme: theme(),
     scaffoldMessengerKey: _snacks,
+    builder: (_, page) => Stack(children: [page!, const _Copying()]),
     home: widget.session == null
         ? Scaffold(
             body: Center(
@@ -146,5 +163,39 @@ class _AppState extends State<App> {
         : _open == null
         ? Home(widget.session!)
         : EditorPage(widget.session!, key: ValueKey(_open)),
+  );
+}
+
+/// Covers everything while a phone copies chosen files into the app, which takes a while for
+/// large ones.
+class _Copying extends StatelessWidget {
+  const _Copying();
+  @override
+  Widget build(BuildContext context) => ValueListenableBuilder(
+    valueListenable: copying,
+    builder: (_, percent, _) => percent == null
+        ? const SizedBox()
+        : Material(
+            color: C.stage.withValues(alpha: 0.8),
+            child: Center(
+              child: SizedBox(
+                width: 260,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: 16,
+                  children: [
+                    Text(tr('Copying files… $percent%'), style: heading),
+                    LinearProgressIndicator(
+                      value: percent / 100,
+                      minHeight: 8,
+                      borderRadius: BorderRadius.circular(4),
+                      backgroundColor: C.line,
+                    ),
+                    const Btn('Cancel', onTap: stopCopying),
+                  ],
+                ),
+              ),
+            ),
+          ),
   );
 }

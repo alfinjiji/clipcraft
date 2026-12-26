@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
@@ -20,6 +21,20 @@ Future<T?> _ask<T>(String method, [Object? arguments]) async {
   }
 }
 
+/// How much of the chosen files a phone has copied into the app, 0 to 100, or null.
+final copying = ValueNotifier<int?>(null);
+
+/// Ends that; nothing is imported then.
+void stopCopying() => unawaited(_ask<void>('stop_copying'));
+
+/// Asks other apps of a phone to be quiet while a film plays.
+Future<void> showPlaying(bool on) async {
+  if (Platform.isAndroid) await _ask<void>('playing', on);
+}
+
+/// Called when a film should stop playing: for a call, or because headphones were pulled out.
+void Function() onQuiet = () {};
+
 /// Hears from the phone when it gets hot, from 0 to 2, or wants memory back.
 void onStrain(void Function({int? heat, bool memory}) then) {
   if (!Platform.isAndroid) return;
@@ -29,6 +44,10 @@ void onStrain(void Function({int? heat, bool memory}) then) {
         then(heat: call.arguments as int, memory: false);
       case 'memory':
         then(heat: null, memory: true);
+      case 'quiet':
+        onQuiet();
+      case 'copying':
+        copying.value = call.arguments as int;
     }
   });
 }
@@ -80,13 +99,49 @@ Future<void> keepAwake(bool on) async {
   if (Platform.isAndroid) await _ask<void>('awake', on);
 }
 
+/// Keeps an export going on a phone while another app is in front, and says there how far it
+/// is, 0 to 100. Null once it is over.
+Future<void> showExporting(String title, int? percent) async {
+  if (Platform.isAndroid) await _ask<void>('exporting', [title, percent]);
+}
+
+/// Whether fingers do the work of a mouse, and need more room.
+final touch = Platform.isAndroid;
+
+/// Hides the bars of a phone's system, which a swipe brings back.
+Future<void> hideBars(bool on) async {
+  if (!touch) return;
+  await SystemChrome.setEnabledSystemUIMode(
+    on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+  );
+}
+
+/// Turns a phone's screen on its side, or lets it follow the phone again.
+Future<void> turnScreen(bool wide) async {
+  if (!touch) return;
+  await SystemChrome.setPreferredOrientations([
+    if (wide) ...[
+      DeviceOrientation.landscapeLeft,
+      DeviceOrientation.landscapeRight,
+    ],
+  ]);
+}
+
 /// Asks for the microphone the first time it is needed.
 Future<bool> allowMicrophone() async =>
     !Platform.isAndroid || (await _ask<bool>('microphone') ?? false);
 
 /// Opens the phone's camera. Answers with the video, or null if none was made.
-Future<List<String>> film() async =>
-    (await _ask<List<Object?>>('film'))?.cast<String>() ?? [];
+Future<List<String>> film() => _copied('film');
+
+/// Files the phone copied into the app.
+Future<List<String>> _copied(String how, [Object? arguments]) async {
+  try {
+    return (await _ask<List<Object?>>(how, arguments))?.cast<String>() ?? [];
+  } finally {
+    copying.value = null;
+  }
+}
 
 /// Who records the screen: the engine by itself, the desktop by giving it pictures, or the phone.
 enum ScreenBy { engine, desktop, phone }
@@ -145,7 +200,7 @@ Future<List<String>> pickMedia({
       if (!soundOnly) ...['video/*', 'image/*'],
       if (!picturesOnly) 'audio/*',
     ];
-    return (await _ask<List<Object?>>('pick', kinds))?.cast<String>() ?? [];
+    return _copied('pick', kinds);
   }
   final files = await openFiles(
     acceptedTypeGroups: [
@@ -268,7 +323,7 @@ void reveal(String path) {
 /// One file of any kind, or null.
 Future<String?> pickAny() async {
   if (Platform.isAndroid) {
-    return (await _ask<List<Object?>>('pick', ['*/*']))?.cast<String>().first;
+    return (await _copied('pick', ['*/*'])).firstOrNull;
   }
   return (await openFile())?.path;
 }
@@ -286,15 +341,34 @@ Future<(String, String)?> _pickText(
   int limit,
 ) async {
   if (Platform.isAndroid) {
-    final bytes = await _ask<Uint8List>('read', limit);
-    return bytes == null ? null : ('', utf8.decode(bytes));
+    final read = await _ask<List<Object?>>('read', limit);
+    if (read == null) return null;
+    final [name as String, bytes as Uint8List] = read;
+    return (p.basenameWithoutExtension(name), textOf(bytes));
   }
   final f = await openFile(
     acceptedTypeGroups: [XTypeGroup(label: label, extensions: _anyCase(types))],
   );
   if (f == null) return null;
   if (await f.length() > limit) throw const FormatException();
-  return (p.basenameWithoutExtension(f.name), await f.readAsString());
+  return (p.basenameWithoutExtension(f.name), textOf(await f.readAsBytes()));
+}
+
+/// The text of a file that does not say how it is written: many caption files are older than
+/// UTF-8, or come from Windows.
+String textOf(Uint8List b) {
+  if (b.length > 1 &&
+      (b[0] == 0xFF && b[1] == 0xFE || b[0] == 0xFE && b[1] == 0xFF)) {
+    final (low, high) = b[0] == 0xFF ? (0, 1) : (1, 0);
+    return String.fromCharCodes([
+      for (var i = 2; i + 1 < b.length; i += 2) b[i + low] | b[i + high] << 8,
+    ]);
+  }
+  try {
+    return utf8.decode(b);
+  } on FormatException {
+    return latin1.decode(b);
+  }
 }
 
 /// Asks where to save [text]. False if the user changed their mind.

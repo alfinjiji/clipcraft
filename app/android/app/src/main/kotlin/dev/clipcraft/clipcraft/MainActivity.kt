@@ -32,7 +32,13 @@ import kotlin.concurrent.thread
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         Native.prepare(this)
+        lost = savedInstanceState?.getString(FILMED)?.let(Uri::parse)
         super.onCreate(savedInstanceState)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        (filmed?.second ?: lost)?.let { outState.putString(FILMED, it.toString()) }
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -49,12 +55,27 @@ class MainActivity : FlutterActivity() {
                         if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
                         result.success(null)
                     }
+                    "playing" -> {
+                        if (call.arguments == true) sound.begin(this) else sound.end(this)
+                        result.success(null)
+                    }
+                    "exporting" -> {
+                        val (title, percent) = call.arguments as List<*>
+                        ExportNotice.show(this, title as String, percent as Int?)
+                        result.success(null)
+                    }
+                    "stop_copying" -> {
+                        copying = false
+                        result.success(null)
+                    }
                     "microphone" -> microphone(result)
                     "pick" -> choose(result, PICK, Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*"
-                        putExtra(Intent.EXTRA_MIME_TYPES, (call.arguments as List<*>).filterIsInstance<String>().toTypedArray())
-                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                        val kinds = (call.arguments as List<*>).filterIsInstance<String>()
+                        putExtra(Intent.EXTRA_MIME_TYPES, kinds.toTypedArray())
+                        // Whoever takes any kind of file takes only one.
+                        putExtra(Intent.EXTRA_ALLOW_MULTIPLE, "*/*" !in kinds)
                     }) { copyIn(it, result) }
                     "film" -> film(result)
                     "screen_start" -> screen(call.arguments == true, result)
@@ -86,6 +107,8 @@ class MainActivity : FlutterActivity() {
 
     private var runner: MethodChannel? = null
 
+    private val sound = SoundTurn { runner?.invokeMethod("quiet", null) }
+
     private fun power() = getSystemService(PowerManager::class.java)
 
     /** Before the phone slows everything down, the preview gets lighter. */
@@ -100,11 +123,14 @@ class MainActivity : FlutterActivity() {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        // That only says that another app came to the front, such as the file chooser.
+        if (level == TRIM_MEMORY_UI_HIDDEN) return
         runner?.invokeMethod("memory", null)
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
         power().removeThermalStatusListener(heat)
+        sound.end(this)
         runner = null
         Native.detach()
         super.cleanUpFlutterEngine(flutterEngine)
@@ -143,6 +169,9 @@ class MainActivity : FlutterActivity() {
     }
 
     private var filmed: Pair<MethodChannel.Result, Uri>? = null
+
+    /** What the camera was to write into when the system ended this activity behind it. */
+    private var lost: Uri? = null
 
     /** Lets the phone's own camera write into a video of ours, which needs no permission. It stays in the gallery. */
     private fun film(result: MethodChannel.Result) {
@@ -204,7 +233,12 @@ class MainActivity : FlutterActivity() {
     @Deprecated("FlutterActivity is a plain activity, so this is the available way")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == FILM) {
-            val (result, uri) = filmed ?: return
+            val (result, uri) = filmed ?: run {
+                // Nobody waits for it any more. A video stays in the gallery, an empty entry does not.
+                if (resultCode != RESULT_OK) lost?.let { contentResolver.delete(it, null, null) }
+                lost = null
+                return
+            }
             filmed = null
             if (resultCode == RESULT_OK) return copyIn(listOf(uri), result)
             contentResolver.delete(uri, null, null)
@@ -239,9 +273,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    @Volatile private var copying = false
+
     /** Copies chosen files to media/<id>/<name>. The engine removes copies no project uses. */
     private fun copyIn(uris: List<Uri>, result: MethodChannel.Result) = answer(result) {
         val made = mutableListOf<File>()
+        val all = uris.sumOf { sizeOf(it) }
+        var done = 0L
+        var told = -1
+        copying = true
         try {
             uris.map { uri ->
                 val folder = File(filesDir, "media/${UUID.randomUUID().toString().replace("-", "")}")
@@ -250,16 +290,38 @@ class MainActivity : FlutterActivity() {
                 val to = File(folder, nameOf(uri))
                 contentResolver.openInputStream(uri).use { from ->
                     from ?: throw IOException("That file could not be opened")
-                    to.outputStream().use { out -> from.copyTo(out, 1 shl 20) }
+                    to.outputStream().use { out ->
+                        val part = ByteArray(1 shl 20)
+                        while (true) {
+                            val n = from.read(part)
+                            if (n < 0) break
+                            if (!copying) throw InterruptedException()
+                            out.write(part, 0, n)
+                            done += n
+                            val percent = if (all > 0) (done * 100 / all).coerceAtMost(100).toInt() else 0
+                            if (percent != told) {
+                                told = percent
+                                runOnUiThread { runner?.invokeMethod("copying", percent) }
+                            }
+                        }
+                    }
                 }
                 to.path
             }
         } catch (e: Exception) {
             made.forEach { it.deleteRecursively() }
+            if (e is InterruptedException) return@answer null
             val full = filesDir.usableSpace < 50L shl 20
             throw IOException(if (full) "There is not enough free space" else "That file could not be copied", e)
         }
     }
+
+    /** How large another app says a file is; 0 if it does not. */
+    private fun sizeOf(uri: Uri): Long = runCatching {
+        contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0).coerceAtLeast(0) else 0
+        }
+    }.getOrNull() ?: 0
 
     /** The name another app gives is only a label: it must not be able to choose a folder. */
     private fun nameOf(uri: Uri): String {
@@ -316,7 +378,7 @@ class MainActivity : FlutterActivity() {
                 out.write(part, 0, n)
                 if (out.size() > limit) throw IOException("That file is too large")
             }
-            out.toByteArray()
+            listOf(nameOf(uri), out.toByteArray())
         }
     }
 
@@ -352,7 +414,7 @@ class MainActivity : FlutterActivity() {
         var name = file.name
         val error = try {
             item = contentResolver.insert(collection, values) ?: throw IOException("no gallery")
-            contentResolver.openOutputStream(item)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+            contentResolver.openOutputStream(item)?.use { out -> file.inputStream().use { it.copyTo(out, 1 shl 20) } }
                 ?: throw IOException("no gallery")
             contentResolver.update(item, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
             // The gallery renames a file whose name is taken, so ask what it is called now.
@@ -373,6 +435,7 @@ class MainActivity : FlutterActivity() {
     }
 
     private companion object {
+        const val FILMED = "filmed"
         const val PICK = 71
         const val READ = 72
         const val FILM = 75
