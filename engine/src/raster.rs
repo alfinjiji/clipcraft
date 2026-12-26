@@ -117,7 +117,18 @@ fn font_db() -> cosmic_text::fontdb::Database {
         db.load_font_data(f.to_vec());
     }
     db.set_sans_serif_family("Roboto");
+    #[cfg(all(emoji, target_os = "android"))]
+    bundled_emoji(&mut db);
     db
+}
+
+/// Puts the emoji that come with the app, drawn as pictures, in place of the device's.
+#[cfg(all(emoji, any(target_os = "android", test)))]
+fn bundled_emoji(db: &mut cosmic_text::fontdb::Database) {
+    const EMOJI: &[u8] = include_bytes!("../models/emoji.ttf");
+    let own: Vec<_> = db.faces().filter(|f| f.families.iter().any(|n| n.0.contains("Color Emoji"))).map(|f| f.id).collect();
+    own.into_iter().for_each(|id| db.remove_face(id));
+    db.load_font_source(cosmic_text::fontdb::Source::Binary(Arc::new(EMOJI)));
 }
 
 /// Families that can be offered in the font menu.
@@ -572,6 +583,16 @@ mod tests {
         // One letter cannot be bent into itself.
         let one = r.text(&TextStyle { bend: 1.0, text: "I".into(), ..s }, 800.0, 2000.0, 0.0);
         assert!(ink(&one) > 0.0);
+    }
+
+    #[cfg(emoji)]
+    #[test]
+    fn the_emoji_that_come_with_the_app_are_drawn() {
+        let mut r = Raster::default();
+        bundled_emoji(r.fonts.db_mut());
+        r.emoji = "Noto Color Emoji".into();
+        let drawn = r.text(&TextStyle { text: "\u{1F600}".into(), color: [1.0, 1.0, 1.0, 1.0], ..Default::default() }, 300.0, 900.0, 0.0);
+        assert!(drawn.data.chunks_exact(4).any(|p| p[3] > 128 && p[0] > 128 && p[2] < 96), "no yellow face");
     }
 
     #[test]

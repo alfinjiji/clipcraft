@@ -10,5 +10,6 @@
 build/
 /engine/models/speech.bin
 /engine/models/voice.onnx
+/engine/models/emoji.ttf
 /dist/
 __pycache__/
