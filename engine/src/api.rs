@@ -143,6 +143,8 @@ pub struct Engine {
     preparing: AtomicBool,
     /// Held by work that `quit` waits for.
     working: Arc<()>,
+    /// How often a cover was chosen for each project. Held while one is written.
+    covers: Mutex<BTreeMap<String, u64>>,
 }
 
 enum Save {
@@ -254,7 +256,7 @@ impl Engine {
         let engine = Arc::new(Engine {
             inner: Default::default(),
             player: Player::new(sounds.clone(), studies.clone()),
-            sounds, events, cache, shelves, studies, saver, data, prepare, study, lighten,
+            covers: Mutex::default(), sounds, events, cache, shelves, studies, saver, data, prepare, study, lighten,
             studying: Default::default(),
             recorder: Default::default(),
             preparing: Default::default(),
@@ -569,10 +571,14 @@ impl Engine {
                 self.changed(ed);
                 if covers {
                     let (me, p) = (self.clone(), ed.project.clone());
+                    let count = |n: &mut u64| { *n += 1; *n };
+                    let turn = count(self.covers.lock().unwrap().entry(p.id.clone()).or_default());
                     in_background(move || {
                         let made = export::still(&p, &me.studies, p.cover.unwrap_or(0), 270);
-                        if let (Ok((png, _)), Ok(to)) = (made, me.shelves.projects.cover(&p.id)) {
-                            let _ = std::fs::write(to, png);
+                        let covers = me.covers.lock().unwrap();
+                        // Another moment may have been chosen since, and been quicker.
+                        if let (Ok((png, _)), Ok(to), true) = (made, me.shelves.projects.cover(&p.id), covers.get(&p.id) == Some(&turn)) {
+                            replace(&to, &png);
                         }
                     });
                 }
@@ -1516,8 +1522,17 @@ impl Engine {
         let paint = tiny_skia::PixmapPaint { quality: tiny_skia::FilterQuality::Bilinear, ..Default::default() };
         out.draw_pixmap(0, 0, src, &paint, tiny_skia::Transform::from_scale(k, k), None);
         if let Ok(png) = out.encode_png() {
-            let _ = std::fs::write(path, png);
+            let _one = self.covers.lock().unwrap();
+            replace(&path, &png);
         }
+    }
+}
+
+/// Writes a picture that may be looked at meanwhile: the old one or the new one is there, never half of it.
+fn replace(to: &Path, png: &[u8]) {
+    let new = to.with_extension("new");
+    if std::fs::write(&new, png).and_then(|_| std::fs::rename(&new, to)).is_err() {
+        let _ = std::fs::remove_file(new);
     }
 }
 

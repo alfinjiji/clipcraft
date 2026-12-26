@@ -1648,8 +1648,16 @@ fn a_cover_an_own_curve_and_exports_of_closed_projects() {
     // Its own files can be used again, and the cover is not taken for the film.
     let again = clipcraft_engine::media::probe(to.to_str().unwrap()).unwrap();
     assert!(again.has_audio == ffprobe(&to, "stream=codec_name", "a").contains("aac") && again.width == 320 && again.duration > 2 * FLICKS, "{again:?}");
-    let list = app.call(json!({ "cmd": "projects" }));
-    assert!(light(Path::new(list[0]["cover"].as_str().unwrap())) > 0);
+    // Made on the side, so it may come after the export.
+    let began = Instant::now();
+    let cover = loop {
+        if let Some(c) = app.call(json!({ "cmd": "projects" }))[0]["cover"].as_str() {
+            break c.to_string();
+        }
+        assert!(began.elapsed() < Duration::from_secs(60), "no cover was made");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    assert!(light(Path::new(&cover)) > 0);
 }
 
 fn save_sheet(name: &str, f: &Frame) {
