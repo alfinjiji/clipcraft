@@ -23,8 +23,10 @@ Future<void> main(List<String> files) async {
   String? problem;
   try {
     final (data, cache) = await folders();
+    final engine = NativeEngine(data, cache);
+    // After the engine has ended an export that lost its interface.
     await clearUnfinished();
-    session = Session(NativeEngine(data, cache));
+    session = Session(engine);
     final s = session;
     void awake() => keepAwake(
       s.playing.value ||
