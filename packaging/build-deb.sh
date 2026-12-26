@@ -33,7 +33,7 @@ Section: video
 Priority: optional
 Installed-Size: $(du -sk "$pkg" | cut -f1)
 Depends: $libraries, libvulkan1
-Recommends: mesa-vulkan-drivers | vulkan-icd, fonts-noto-color-emoji, espeak-ng
+Recommends: mesa-vulkan-drivers | vulkan-icd, fonts-noto-color-emoji, espeak-ng, pkexec | policykit-1
 Homepage: https://github.com/alfinjiji/clipcraft
 Description: Private, offline video editor
  Cuts, joins and styles videos, photos, sound and text. Everything happens on this computer.

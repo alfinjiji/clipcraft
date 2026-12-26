@@ -68,6 +68,8 @@ pub struct Shared {
     pub info: Mutex<String>,
     /// Requested preview short edge; 0 adapts to the machine.
     pub quality: AtomicU32,
+    /// Show light brighter than white, with everything darker.
+    pub dim: AtomicBool,
     pub short: AtomicU32,
     pub shown: AtomicU64,
     pub dropped: AtomicU64,
@@ -167,6 +169,7 @@ impl Player {
             errors: Default::default(),
             info: Default::default(),
             quality: AtomicU32::new(0),
+            dim: AtomicBool::new(false),
             short: AtomicU32::new(720),
             shown: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
@@ -296,6 +299,7 @@ fn run(s: Arc<Shared>, studies: Studies) {
     let mut pool = FramePool::new((1280, 720));
     pool.studies = studies;
     let mut tier = if renderer.software { 2 } else { 0 };
+    let mut dim = false;
     let mut slow = 0i32;
     let mut last: Option<i64> = None;
     loop {
@@ -339,12 +343,29 @@ fn run(s: Arc<Shared>, studies: Studies) {
         }
         last = Some(index);
 
+        if s.dim.load(SeqCst) != dim {
+            dim = !dim;
+            match if dim { Renderer::dim() } else { Renderer::new() } {
+                Ok(r) => renderer = r,
+                Err(e) => {
+                    s.errors.lock().unwrap().push(e);
+                    dim = !dim;
+                    s.dim.store(dim, SeqCst);
+                }
+            }
+            // Frames that were read before had this light taken away.
+            let studies = pool.studies.clone();
+            pool = FramePool::new((1280, 720));
+            (pool.studies, pool.keep) = (studies, dim);
+        }
+
         let quality = s.quality.load(SeqCst);
         let short = if quality == 0 { TIERS[tier] } else { quality };
         let size = fit_size(&p, short.min(p.width.min(p.height)));
         s.short.store(short, SeqCst);
         pool.set_bound(size);
-        pool.proxies.clone_from(&s.proxies.lock().unwrap());
+        // Light copies know no bright light either.
+        pool.proxies = s.proxies.lock().unwrap().clone().filter(|_| !dim);
         let began = Instant::now();
         match renderer.render(&p, index * frame, size, &mut pool, if playing { frame } else { 0 }) {
             Ok((f, errors)) => {

@@ -36,3 +36,11 @@ Name: desktop; Description: "Put an icon on the desktop"; Flags: unchecked
 
 [Run]
 Filename: "{app}\clipcraft.exe"; Description: "Start ClipCraft"; Flags: nowait postinstall skipifsilent
+; When the app updated itself, it starts again.
+Filename: "{app}\clipcraft.exe"; Flags: nowait; Check: Updated
+
+[Code]
+function Updated: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;

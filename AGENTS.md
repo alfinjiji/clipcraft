@@ -8,19 +8,20 @@ Scope and status: `docs/flutter/PLAN.md`.
 - `engine/`: Rust. `model` and `edit` are pure and hold all editing rules. `media`, `render`,
   `player`, `record` and `export` own native resources. `sound` prepares cleaned and stretched
   sound ahead of playback, `voice` changes voices and lowers music, `study` finds people and
-  measures camera motion, `flow` works out moments between frames, `scopes` measures colours for charts, `follow` follows objects, `face` finds, reshapes and makes up faces, `align` lines up cameras by their sound, `find` finds pauses, new shots and loudness,
-  `music` composes tunes, `lut` keeps colour looks from files, `speech` writes captions, `proxy`
+  measures camera motion, `flow` works out moments between frames, `scopes` measures colours for charts, `follow` follows objects, `face` finds, reshapes and makes up faces, `body` finds and reshapes bodies, `split` parts voices from music, `screen` records the screen, `align` lines up cameras by their sound, `find` finds pauses, new shots and loudness,
+  `music` composes tunes, `lut` keeps colour looks from files, `speech` writes captions, `translate` translates them, `proxy`
   makes light copies for the preview. `api` and `ffi` are the only boundary.
 - `app/`: Flutter. `session.dart` mirrors the engine's state; every change goes through
   `Session.edit`. The interface never decides editing rules.
 - `app/lib/platform.dart`: everything that differs between phone and desktop.
 - `app/linux/runner/preview.cc`, `app/android/app/src/main/cpp/preview.cpp`,
   `app/windows/runner/preview.cpp`, `app/macos/Runner/MainFlutterWindow.swift`: show engine
-  frames as a Flutter texture.
+  frames as a Flutter texture. `screen.cc` (Wayland) and `ScreenRecorder.kt` record the screen.
+- `app/lib/update.dart`: the update button of the desktop app, the only code that goes online.
 - `engine/android.sh`, `windows.sh` (on Linux), `macos.sh` (on a Mac): build FFmpeg, as
   `ffmpeg.sh` says, and the engine. `.github/workflows/desktop.yml` tests and packs the last two.
-- `engine/models/`: the models; `fetch.sh` downloads the speech model, which is not in git.
-  `language.py` makes the caption files users add; `languages.yml` publishes them once. The app takes
+- `engine/models/`: the models; `fetch.sh` downloads those that are not in git.
+  `language.py` and `translate.py` make the files users add; `languages.yml` publishes them once. The app takes
   only files whose hash is in `speech.rs`.
 - `packaging/`, `.github/workflows/release.yml`: every merge to `main` is released. Start commit
   subjects with `feat:` or `fix:`; they set the version and are the release notes.
@@ -33,7 +34,7 @@ Scope and status: `docs/flutter/PLAN.md`.
 - Nothing slow on the interface thread, and nothing that waits in the audio callback.
 - Treat media, captions and project files as hostile. Keep the limits.
 - Kotlin called by name from C++ needs `@Keep`; release builds strip it otherwise.
-- No network access. No control in the interface before it works.
+- No network access but the update button's, and only when pressed. No control in the interface before it works.
 - A new filter, effect, transition or shape goes in the list in `model.rs`, then the shader or
   raster code, then regenerate its picture with the `looks` example. Same for a new template.
 - Exports never use light copies. After changing dependencies run `engine/licences.py`.
@@ -46,6 +47,7 @@ cd engine && cargo test                 # needs ffmpeg tools, espeak-ng and a Vu
 cd engine && CC_SOUND=1 cargo test voice     # recording; needs a speaker and a microphone hearing something
 cd engine && cargo build --release --lib
 cd engine && cargo run --example corrupt -- 60 tests/media/ramp.mp4 tests/media/tone.mp3   # after parser changes
+cd engine && cargo run --example soak -- 300 tests/media/*.*   # after changes to threads or memory
 cd app && flutter analyze && flutter test   # uses the release engine
 cd app && flutter build linux --release
 engine/android.sh arm64-v8a && cd app && flutter build apk --release --target-platform android-arm64

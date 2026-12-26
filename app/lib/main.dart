@@ -104,6 +104,7 @@ class _AppState extends State<App> {
       onExitRequested: () async {
         // Saves the project and its cover before the window closes.
         if (widget.session?.isOpen ?? false) widget.session!.close();
+        widget.session?.engine.quit();
         return AppExitResponse.exit;
       },
     );

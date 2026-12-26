@@ -228,8 +228,12 @@ pub struct Props {
     pub volume: f32,
     /// Removes steady background noise from speech.
     pub denoise: bool,
+    /// What is left of the sound, one of `KEEPS`.
+    pub keep: String,
     /// Reshapes faces: slimmer, bigger eyes, smaller nose, shorter chin, smile; 0 leaves them.
     pub face: [f32; 5],
+    /// Reshapes a body: slimmer waist, legs and arms, wider shoulders, smaller head, longer legs.
+    pub body: [f32; 6],
     /// Lipstick, blush, eye shadow and whiter teeth, 0..1 each.
     pub makeup: [f32; 4],
     /// Colours of the first three.
@@ -317,7 +321,9 @@ impl Default for Props {
             blend: "normal".into(),
             volume: 1.0,
             denoise: false,
+            keep: "all".into(),
             face: [0.0; 5],
+            body: [0.0; 6],
             makeup: [0.0; 4],
             makeup_colors: [[0.72, 0.1, 0.2], [0.95, 0.45, 0.45], [0.45, 0.3, 0.5]],
             eq: [0.0; 3],
@@ -398,6 +404,8 @@ pub const SHAPES: &[&str] = &[
     "circle", "square", "triangle", "star", "heart", "arrow", "bubble", "burst", "ring", "line",
     "check", "cross",
 ];
+/// Everything, or only voices, or all but voices.
+pub const KEEPS: &[&str] = &["all", "voice", "music"];
 pub const VOICES: &[&str] = &["none", "deep", "high", "robot", "telephone", "hall", "echo"];
 pub const REVEALS: &[&str] = &["none", "typewriter", "words", "highlight"];
 pub const KEYFRAMED: &[&str] = &[
@@ -451,6 +459,9 @@ impl Props {
         for v in self.face {
             check("face", v, -1.0, 1.0)?;
         }
+        for v in self.body {
+            check("body", v, -1.0, 1.0)?;
+        }
         for v in self.makeup.iter().chain(self.makeup_colors.iter().flatten()) {
             check("make-up", *v, 0.0, 1.0)?;
         }
@@ -483,6 +494,7 @@ impl Props {
             ("effect", &self.effect, EFFECTS),
             ("mask", &self.mask, MASKS),
             ("voice", &self.voice, VOICES),
+            ("part of the sound", &self.keep, KEEPS),
             ("animation", &self.anim_in, ANIMS),
             ("animation", &self.anim_out, ANIMS),
             ("animation", &self.anim_loop, LOOPS),
@@ -848,9 +860,9 @@ impl Project {
     pub fn frame(&self) -> Time {
         FLICKS * self.fps_den as i64 / self.fps_num as i64
     }
-    /// Nearest frame boundary.
+    /// Nearest frame boundary. Times nobody can mean stay outside any film, but add up safely.
     pub fn snap(&self, t: Time) -> Time {
-        let f = self.frame();
+        let (t, f) = (t.clamp(-MAX_TIME * 4, MAX_TIME * 4), self.frame());
         (t + f / 2).div_euclid(f) * f
     }
     /// All clips, also those joined into one, each with whether it can be seen and heard.
@@ -947,11 +959,10 @@ impl Project {
                 if !ids.insert(&c.id) {
                     return Err("duplicate clip id".into());
                 }
-                if c.start < end
-                    || c.duration < self.frame()
-                    || c.duration > MAX_TIME
-                    || c.start > MAX_TIME
-                {
+                if c.start > MAX_TIME || c.duration > MAX_TIME {
+                    return Err("a film cannot be longer than 12 hours".into());
+                }
+                if c.start < end || c.duration < self.frame() {
                     return Err("clips overlap or have an invalid time".into());
                 }
                 end = c.end();

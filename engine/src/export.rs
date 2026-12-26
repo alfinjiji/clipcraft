@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::mpsc::{Receiver, sync_channel};
 
 type Res<T> = Result<T, String>;
-fn err<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
+pub(crate) fn err<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
     move |e| format!("{what}: {e}")
 }
 
@@ -139,7 +139,7 @@ fn moving_picture(s: &Settings, tmp: &Path, size: (u32, u32), frames: i64, rx: R
 }
 
 /// Encodes sound up to a moment, so that it can be written in step with the picture.
-struct SoundOut {
+pub(crate) struct SoundOut {
     enc: ff::encoder::audio::Encoder,
     stream: usize,
     /// Where in the film the file begins, and where it is now.
@@ -151,7 +151,7 @@ const PLANAR: ff::format::Sample = ff::format::Sample::F32(ff::format::sample::T
 const SOUND_BASE: ff::Rational = ff::Rational(1, RATE as i32);
 
 impl SoundOut {
-    fn open(out: &mut ff::format::context::Output, global: bool) -> Res<SoundOut> {
+    pub fn open(out: &mut ff::format::context::Output, global: bool) -> Res<SoundOut> {
         let codec = ff::encoder::find_by_name("aac").ok_or("no AAC encoder is installed")?;
         let mut a = ff::codec::context::Context::new_with_codec(codec).encoder().audio().map_err(err("encoder"))?;
         a.set_rate(RATE as i32);
@@ -172,9 +172,10 @@ impl SoundOut {
     fn begin(&mut self, at: i64) {
         (self.first, self.sample) = (at, at);
     }
-    fn until(&mut self, p: &Project, pcm: &crate::sound::Bank, end: i64, last: i64, out: &mut ff::format::context::Output, to: ff::Rational) -> Res<()> {
+    /// `fill` gives the sound from a sample on, left and right in turn.
+    pub fn until(&mut self, end: i64, last: i64, out: &mut ff::format::context::Output, to: ff::Rational, fill: impl Fn(i64, &mut [f32])) -> Res<()> {
         while self.sample < end.min(last) {
-            audio::mix(p, pcm, self.sample, &mut self.mixed);
+            fill(self.sample, &mut self.mixed);
             let len = (self.mixed.len() / 2).min((last - self.sample) as usize);
             let mut af = ff::frame::Audio::new(PLANAR, len, ff::ChannelLayout::STEREO);
             af.set_rate(RATE);
@@ -190,13 +191,13 @@ impl SoundOut {
         }
         Ok(())
     }
-    fn finish(&mut self, out: &mut ff::format::context::Output, to: ff::Rational) -> Res<()> {
+    pub fn finish(&mut self, out: &mut ff::format::context::Output, to: ff::Rational) -> Res<()> {
         self.enc.send_eof().map_err(err("encoder"))?;
         drain(&mut self.enc, out, self.stream, SOUND_BASE, to)
     }
 }
 
-fn drain(enc: &mut ff::encoder::Encoder, out: &mut ff::format::context::Output, i: usize, tb: ff::Rational, to: ff::Rational) -> Res<()> {
+pub(crate) fn drain(enc: &mut ff::encoder::Encoder, out: &mut ff::format::context::Output, i: usize, tb: ff::Rational, to: ff::Rational) -> Res<()> {
     let mut pkt = ff::Packet::empty();
     while enc.receive_packet(&mut pkt).is_ok() {
         pkt.set_stream(i);
@@ -224,7 +225,7 @@ fn sound_only(p: &Project, sounds: &Sounds, s: &Settings, progress: &Progress, t
             return Err(CANCELLED.into());
         }
         let end = sound.sample + RATE as i64;
-        sound.until(p, &pcm, end, last, &mut out, to)?;
+        sound.until(end, last, &mut out, to, |at, into| audio::mix(p, &pcm, at, into))?;
         progress.done.store((sound.sample - sound.first) as u64, SeqCst);
     }
     sound.finish(&mut out, to)?;
@@ -288,9 +289,9 @@ fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progr
     }
 }
 
-struct VideoOut {
-    enc: ff::encoder::video::Encoder,
-    pixels: ff::format::Pixel,
+pub(crate) struct VideoOut {
+    pub enc: ff::encoder::video::Encoder,
+    pub pixels: ff::format::Pixel,
     name: String,
 }
 
@@ -306,7 +307,7 @@ pub fn hdr() -> bool {
     HEVC.iter().any(|n| !n.ends_with("_mf") && ff::encoder::find_by_name(n).is_some())
 }
 
-fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
+pub(crate) fn open_video(s: &Settings, size: (u32, u32), global: bool) -> Res<VideoOut> {
     let hdr = s.codec == "hdr";
     let hevc = s.codec == "hevc" || hdr;
     // Hardware first; each candidate must really open before it is used.
@@ -461,7 +462,7 @@ fn encode(p: &Project, sounds: &Sounds, s: &Settings, tmp: &Path, size: (u32, u3
         drain(&mut video, &mut out, 0, vtb, bases[0])?;
         n += 1;
         let until = first + n * (FLICKS / s.fps as i64) / SAMPLE;
-        sound.until(p, &pcm, until, total_samples, &mut out, bases[1])?;
+        sound.until(until, total_samples, &mut out, bases[1], |at, into| audio::mix(p, &pcm, at, into))?;
         progress.done.store(n as u64, SeqCst);
     }
     if n < frames {

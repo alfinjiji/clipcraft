@@ -27,10 +27,18 @@ pub fn clean_name(asset: &str) -> String {
     format!("{asset}.clean")
 }
 
+/// What the clip's sound is called when only the wanted part of it is left.
+pub fn part_name(c: &Clip, asset: &str) -> String {
+    if c.props.keep == "all" { asset.into() } else { crate::split::name(asset, &c.props.keep) }
+}
+
 /// What the clip's sound is called once cleaned and changed as asked.
 pub fn sound_name(c: &Clip) -> Option<String> {
     let Content::Media { asset, frozen: false, .. } = &c.content else { return None };
-    let mut name = if c.props.denoise { clean_name(asset) } else { asset.clone() };
+    let mut name = part_name(c, asset);
+    if c.props.denoise {
+        name = clean_name(&name);
+    }
     if c.props.voice != "none" {
         name = format!("{name}.{}", c.props.voice);
     }
@@ -44,8 +52,9 @@ impl Bank {
         if let Some(p) = self.pcm.get(&sound_name(c)?) {
             return Some((p, true));
         }
-        let clean = self.pcm.get(&clean_name(asset)).filter(|_| c.props.denoise);
-        clean.or_else(|| self.pcm.get(asset)).map(|p| (p, false))
+        let part = part_name(c, asset);
+        let clean = self.pcm.get(&clean_name(&part)).filter(|_| c.props.denoise);
+        clean.or_else(|| self.pcm.get(&part)).or_else(|| self.pcm.get(asset)).map(|p| (p, false))
     }
 }
 
@@ -59,7 +68,7 @@ pub fn stretched(c: &Clip) -> bool {
 pub fn warp_key(c: &Clip) -> u64 {
     let mut h = DefaultHasher::new();
     if let Content::Media { asset, source_in, speed, curve, reversed, .. } = &c.content {
-        (asset, source_in, speed.to_bits(), reversed, c.duration, c.props.denoise, &c.props.voice).hash(&mut h);
+        (asset, source_in, speed.to_bits(), reversed, c.duration, c.props.denoise, &c.props.voice, &c.props.keep).hash(&mut h);
         curve.iter().flatten().for_each(|v| v.to_bits().hash(&mut h));
     }
     h.finish()
@@ -279,6 +288,7 @@ mod tests {
         assert_eq!(out.samples().len(), s.len());
         let loud = |s: &[[i16; 2]]| (s[RATE as usize * 2..].iter().map(|s| (s[0] as f64).powi(2)).sum::<f64>()).sqrt();
         assert!(loud(out.samples()) < loud(&s) / 5.0, "{} {}", loud(out.samples()), loud(&s));
+        drop(out); // Windows keeps files that are in use.
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

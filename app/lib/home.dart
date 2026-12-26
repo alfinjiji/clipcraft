@@ -6,6 +6,7 @@ import 'export.dart';
 import 'panels.dart';
 import 'session.dart';
 import 'ui.dart';
+import 'update.dart';
 
 class Home extends StatefulWidget {
   const Home(this.s, {super.key});
@@ -535,9 +536,6 @@ class _DeletedState extends State<Deleted> {
   );
 }
 
-/// The version, given by the release build.
-const version = String.fromEnvironment('VERSION', defaultValue: 'development');
-
 class Settings extends StatefulWidget {
   const Settings(this.s, {super.key});
   final Session s;
@@ -581,6 +579,15 @@ class _SettingsState extends State<Settings> {
             'ClipCraft $version. Everything happens on this device.',
             style: TextStyle(fontSize: 13),
           ),
+          if (canUpdate)
+            Btn(
+              'Check for updates',
+              icon: 'down',
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (_) => UpdateDialog(widget.s),
+              ),
+            ),
           Btn(
             'Licences',
             onTap: () => showLicensePage(

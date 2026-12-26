@@ -55,8 +55,8 @@ jobs:
           mkdir -p engine/tests/media
           mv app/windows/engine/{unit,journeys}.exe .
           export PATH="$PWD/app/windows/engine:$PATH"
-          ./unit.exe
           export PATH="$PATH:/c/Program Files/eSpeak NG"
+          ./unit.exe
           code=0
           # Two at a time: all draw with one software driver, and one of them plays in real time.
           ./journeys.exe --test-threads 2 &

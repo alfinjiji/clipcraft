@@ -14,6 +14,9 @@ class EngineError implements Exception {
 /// Sends commands to the editing core. Injectable so widget tests can fake it.
 abstract class Engine {
   dynamic call(String cmd, [Map<String, dynamic> args = const {}]);
+
+  /// Ends work that still runs, before the app closes.
+  void quit() {}
 }
 
 typedef _Call = Pointer<Utf8> Function(Pointer<Utf8>);
@@ -41,6 +44,7 @@ class NativeEngine implements Engine {
           Void Function(Pointer<Utf8>),
           void Function(Pointer<Utf8>)
         >('cc_free');
+    _quit = lib.lookupFunction<Void Function(), void Function()>('cc_quit');
     final error = using(
       (a) => lib.lookupFunction<_Init, _Init>('cc_init')(
         data.toNativeUtf8(allocator: a),
@@ -51,6 +55,7 @@ class NativeEngine implements Engine {
   }
 
   late final _Call _call;
+  late final void Function() _quit;
   late final void Function(Pointer<Utf8>) _free;
 
   String _take(Pointer<Utf8> p) {
@@ -58,6 +63,9 @@ class NativeEngine implements Engine {
     _free(p);
     return s;
   }
+
+  @override
+  void quit() => _quit();
 
   @override
   dynamic call(String cmd, [Map<String, dynamic> args = const {}]) {

@@ -234,6 +234,10 @@ class Session extends ChangeNotifier {
     lightCopies = ValueNotifier(chosen['proxies']);
     _readLooks();
     _timer = Timer.periodic(const Duration(milliseconds: 120), (_) => poll());
+    screenRecorder(options['screen'] == true).then((by) {
+      screenBy = by;
+      notifyListeners();
+    }, onError: (_) {});
   }
 
   final Engine engine;
@@ -271,6 +275,13 @@ class Session extends ChangeNotifier {
 
   /// The charts of the colours on screen, while they are shown.
   final scopes = ValueNotifier<Map<String, dynamic>?>(null);
+
+  /// Everything is darker, so that light brighter than white can be seen.
+  final dim = ValueNotifier(false);
+  void setDim(bool on) {
+    if (run('dim', {'on': on}, true) != null) dim.value = on;
+  }
+
   bool _measuring = false;
   int _measured = -1;
   void measure(bool on) {
@@ -278,6 +289,12 @@ class Session extends ChangeNotifier {
     _measured = -1;
     if (!on) scopes.value = null;
   }
+
+  /// Seconds of the screen recorded so far.
+  final screen = ValueNotifier<double?>(null);
+  ScreenBy? screenBy;
+  int _screenAt = 0;
+  Timer? _phone;
 
   /// Seconds recorded and loudness 0..1 while the microphone is on.
   final recording = ValueNotifier<(double, double)?>(null);
@@ -393,6 +410,43 @@ class Session extends ChangeNotifier {
     'clips': [for (final c in selection) c.id],
   });
   void takeApart(Clip c) => edit('unwrap', {'clip': c.id});
+
+  /// The combined clip whose own clips are being edited, as it was in the film.
+  Clip? get inside => _inside;
+  Clip? _inside;
+
+  /// Goes inside a combined clip: its clips are the timeline until [goBack].
+  void goInside(Clip c) {
+    finishDrawing();
+    final at = playhead.value - c.start + (c.content['from'] as int);
+    final r = run('go_inside', {'clip': c.id});
+    if (r == null) return;
+    selected = null;
+    _inside = c;
+    _apply(r);
+    seek(at);
+  }
+
+  void goBack() {
+    final was = _inside;
+    if (was == null) return;
+    finishDrawing();
+    final at = playhead.value;
+    final r = run('go_back');
+    if (r == null) return;
+    selected = null;
+    _inside = null;
+    _apply(r);
+    final now = find(was.id);
+    seek(
+      now == null
+          ? was.start
+          : (now.start - (now.content['from'] as int) + at).clamp(
+              now.start,
+              now.end - frame,
+            ),
+    );
+  }
 
   /// Clips selected besides [selected].
   final _others = <String>{};
@@ -725,6 +779,7 @@ class Session extends ChangeNotifier {
     stopRecording();
     run('close');
     project = null;
+    _inside = null;
     _selected = null;
     _others.clear();
     bounds.value = const [];
@@ -812,6 +867,65 @@ class Session extends ChangeNotifier {
     saved = discard && saved;
     _apply(run('stop_recording', {'discard': discard}));
     poll();
+  }
+
+  /// Starts recording the screen. What was filmed goes to the playhead.
+  Future<bool> recordScreen({required bool sound}) async {
+    if (project == null || screen.value != null || screenBy == null) {
+      return false;
+    }
+    if (playing.value) run('pause');
+    _screenAt = playhead.value;
+    try {
+      if (sound && !await allowMicrophone()) {
+        say('Allow the microphone for ClipCraft in the phone settings first');
+        return false;
+      }
+      if (screenBy != ScreenBy.engine && !await startScreen(sound: sound)) {
+        return false;
+      }
+      if (screenBy == ScreenBy.phone) {
+        final began = DateTime.now();
+        _phone = Timer.periodic(const Duration(seconds: 1), (_) async {
+          if (screen.value == null) return;
+          screen.value = DateTime.now().difference(began).inMilliseconds / 1000;
+          // It was ended from the notification.
+          if (!await screenRuns()) stopScreenRecording();
+        });
+      } else {
+        engine.call('record_screen', {
+          'pushed': screenBy == ScreenBy.desktop,
+          'sound': sound,
+        });
+      }
+    } on FileSystemException catch (e) {
+      say(e.message);
+      return false;
+    } on EngineError catch (e) {
+      say(_sentence(e.message));
+      if (screenBy == ScreenBy.desktop) unawaited(stopScreen(keep: false));
+      return false;
+    }
+    screen.value = 0;
+    return true;
+  }
+
+  Future<void> stopScreenRecording({bool discard = false}) async {
+    if (screen.value == null) return;
+    screen.value = null;
+    _phone?.cancel();
+    if (screenBy != ScreenBy.phone) run('stop_screen', {'discard': discard});
+    if (screenBy == ScreenBy.engine) return;
+    try {
+      final path = await stopScreen(keep: !discard);
+      if (screenBy == ScreenBy.phone && !discard) {
+        path == null
+            ? say('Nothing was recorded')
+            : import([path], at: _screenAt);
+      }
+    } on FileSystemException catch (e) {
+      say(e.message);
+    }
   }
 
   void findBeats(Clip c) {
@@ -1125,6 +1239,21 @@ class Session extends ChangeNotifier {
     if (run('transcribe', args, true) != null) transcribing.value = 0;
   }
 
+  bool _below = false;
+
+  /// Translates the texts of a track, instead of the original or [below] it.
+  void translate(Track t, String to, {required bool below}) {
+    _below = below;
+    final args = {
+      'clips': [
+        for (final c in t.clips)
+          if (c.text != null) c.id,
+      ],
+      'to': to,
+    };
+    if (run('translate', args, true) != null) transcribing.value = 0;
+  }
+
   /// Has a text clip read aloud and puts the voice under it.
   Future<void> readAloud(Clip c, String? language) async {
     final id = project?['id'], at = c.start;
@@ -1177,6 +1306,11 @@ class Session extends ChangeNotifier {
       trial.value = s['trial'];
       studying.value = (s['studying'] as num?)?.toDouble();
       transcribing.value = (s['transcribing'] as num?)?.toDouble();
+      if (s['screen'] case [final num at, final bool ended]
+          when screen.value != null) {
+        screen.value = at.toDouble();
+        if (ended) stopScreenRecording();
+      }
       if (recording.value != null) {
         if (s['recording'] case [
           final num at,
@@ -1309,6 +1443,22 @@ class Session extends ChangeNotifier {
         if (e['error'] case final String m) return say(_sentence(m));
         if ((e['lines'] as List).isEmpty) return say('No speech was heard');
         edit('add_captions', {'items': e['lines'], 'style': captionStyle});
+      case 'screen':
+        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['path'] case final String path) import([path], at: _screenAt);
+      case 'translated':
+        transcribing.value = null;
+        if (project == null) return;
+        if (e['error'] case final String m) return say(_sentence(m));
+        final g = group();
+        for (final l in e['lines'] as List) {
+          final c = find(l['clip']), text = l['text'] as String;
+          if (c == null || text.isEmpty) continue;
+          edit('style', {
+            'clip': c.id,
+            'patch': {'text': _below ? '${c.text!['text']}\n$text' : text},
+          }, g);
+        }
       case 'words':
         transcribing.value = null;
         final c = find(e['clip']);
@@ -1328,7 +1478,12 @@ class Session extends ChangeNotifier {
         adding.value = false;
         if (e['error'] case final String m) return say(_sentence(m));
         options = run('options');
-        spokenLanguage(e['added']);
+        for (final f in options['files'] as List) {
+          final all = f['languages'] as List;
+          if (f['name'] == e['added'] && all.length == 1) {
+            spokenLanguage(all[0]);
+          }
+        }
         notifyListeners();
       case 'made':
         making.value = false;

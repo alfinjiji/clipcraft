@@ -140,6 +140,7 @@ class _EditorPageState extends State<EditorPage>
 
   void _export() {
     if (s.isEmpty) return s.say('Add a clip before exporting');
+    s.goBack();
     s.finishDrawing();
     showExport(context, s, _phone);
   }
@@ -158,7 +159,9 @@ class _EditorPageState extends State<EditorPage>
   Widget build(BuildContext context) => PopScope(
     canPop: false,
     onPopInvokedWithResult: (done, _) {
-      if (!done) sheet != null ? setState(() => sheet = null) : s.close();
+      if (done) return;
+      if (sheet != null) return setState(() => sheet = null);
+      s.inside != null ? s.goBack() : s.close();
     },
     child: Focus(
       focusNode: _focus,
@@ -350,6 +353,31 @@ class _EditorPageState extends State<EditorPage>
     ),
   );
 
+  /// Shown while the clips in a combined clip are edited.
+  Widget _inside() => ListenableBuilder(
+    listenable: s,
+    builder: (context, _) => s.inside == null
+        ? const SizedBox.shrink()
+        : Container(
+            color: C.raised,
+            padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+            child: Row(
+              children: [
+                const Ico('many', size: 18, color: C.accent),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Inside a combined clip',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ),
+                Btn('Back to the film', icon: 'check', onTap: s.goBack),
+              ],
+            ),
+          ),
+  );
+
   // ---- Desktop ----
 
   Widget _desktopBody(BoxConstraints box) => Column(
@@ -387,6 +415,7 @@ class _EditorPageState extends State<EditorPage>
         ),
       ),
       _toolbar(),
+      _inside(),
       Expanded(
         flex: 38,
         child: Timeline(s, view, phone: false, onTransition: _transition),
@@ -727,6 +756,7 @@ class _EditorPageState extends State<EditorPage>
             ),
           ),
         ),
+        _inside(),
         if (open)
           SizedBox(height: box.maxHeight * 0.44, child: _sheet())
         else ...[
@@ -816,7 +846,10 @@ class _EditorPageState extends State<EditorPage>
                   () => s.edit('reverse', {'clip': c.id}),
                 ),
               ],
-              if (c.isFilm) item('many', 'Take apart', () => s.takeApart(c)),
+              if (c.isFilm) ...[
+                item('many', 'Go inside', () => s.goInside(c)),
+                item('split', 'Take apart', () => s.takeApart(c)),
+              ],
               item('copy', 'Duplicate', _duplicate),
               item('copy', 'Copy', s.copy),
               if (s.copied.value.isNotEmpty) ...[

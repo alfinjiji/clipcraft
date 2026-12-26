@@ -3,7 +3,7 @@
 //! allowed and dimensions are bounded before any buffer is allocated.
 
 use crate::model::*;
-use crate::sound::{Bank, clean_name, stretched, warp_key};
+use crate::sound::{Bank, clean_name, part_name, stretched, warp_key};
 use ffmpeg_next as ff;
 use ff::ffi;
 use std::collections::{HashMap, VecDeque};
@@ -883,13 +883,27 @@ impl Sounds {
             }
             let bank = self.snapshot();
             let Content::Media { asset, frozen: false, .. } = &c.content else { continue };
-            let plain = bank.pcm.get(asset);
-            if c.props.denoise
-                && !bank.pcm.contains_key(&clean_name(asset))
-                && let Some(pcm) = plain
+            let part = part_name(c, asset);
+            if !bank.pcm.contains_key(&part)
+                && let Some(pcm) = bank.pcm.get(asset)
             {
-                crate::sound::cache_clean(asset, pcm, cache)?;
-                self.insert(&clean_name(asset), Arc::new(Pcm::load(&pcm_path(cache, &clean_name(asset)))?));
+                if !crate::split::available() {
+                    return Err("this copy of ClipCraft was built without what takes voices apart".into());
+                }
+                let to = ["voice", "music"].map(|k| pcm_path(cache, &crate::split::name(asset, k)));
+                if !crate::split::cache(pcm, [&to[0], &to[1]], stop)? {
+                    break;
+                }
+                self.insert(&part, Arc::new(Pcm::load(&pcm_path(cache, &part))?));
+                changed = true;
+            }
+            let bank = self.snapshot();
+            if c.props.denoise
+                && !bank.pcm.contains_key(&clean_name(&part))
+                && let Some(pcm) = bank.pcm.get(&part)
+            {
+                crate::sound::cache_clean(&part, pcm, cache)?;
+                self.insert(&clean_name(&part), Arc::new(Pcm::load(&pcm_path(cache, &clean_name(&part)))?));
                 changed = true;
             }
             let bank = self.snapshot();

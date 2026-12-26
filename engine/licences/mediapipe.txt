@@ -1,5 +1,5 @@
-MediaPipe Selfie Segmenter, MediaPipe BlazeFace, MediaPipe Face Landmarker
-Copyright Google. Converted to ONNX by engine/models/convert.py.
+MediaPipe Selfie Segmenter, MediaPipe BlazeFace, MediaPipe Face Landmarker, MediaPipe Pose Landmarker
+Copyright Google. Converted to ONNX by engine/models/convert.py, the last one by the OpenCV project.
 
                                  Apache License
                            Version 2.0, January 2004

@@ -6,7 +6,9 @@ import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
@@ -52,6 +54,9 @@ class MainActivity : FlutterActivity() {
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                     }) { copyIn(it, result) }
                     "film" -> film(result)
+                    "screen_start" -> screen(call.arguments == true, result)
+                    "screen_running" -> result.success(ScreenRecorder.running)
+                    "screen_stop" -> ScreenRecorder.finish(this, call.arguments == true) { result.success(it) }
                     "read" -> choose(result, READ, Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = "*/*" // Few phones know a type for captions.
@@ -93,6 +98,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (requestCode == NOTES) return askForScreen()
         if (requestCode != MICROPHONE) return super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         asking?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         asking = null
@@ -146,6 +152,31 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private var showing: Pair<MethodChannel.Result, Boolean>? = null
+
+    /** Asks whether the screen may be recorded, then begins. The answer is false if the person said no. */
+    private fun screen(sound: Boolean, result: MethodChannel.Result) {
+        showing?.first?.success(false)
+        showing = result to sound
+        // Only for the button in the notification; recording works without.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTES)
+        }
+        askForScreen()
+    }
+
+    private fun askForScreen() {
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent(), SCREEN)
+        } catch (e: ActivityNotFoundException) {
+            showing?.first?.error("screen", "This phone cannot record its screen", null)
+            showing = null
+        }
+    }
+
     @Deprecated("FlutterActivity is a plain activity, so this is the available way")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (requestCode == FILM) {
@@ -154,6 +185,14 @@ class MainActivity : FlutterActivity() {
             if (resultCode == RESULT_OK) return copyIn(listOf(uri), result)
             contentResolver.delete(uri, null, null)
             return result.success(null)
+        }
+        if (requestCode == SCREEN) {
+            val (result, sound) = showing ?: return
+            showing = null
+            if (resultCode != RESULT_OK || data == null) return result.success(false)
+            return ScreenRecorder.start(this, data, sound) { error ->
+                if (error == null) result.success(true) else result.error("screen", error, null)
+            }
         }
         if (requestCode !in listOf(PICK, READ, WRITE)) {
             @Suppress("DEPRECATION")
@@ -307,5 +346,7 @@ class MainActivity : FlutterActivity() {
         const val FILM = 75
         const val WRITE = 73
         const val MICROPHONE = 74
+        const val SCREEN = 76
+        const val NOTES = 77
     }
 }
