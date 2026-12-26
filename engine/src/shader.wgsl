@@ -29,15 +29,22 @@ struct Layer {
   look: vec4f,    // steadied view: a, b, x, y in picture heights
   more: vec4f,    // sharpen, smooth skin, 1 = colours are mixed, 1 = curves
   place: vec4f,   // mask centre x, y, cos, sin
-  mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta; w: strength of the look, number of warps
+  mixer: array<vec4f, 6>, // hue, saturation, lightness of red, yellow, green, cyan, blue, magenta; w: strength of the look, number of warps, way to the next frame, number of corners, 1 = make-up, whiter teeth
   curves: array<vec4f, 5>, // what 0, 1/4, 1/2, 3/4, 1 become, for red, green, blue and all light
-  warps: array<vec4f, 78>, // in pairs: centre, reach, growth; shift. In picture heights
+  warps: array<vec4f, 80>, // in pairs: centre, reach, growth; shift. In picture heights
+  corners: array<vec4f, 16>, // of a drawn mask, two in each
+  makeup: array<vec4f, 3>, // colour and strength on lips, cheeks and eyelids
+  bands: array<vec4f, 20>, // of a body, in pairs: middle, direction; half length, reach aside, how much narrower
+  rows: array<vec4f, 2>, // top of the head, hip and ankle: where they were and where they go
 }
 @group(0) @binding(0) var<uniform> u: Layer;
 @group(0) @binding(1) var smp: sampler;
 @group(0) @binding(2) var src: texture_2d<f32>;
 @group(0) @binding(5) var people: texture_2d<f32>;
 @group(0) @binding(6) var table: texture_2d<f32>;
+@group(0) @binding(7) var later: texture_2d<f32>;
+@group(0) @binding(8) var flow: texture_2d<f32>; // right, left, down, up
+@group(0) @binding(9) var places: texture_2d<f32>; // of make-up: lips, cheeks, eyelids, teeth
 
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 
@@ -53,9 +60,30 @@ fn person(uv: vec2f) -> f32 {
   return sum / 9.0;
 }
 
-// Where to look so that parts of a face seem moved. `face.rs` checks that this never folds.
-fn reshaped(q: vec2f) -> vec2f {
+// Where to look so that parts of a face or body seem moved. `face.rs` and `body.rs` check that this never folds.
+fn reshaped(p: vec2f) -> vec2f {
+  var q = p;
+  // Rows for longer legs. Beyond the picture's edge nothing moves.
+  let to = vec4f(u.rows[1].xyz, 0.5);
+  let was = vec4f(u.rows[0].xyz, 0.5);
+  if (u.rows[0].w > 0.5 && abs(q.y) < 0.5) {
+    let start = vec4f(-0.5, to.xyz);
+    let old = vec4f(-0.5, was.xyz);
+    let part = clamp((vec4f(q.y) - start) / max(to - start, vec4f(1e-4)), vec4f(0.0), vec4f(1.0));
+    q.y = -0.5 + dot(part, was - old);
+  }
   var out = q;
+  for (var i = 0; i < 10; i++) {
+    let b = u.bands[i * 2 + 1];
+    if (b.z != 0.0) {
+      let at = u.bands[i * 2];
+      let d = q - at.xy;
+      let aside = d.y * at.z - d.x * at.w;
+      let e = vec2f(dot(d, at.zw), aside) / b.xy;
+      let k = max(vec2f(1.0) - e * e, vec2f(0.0));
+      out += vec2f(-at.w, at.z) * k.x * k.x * k.y * k.y * b.z * aside;
+    }
+  }
   let n = i32(u.mixer[1].w);
   for (var i = 0; i < n; i++) {
     let w = u.warps[i * 2];
@@ -66,6 +94,28 @@ fn reshaped(q: vec2f) -> vec2f {
   return out;
 }
 
+// The picture, or a moment on the way to the next frame: both are moved to meet there.
+fn moment(uv: vec2f) -> vec4f {
+  let f = u.mixer[2].w;
+  if (f <= 0.0) { return textureSampleLevel(src, smp, uv, 0.0); }
+  let m = textureSampleLevel(flow, smp, uv, 0.0);
+  let d = m.xz - m.yw;
+  return mix(textureSampleLevel(src, smp, uv - d * f, 0.0), textureSampleLevel(later, smp, uv + d * (1.0 - f), 0.0), f);
+}
+
+// Make-up colours the skin but keeps its light and shade.
+fn made_up(s: vec4f, uv: vec2f) -> vec4f {
+  let m = textureSampleLevel(places, smp, uv, 0.0) * vec4f(u.makeup[0].w, u.makeup[1].w, u.makeup[2].w, u.mixer[5].w);
+  let light = beyond(s.rgb);
+  var c = s.rgb / light;
+  let l = dot(c, LUMA);
+  c = mix(c, u.makeup[0].rgb * (0.3 + 1.2 * l) + 0.25 * smoothstep(0.6, 1.0, l), m.x * 0.85);
+  c = mix(c, c * (0.35 + 0.75 * u.makeup[1].rgb), m.y * 0.8);
+  c = mix(c, c * (0.15 + u.makeup[2].rgb), m.z * 0.8);
+  c = mix(c, min(vec3f(l) * vec3f(1.12, 1.12, 1.1) + 0.06, vec3f(1.0)), m.w * smoothstep(0.3, 0.5, l) * 0.8);
+  return vec4f(c * light, s.a);
+}
+
 fn fetch(uv_in: vec2f) -> vec4f {
   var uv = clamp(uv_in, u.crop.xy, 1.0 - u.crop.zw);
   uv = select(uv, 1.0 - uv, u.flip.xy > vec2f(0.5));
@@ -73,11 +123,14 @@ fn fetch(uv_in: vec2f) -> vec4f {
   let seen = vec2f(u.look.x * q.x - u.look.y * q.y + u.look.z, u.look.y * q.x + u.look.x * q.y + u.look.w);
   uv = reshaped(seen) / vec2f(u.canvas.w, 1.0) + 0.5;
   let there = select(1.0, smoothstep(0.4, 0.75, person(uv)), u.key.w > 0.5);
+  let upright = uv;
   let turns = i32(u.rot.z);
   if (turns == 1) { uv = vec2f(uv.y, 1.0 - uv.x); }
   if (turns == 2) { uv = 1.0 - uv; }
   if (turns == 3) { uv = vec2f(1.0 - uv.y, uv.x); }
-  return textureSampleLevel(src, smp, uv, 0.0) * there;
+  var s = moment(uv);
+  if (u.mixer[4].w > 0.5) { s = made_up(s, upright); }
+  return s * there;
 }
 
 fn hash(p: vec2f) -> f32 {
@@ -86,73 +139,146 @@ fn hash(p: vec2f) -> f32 {
   return fract((q.x + q.y) * q.z);
 }
 
-fn effect_sample(uv0: vec2f) -> vec4f {
-  let fx = i32(u.flip.z);
-  let a = u.flip.w;
-  let t = u.canvas.z;
-  let aspect = u.rect.z / max(u.rect.w, 1.0);
-  var uv = uv0;
+// How often an effect looks at the picture.
+fn looks(fx: i32) -> i32 {
+  switch fx {
+    case 4, 15, 27 { return 2; }
+    case 2, 16 { return 3; }
+    case 8, 23, 28 { return 5; }
+    case 12, 29 { return 25; }
+    case 13 { return 16; }
+    default { return 1; }
+  }
+}
+
+// Video tape: lines tremble, a band of noise wanders. The new x, and how much noise there is.
+fn tape(uv: vec2f, a: f32, t: f32) -> vec2f {
+  let band = 1.0 - smoothstep(0.0, 0.05, abs(uv.y - fract(1.0 - t * 0.13)));
+  return vec2f(uv.x + (hash(vec2f(floor(uv.y * 240.0), floor(t * 24.0))) - 0.5) * (0.004 + 0.05 * band) * a, band);
+}
+
+// Where an effect looks for the `i`th time.
+fn look_at(fx: i32, i: i32, uv: vec2f, aspect: f32, a: f32, t: f32) -> vec2f {
+  let side = f32(i) - 1.0;
   switch fx {
     case 1 { // pixelate
       let n = vec2f(mix(160.0, 10.0, sqrt(a)) * vec2f(aspect, 1.0));
-      return fetch((floor(uv * n) + 0.5) / n);
+      return (floor(uv * n) + 0.5) / n;
     }
-    case 2 { // rgb split
-      let d = vec2f(0.03 * a * (0.7 + 0.3 * sin(t * 9.0)), 0.0);
-      let l = fetch(uv - d); let m = fetch(uv); let r = fetch(uv + d);
-      return vec4f(l.r, m.g, r.b, max(m.a, max(l.a, r.a)));
-    }
-    case 3 { uv.x += sin(uv.y * 24.0 + t * 5.0) * 0.04 * a; return fetch(uv); }
-    case 4 { return mix(fetch(uv), fetch(vec2f(0.5 - abs(uv.x - 0.5), uv.y)), step(0.001, a)); }
-    case 8 { // edges
+    case 2 { return uv + vec2f(0.03 * a * (0.7 + 0.3 * sin(t * 9.0)), 0.0) * side; } // rgb split
+    case 3 { return vec2f(uv.x + sin(uv.y * 24.0 + t * 5.0) * 0.04 * a, uv.y); }
+    case 4 { return select(uv, vec2f(0.5 - abs(uv.x - 0.5), uv.y), i == 1); }
+    case 8, 28 { // edges, and lines of light: right, left, down, up
       let e = vec2f(1.0) / max(u.rect.zw * 2.0, vec2f(1.0));
-      let gx = dot(fetch(uv + vec2f(e.x, 0.0)).rgb - fetch(uv - vec2f(e.x, 0.0)).rgb, LUMA);
-      let gy = dot(fetch(uv + vec2f(0.0, e.y)).rgb - fetch(uv - vec2f(0.0, e.y)).rgb, LUMA);
-      let c = fetch(uv);
-      return vec4f(mix(c.rgb, vec3f(clamp(length(vec2f(gx, gy)) * 4.0, 0.0, 1.0)) * c.a, a), c.a);
+      let way = select(1.0, -1.0, i % 2 == 0);
+      return uv + e * way * vec2f(f32(i == 1 || i == 2), f32(i > 2));
     }
-    case 12 { // glow
-      let base = fetch(uv);
-      var soft = vec3f(0.0);
-      for (var i = 0; i < 24; i++) {
-        let an = f32(i) * 2.39996;
-        let r = 0.05 * sqrt((f32(i) + 0.5) / 24.0);
-        let s = fetch(uv + vec2f(cos(an) / aspect, sin(an)) * r).rgb;
-        soft += max(s - 0.45, vec3f(0.0)) * 1.8 / 24.0;
-      }
-      return vec4f(max(base.rgb, min(1.0 - (1.0 - base.rgb) * (1.0 - soft * a * 1.6 * base.a), vec3f(base.a))), base.a);
+    case 12, 29 { // glow, soft focus: a spiral around the point
+      if (i == 0) { return uv; }
+      let an = side * 2.39996;
+      return uv + vec2f(cos(an) / aspect, sin(an)) * select(0.035, 0.05, fx == 12) * sqrt((side + 0.5) / 24.0);
     }
-    case 13 { // zoom blur
-      var sum = vec4f(0.0);
-      for (var i = 0; i < 16; i++) { sum += fetch((uv - 0.5) * (1.0 - a * 0.35 * f32(i) / 16.0) + 0.5); }
-      return sum / 16.0;
-    }
+    case 13 { return (uv - 0.5) * (1.0 - a * 0.35 * f32(i) / 16.0) + 0.5; } // zoom blur
     case 14 { // fisheye
       let q = (uv - 0.5) * 2.0;
       let r = length(q) / 1.41421;
-      return fetch(q * mix(1.0, 0.45 + 0.55 * r * r, a) * 0.5 + 0.5);
+      return q * mix(1.0, 0.45 + 0.55 * r * r, a) * 0.5 + 0.5;
     }
     case 15 { // kaleidoscope
+      if (i == 0) { return uv; }
       let q = (uv - 0.5) * vec2f(aspect, 1.0);
       let part = 6.28318 / (4.0 + 2.0 * floor(a * 4.0));
       let an = abs(fract(atan2(q.y, q.x) / part + 0.25) - 0.5) * part;
-      let c = fetch(vec2f(cos(an), sin(an)) * length(q) / vec2f(aspect, 1.0) + 0.5);
-      return mix(fetch(uv), c, step(0.001, a));
+      return vec2f(cos(an), sin(an)) * length(q) / vec2f(aspect, 1.0) + 0.5;
     }
     case 16 { // glitch: strips jump sideways a few times a second
       let beat = floor(t * 7.0);
       let strip = floor(uv.y * 18.0);
       let on = step(1.0 - 0.45 * a, hash(vec2f(strip, beat)));
-      let d = vec2f((hash(vec2f(strip + 7.0, beat)) - 0.5) * 0.25 * a * on, 0.0);
-      let e = vec2f(0.012 * a * (0.4 + on), 0.0);
-      let l = fetch(uv + d - e); let m = fetch(uv + d); let r = fetch(uv + d + e);
-      return vec4f(l.r, m.g, r.b, max(m.a, max(l.a, r.a)));
+      return uv + vec2f((hash(vec2f(strip + 7.0, beat)) - 0.5) * 0.25 * a * on + 0.012 * a * (0.4 + on) * side, 0.0);
     }
     case 17 { // old film: the frame trembles
       let n = floor(t * 12.0);
-      return fetch(uv + (vec2f(hash(vec2f(n, 1.0)), hash(vec2f(n, 2.0))) - 0.5) * vec2f(0.004, 0.014) * a);
+      return uv + (vec2f(hash(vec2f(n, 1.0)), hash(vec2f(n, 2.0))) - 0.5) * vec2f(0.004, 0.014) * a;
     }
-    default { return fetch(uv); }
+    case 20 { // magnify, about the middle of the mask
+      let c = u.place.xy / 2.0 + 0.5;
+      return c + (uv - c) / (1.0 + 3.0 * a);
+    }
+    case 21 { // hexagons
+      let size = mix(0.008, 0.07, sqrt(a));
+      let q = uv * vec2f(aspect, 1.0) / size;
+      let s = vec2f(1.0, 1.7320508);
+      let one = (floor(q / s) + 0.5) * s;
+      let two = (floor(q / s - 0.5) + 1.0) * s;
+      let near = select(two, one, distance(q, one) < distance(q, two));
+      return near * size / vec2f(aspect, 1.0);
+    }
+    case 23 { // video tape: around the point from left to right
+      let x = select(f32(i) - select(3.0, 2.0, i > 2), 0.0, i == 0);
+      return vec2f(tape(uv, a, t).x + 0.007 * a * x, uv.y);
+    }
+    case 25 { // swirl
+      let q = (uv - 0.5) * vec2f(aspect, 1.0);
+      let k = max(1.0 - length(q) * 2.0, 0.0);
+      let an = k * k * a * 7.0;
+      return vec2f(q.x * cos(an) - q.y * sin(an), q.x * sin(an) + q.y * cos(an)) / vec2f(aspect, 1.0) + 0.5;
+    }
+    case 26 { // ripples
+      let q = (uv - 0.5) * vec2f(aspect, 1.0);
+      let r = length(q);
+      return uv + q / max(r, 0.001) * sin(r * 45.0 - t * 7.0) * 0.02 * a / vec2f(aspect, 1.0);
+    }
+    case 27 { return select(uv, fract(uv * 2.0), i == 1); }
+    default { return uv; }
+  }
+}
+
+// `fetch` is large, and the compiler of Windows copies it to every place that calls it, which
+// once took it four times as long, for every preview and every export. So all effects share one call: where to look, then what to make of it.
+fn effect_sample(uv: vec2f) -> vec4f {
+  let fx = i32(u.flip.z);
+  let a = u.flip.w;
+  let t = u.canvas.z;
+  let aspect = u.rect.z / max(u.rect.w, 1.0);
+  var k: array<vec4f, 5>;
+  var sum = vec4f(0.0); // of all but the first, which is the point itself
+  let n = looks(fx);
+  for (var i = 0; i < n; i++) {
+    var s = fetch(look_at(fx, i, uv, aspect, a, t));
+    if (i < 5) { k[i] = s; }
+    if (fx == 12) { s = vec4f(max(s.rgb - 0.45, vec3f(0.0)) * 1.8 / 24.0, 0.0); }
+    if (i > 0) { sum += s; }
+  }
+  let c = k[0];
+  switch fx {
+    case 2, 16 { return vec4f(c.r, k[1].g, k[2].b, max(k[1].a, max(c.a, k[2].a))); }
+    case 4, 15, 27 { return mix(c, k[1], step(0.001, a)); }
+    case 8, 28 {
+      let g = length(vec2f(dot(k[1].rgb - k[2].rgb, LUMA), dot(k[3].rgb - k[4].rgb, LUMA)));
+      if (fx == 28) {
+        let k = clamp(g * 5.0, 0.0, 1.0);
+        let tone = 0.5 + 0.5 * cos(6.28318 * (vec3f(0.0, 0.33, 0.67) + uv.x * 0.6 + uv.y * 0.4 + t * 0.15));
+        return vec4f(mix(c.rgb, c.rgb * 0.18 + mix(tone, vec3f(1.0), k * k * 0.5) * k * c.a, a), c.a);
+      }
+      return vec4f(mix(c.rgb, vec3f(clamp(g * 4.0, 0.0, 1.0)) * c.a, a), c.a);
+    }
+    case 12 { return vec4f(max(c.rgb, min(1.0 - (1.0 - c.rgb) * (1.0 - sum.rgb * a * 1.6 * c.a), vec3f(c.a))), c.a); }
+    case 13 { return (c + sum) / 16.0; }
+    case 23 { // colours run
+      let now = tape(uv, a, t);
+      let l = dot(c.rgb, LUMA);
+      let soft = sum / 4.0;
+      let run = soft.rgb - dot(soft.rgb, LUMA) + l;
+      let lines = 1.0 - 0.18 * a * step(0.5, fract(uv.y * 240.0));
+      let noise = now.y * a * 0.5 * step(0.7, hash(vec2f(floor(now.x * 200.0), floor(uv.y * 240.0) + floor(t * 24.0))));
+      return vec4f(clamp(mix(c.rgb, run, a) * lines + noise * c.a, vec3f(0.0), vec3f(max(c.a, l))), c.a);
+    }
+    case 29 {
+      let s = sum / 24.0;
+      return vec4f(mix(c.rgb, c.rgb + s.rgb - c.rgb * s.rgb / max(c.a, 0.0001), a * 0.45) * 0.9 + s.rgb * 0.1, c.a);
+    }
+    default { return c; }
   }
 }
 
@@ -288,6 +414,26 @@ fn star(p0: vec2f) -> f32 {
   return -dot(q - vec2f(1.0, 0.0), n);
 }
 
+// Distance to the edge of the drawn shape; less than 0 inside.
+fn drawn(p: vec2f, size: f32) -> f32 {
+  let n = min(i32(u.mixer[3].w), 32);
+  let k = u.rect.zw / max(min(u.rect.z, u.rect.w), 1.0) * size;
+  var d = 1000.0;
+  var side = 1.0;
+  var b = u.corners[(n - 1) / 2];
+  var last = select(b.xy, b.zw, (n - 1) % 2 == 1) * k;
+  for (var i = 0; i < n; i++) {
+    b = u.corners[i / 2];
+    let c = select(b.xy, b.zw, i % 2 == 1) * k;
+    let e = last - c;
+    let w = p - c;
+    d = min(d, length(w - e * clamp(dot(w, e) / max(dot(e, e), 0.000001), 0.0, 1.0)));
+    if ((c.y > p.y) != (last.y > p.y) && p.x < e.x * (p.y - c.y) / e.y + c.x) { side = -side; }
+    last = c;
+  }
+  return d * side;
+}
+
 fn mask_alpha(uv: vec2f) -> f32 {
   let kind = i32(u.mask.x);
   if (kind == 0) { return 1.0; }
@@ -301,6 +447,7 @@ fn mask_alpha(uv: vec2f) -> f32 {
     case 2 { let q = abs(p) - vec2f(s * u.rect.z / k, s * u.rect.w / k); d = max(q.x, q.y); }
     case 3 { d = abs(p.y) - s; }
     case 4 { d = heart(p / (s * 1.6)) * s * 1.6; }
+    case 6 { d = drawn(p, s * 2.0); }
     default { d = star(p / s) * s; }
   }
   let f = max(u.mask.z, 1.5 / max(k, 1.0));
@@ -323,7 +470,10 @@ fn mask_alpha(uv: vec2f) -> f32 {
   if (u.more.x > 0.0) {
     // A fixed part of the picture, so preview and export agree.
     let e = vec2f(min(u.canvas.x, u.canvas.y) / 900.0) / (u.rect.zw * 2.0);
-    let near = fetch(uv + vec2f(e.x, 0.0)) + fetch(uv - vec2f(e.x, 0.0)) + fetch(uv + vec2f(0.0, e.y)) + fetch(uv - vec2f(0.0, e.y));
+    var near = vec4f(0.0);
+    for (var i = 0; i < 4; i++) {
+      near += fetch(uv + e * select(1.0, -1.0, i % 2 == 1) * vec2f(f32(i < 2), f32(i > 1)));
+    }
     s = vec4f(clamp(s.rgb + (s.rgb - near.rgb / 4.0) * u.more.x * 2.5, vec3f(0.0), vec3f(s.a * select(1.0, 2.06, DEEP))), s.a);
   }
   var a = s.a;
@@ -370,6 +520,28 @@ fn mask_alpha(uv: vec2f) -> f32 {
     let l = clamp(dot(c, LUMA), 0.0, 1.0);
     let ink = 1.0 - smoothstep(-0.12, 0.12, d - 0.72 * sqrt(1.0 - l));
     c = mix(c, mix(min(c * 1.25 + 0.15, vec3f(1.0)), c * 0.3, ink), min(amt * 2.5, 1.0));
+  }
+
+  if (fx == 22) { // light leak: warm light drifts in from the edges
+    let q = uv + vec2f(sin(t * 0.7) * 0.2, cos(t * 0.5) * 0.15);
+    let one = exp(-dot(q - vec2f(0.0, 0.2), q - vec2f(0.0, 0.2)) * 4.0);
+    let two = exp(-dot(q - vec2f(1.05, 0.9), q - vec2f(1.05, 0.9)) * 5.0) * (0.7 + 0.3 * sin(t * 1.3));
+    let light = (vec3f(1.0, 0.42, 0.12) * one + vec3f(1.0, 0.25, 0.4) * two) * amt * 1.3;
+    c = 1.0 - (1.0 - clamp(c, vec3f(0.0), vec3f(1.0))) * (1.0 - clamp(light, vec3f(0.0), vec3f(1.0)));
+  }
+  if (fx == 24) { // snow
+    let shape = vec2f(u.rect.z / u.rect.w, 1.0);
+    for (var i = 1; i <= 4; i++) {
+      let z = f32(i);
+      let n = 5.0 + z * 4.0;
+      var q = uv * shape * n;
+      q.y -= t * (2.6 - z * 0.3);
+      q.x += sin(t * 0.8 + z * 2.0 + q.y * 0.3) * 0.5;
+      let cell = floor(q);
+      let turn = vec2f(hash(cell + z * 13.0), hash(cell + z * 29.0));
+      let d = distance(fract(q), 0.25 + 0.5 * turn);
+      c = mix(c, vec3f(1.0), (1.0 - smoothstep(0.05, 0.16, d)) * step(turn.x, amt) * (1.1 - z * 0.18));
+    }
   }
 
   c = mix(c, clamp(filtered(c, i32(u.adj2.y)), vec3f(0.0), vec3f(1.0)), u.adj2.z);
@@ -468,6 +640,53 @@ fn transition(uv: vec2f) -> vec4f {
       let turn = hash(floor(uv * n) + 3.0);
       return mix(pick(false, uv), pick(true, uv), smoothstep(turn * 0.8, turn * 0.8 + 0.2, p));
     }
+    case 18 {
+      let q = (uv - 0.5) * vec2f(m.a.w, 1.0) * 2.0;
+      let s = e * (1.0 + m.a.w) * 2.2 + 0.0001;
+      return mix(pick(false, uv), pick(true, uv), 1.0 - smoothstep(-0.01, 0.01, heart(q / s) * s));
+    }
+    case 19 { return mix(pick(false, uv), pick(true, uv), 1.0 - smoothstep(e * 1.04 - 0.04, e * 1.04, (uv.x + uv.y) / 2.0)); }
+    case 20 { // two halves open like doors
+      let d = vec2f(select(-e, e, uv.x < 0.5) * 0.5, 0.0);
+      return select(pick(true, uv), pick(false, uv + d), abs(uv.x - 0.5) > e * 0.5);
+    }
+    case 21 {
+      let k = 1.0 - abs(p * 2.0 - 1.0);
+      let c = pick(p >= 0.5, (uv - 0.5) * (1.0 - 0.12 * k) + 0.5);
+      return vec4f(min(c.rgb * (1.0 + 2.5 * k * k) + k * k * k * 0.8 * c.a, vec3f(c.a)), c.a);
+    }
+    case 22 { // strips slide in from both sides
+      let way = select(-1.0, 1.0, fract(uv.y * 4.0) < 0.5);
+      return over(pick(true, uv + vec2f((1.0 - e) * way, 0.0)), pick(false, uv - vec2f(e * way, 0.0)));
+    }
+    case 23 { // the old picture runs down
+      let late = hash(vec2f(floor(uv.x * 60.0), 1.0)) * 0.35;
+      let d = max(p * 1.35 - late, 0.0);
+      return over(pick(false, uv - vec2f(0.0, d * d)), pick(true, uv));
+    }
+    case 24 { // a fast turn of the camera
+      let k = 1.0 - abs(p * 2.0 - 1.0);
+      let first = p < 0.5;
+      let at = select(e - 1.0, e, first);
+      var sum = vec4f(0.0);
+      for (var i = 0; i < 12; i++) {
+        let x = uv.x + at + (f32(i) / 11.0 - 0.5) * k * 0.35;
+        sum += pick(!first, vec2f(1.0 - abs(fract(x / 2.0) * 2.0 - 1.0), uv.y));
+      }
+      return sum / 12.0;
+    }
+    case 25 {
+      let k = 1.0 - abs(p * 2.0 - 1.0);
+      let beat = floor(p * 14.0);
+      let part = floor(uv * vec2f(5.0, 16.0));
+      let d = vec2f((hash(part + beat) - 0.5) * 0.35 * k * step(0.45, hash(part.yy + beat * 3.0)), 0.0);
+      let to = hash(part + beat * 7.0) < p;
+      let s = vec2f(0.015 * k, 0.0);
+      let l = pick(to, clamp(uv + d - s, vec2f(0.0), vec2f(1.0)));
+      let c = pick(to, clamp(uv + d, vec2f(0.0), vec2f(1.0)));
+      let r = pick(to, clamp(uv + d + s, vec2f(0.0), vec2f(1.0)));
+      return vec4f(l.r, c.g, r.b, max(c.a, max(l.a, r.a)));
+    }
     default {
       let first = p < 0.5;
       let k = select(1.0 - p, p, first) * 2.0;
@@ -493,14 +712,17 @@ fn blend(b0: vec3f, s: vec3f) -> vec3f {
 }
 
 @fragment fn fs_comp(in: Vs) -> @location(0) vec4f {
-  let under = textureSampleLevel(base, smp, in.uv, 0.0).rgb;
+  // Joined clips are put on nothing, everything else on a full background.
+  let film = textureSampleLevel(base, smp, in.uv, 0.0);
+  let under = film.rgb / max(film.a, 0.0001);
   var top = vec4f(0.0);
   if (m.a.x < -0.5) { top = textureSampleLevel(src, smp, in.uv, 0.0); } else { top = transition(in.uv); }
-  if (i32(m.a.z) == 0) { return vec4f(top.rgb + under * (1.0 - top.a), 1.0); }
+  let full = top.a + film.a * (1.0 - top.a);
+  if (i32(m.a.z) == 0) { return vec4f(top.rgb + film.rgb * (1.0 - top.a), full); }
   let s = top.rgb / max(top.a, 0.0001);
   let a = beyond(under);
   let b = beyond(s);
-  return vec4f(mix(under, blend(under / a, s / b) * max(a, b), top.a), 1.0);
+  return vec4f(mix(film.rgb, mix(s, blend(under / a, s / b) * max(a, b), film.a), top.a), full);
 }
 
 // BT.2020 colours in hybrid log-gamma, for a display of 1000 nits with white at 203.
@@ -515,4 +737,9 @@ fn blend(b0: vec3f, s: vec3f) -> vec3f {
   let l = clamp(d * pow(y, -1.0 / 6.0), vec3f(0.0), vec3f(1.0));
   let high = 0.17883277 * log(max(12.0 * l - 0.28466892, vec3f(0.0001))) + 0.55991073;
   return vec4f(clamp(select(high, sqrt(3.0 * l), l <= vec3f(1.0 / 12.0)), vec3f(0.0), vec3f(1.0)), 1.0);
+}
+
+// Light up to the brightest fits a screen that only knows ordinary white, which becomes grey.
+@fragment fn fs_dim(in: Vs) -> @location(0) vec4f {
+  return vec4f(clamp(textureSampleLevel(src, smp, in.uv, 0.0).rgb / 2.0638, vec3f(0.0), vec3f(1.0)), 1.0);
 }

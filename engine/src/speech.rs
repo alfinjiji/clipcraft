@@ -19,39 +19,66 @@ static MODEL: &[u8] = &[];
 
 /// Languages this size of model writes down well enough to be useful.
 pub const LANGUAGES: &[&str] = &["zh", "nl", "en", "fr", "de", "id", "it", "ja", "ko", "pl", "pt", "ru", "es", "tr"];
-/// A larger model that was taught one language. Only these exact files are ever opened, so
-/// nothing else reaches the code that reads models.
-struct Extra {
-    language: &'static str,
-    size: u64,
+/// A file that is added once. Only these exact files are ever opened, so nothing else reaches
+/// the code that reads models.
+pub struct Extra {
+    pub name: &'static str,
+    /// What it is called where it is downloaded.
+    pub file: &'static str,
+    /// Languages it writes down.
+    pub languages: &'static [&'static str],
+    pub size: u64,
     sha: &'static str,
 }
-const EXTRA: &[Extra] = &[
-    Extra { language: "hi", size: 190_085_487, sha: "43f3613045bfc767452b530ca2ea7270872f3a437edfcfba188f5dfe1eaa5bb7" },
-    Extra { language: "ml", size: 190_085_487, sha: "bee266548a1b997cf1deb01bbe22e915e2a3a00af855947877a2b518a2f3dad4" },
+/// A larger model for all languages. It writes the built-in ones better, too.
+const MORE: &str = "more";
+/// Not for speech: translates captions.
+pub const TRANSLATION: &str = "translation";
+const fn taught(name: &'static str, file: &'static str, languages: &'static [&'static str], sha: &'static str) -> Extra {
+    Extra { name, file, languages, size: 190_085_487, sha }
+}
+pub const EXTRA: &[Extra] = &[
+    taught("hi", "clipcraft-captions-hi.bin", &["hi"], "43f3613045bfc767452b530ca2ea7270872f3a437edfcfba188f5dfe1eaa5bb7"),
+    taught("ml", "clipcraft-captions-ml.bin", &["ml"], "bee266548a1b997cf1deb01bbe22e915e2a3a00af855947877a2b518a2f3dad4"),
+    taught("ta", "clipcraft-captions-ta.bin", &["ta"], "d85a61481d78d9afad8ea1be40f0f2f2b293a4d810772df75e27d2545f111fbc"),
+    taught("te", "clipcraft-captions-te.bin", &["te"], "8d8b19118024cb0f0d793b5dc1d56ea73aaabd8081d88b0456da5b9f49156454"),
+    taught("kn", "clipcraft-captions-kn.bin", &["kn"], "5079be2c5bf516cddecc6fa614f42a90375106cba268724e90fbfbb0cedff8a3"),
+    taught("gu", "clipcraft-captions-gu.bin", &["gu"], "040bb64c5a7d4fce202add10751176672042ab0d1e2326ae7f09b6ff7fb775ce"),
+    taught(
+        MORE,
+        "clipcraft-captions-more.bin",
+        &["ar", "bg", "ca", "cs", "da", "el", "fi", "hr", "hu", "no", "ro", "sk", "sv", "uk", "vi"],
+        "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb",
+    ),
+    Extra {
+        name: TRANSLATION,
+        file: "clipcraft-translation.bin",
+        languages: &[],
+        size: 336_188_128,
+        sha: "a9480eae205f1dba308944c235cdecbd167a0bf0ff98991b37fcff672fc44e96",
+    },
 ];
 
-fn extra(dir: &Path, language: &str) -> Option<PathBuf> {
-    let e = EXTRA.iter().find(|e| e.language == language)?;
-    let path = dir.join(format!("{language}.bin"));
+/// Where a file is, if it was added.
+pub fn extra(dir: &Path, name: &str) -> Option<PathBuf> {
+    let e = EXTRA.iter().find(|e| e.name == name)?;
+    let path = dir.join(format!("{name}.bin"));
     std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == e.size).then_some(path)
 }
 
 /// Languages that can be written down now, and those that need their file first.
 pub fn languages(dir: &Path) -> (Vec<&'static str>, Vec<&'static str>) {
-    if !available() {
-        return (vec![], vec![]);
+    let mut both = (vec![], vec![]);
+    if available() {
+        both.0.extend(LANGUAGES);
+        for e in EXTRA {
+            if extra(dir, e.name).is_some() { &mut both.0 } else { &mut both.1 }.extend(e.languages);
+        }
     }
-    let (have, lack): (Vec<_>, Vec<_>) = EXTRA.iter().map(|e| e.language).partition(|l| extra(dir, l).is_some());
-    ([LANGUAGES, &have].concat(), lack)
+    both
 }
 
-/// Languages that were added.
-pub fn added(dir: &Path) -> Vec<&'static str> {
-    EXTRA.iter().map(|e| e.language).filter(|l| extra(dir, l).is_some()).collect()
-}
-
-/// Keeps a language's file. Answers with its language.
+/// Keeps a language's file. Answers with its name.
 pub fn add(dir: &Path, from: &Path) -> Result<&'static str, String> {
     use std::io::{Read, Write};
     const WRONG: &str = "that is not one of ClipCraft's language files, or it is damaged";
@@ -81,8 +108,8 @@ pub fn add(dir: &Path, from: &Path) -> Result<&'static str, String> {
         out.sync_all().map_err(e)?;
         let sum: String = sum.finalize().iter().map(|b| format!("{b:02x}")).collect();
         let known = EXTRA.iter().find(|x| x.sha == sum).ok_or(WRONG)?;
-        std::fs::rename(&tmp, dir.join(format!("{}.bin", known.language))).map_err(e)?;
-        Ok(known.language)
+        std::fs::rename(&tmp, dir.join(format!("{}.bin", known.name))).map_err(e)?;
+        Ok(known.name)
     };
     let r = copy();
     if r.is_err() {
@@ -91,9 +118,9 @@ pub fn add(dir: &Path, from: &Path) -> Result<&'static str, String> {
     r
 }
 
-pub fn remove(dir: &Path, language: &str) -> Result<(), String> {
-    let path = extra(dir, language).ok_or("that language was not added")?;
-    std::fs::remove_file(path).map_err(|e| format!("cannot remove the language: {e}"))
+pub fn remove(dir: &Path, name: &str) -> Result<(), String> {
+    let path = extra(dir, name).ok_or("that file was not added")?;
+    std::fs::remove_file(path).map_err(|e| format!("cannot remove the file: {e}"))
 }
 
 /// What the model hears best.
@@ -216,13 +243,18 @@ fn lines(text: &str, from: Time, to: Time) -> Vec<Line> {
 
 /// `language` is a two-letter code, or nothing to find out. `progress` hears 0..1.
 /// `dir` is where added languages are.
-pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<AtomicBool>, progress: Arc<dyn Fn(f32) + Send + Sync>) -> Result<Vec<Line>, String> {
+/// With `words`, every word is a line of its own, where the language allows.
+pub fn listen(sound: &[f32], language: Option<&str>, words: bool, dir: &Path, stop: Arc<AtomicBool>, progress: Arc<dyn Fn(f32) + Send + Sync>) -> Result<Vec<Line>, String> {
     let e = |e: whisper_rs::WhisperError| format!("the speech could not be read: {e}");
     if !available() {
         return Err("automatic captions are not part of this build".into());
     }
     let own = language.and_then(|l| extra(dir, l));
-    if own.is_none() && language.is_some_and(|l| !LANGUAGES.contains(&l)) {
+    // The larger model does what the built-in one does, and more.
+    let large = extra(dir, MORE);
+    let more = EXTRA.iter().filter(|e| e.name == MORE && large.is_some()).flat_map(|e| e.languages);
+    let known: Vec<&str> = LANGUAGES.iter().chain(more).copied().collect();
+    if own.is_none() && language.is_some_and(|l| !known.contains(&l)) {
         return Err("add the file for that language first".into());
     }
     if sound.iter().all(|v| v.abs() < 1e-3) {
@@ -235,7 +267,7 @@ pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<Atomi
         return Err(crate::export::CANCELLED.into());
     }
     whisper_rs::install_logging_hooks(); // Nothing listens, so it stays quiet.
-    let context = match &own {
+    let context = match own.as_ref().or(large.as_ref()) {
         Some(path) => WhisperContext::new_with_params(path, WhisperContextParameters::default()),
         None => WhisperContext::new_from_buffer_with_params(MODEL, WhisperContextParameters::default()),
     }
@@ -246,7 +278,7 @@ pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<Atomi
     // More threads gain little and would starve the interface.
     p.set_n_threads(std::thread::available_parallelism().map_or(2, |n| n.get() as i32 - 1).clamp(1, 4));
     p.set_token_timestamps(true);
-    p.set_max_len(LINE);
+    p.set_max_len(if words { 1 } else { LINE });
     p.set_split_on_word(true);
     if own.is_some() {
         p.set_token_timestamps(false);
@@ -323,12 +355,12 @@ pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<Atomi
     let spoken = whisper_rs::get_lang_str(state.full_lang_id_from_state()).unwrap_or_default();
     if language.is_none() && extra(dir, spoken).is_some() {
         drop((state, context, one));
-        return listen(sound, Some(spoken), dir, stop, progress);
+        return listen(sound, Some(spoken), words, dir, stop, progress);
     }
-    if language.is_none() && EXTRA.iter().any(|e| e.language == spoken) {
+    if language.is_none() && !known.contains(&spoken) && EXTRA.iter().any(|e| e.languages.contains(&spoken)) {
         return Err("the speech seems to be in a language that needs its own file; choose the language to add it".into());
     }
-    if own.is_none() && !LANGUAGES.contains(&spoken) {
+    if own.is_none() && !known.contains(&spoken) {
         return Err("the speech seems to be in a language that cannot be written down well yet; if not, choose the language and try again".into());
     }
     let end = sound.len() as Time * (FLICKS / HEARD as Time);
@@ -342,11 +374,22 @@ pub fn listen(sound: &[f32], language: Option<&str>, dir: &Path, stop: Arc<Atomi
             continue;
         }
         // Over silence the model can get stuck on one line.
-        if out.last().is_some_and(|l| l.text == text) {
+        if !words && out.last().is_some_and(|l| l.text == text) {
             out.last_mut().unwrap().end = to;
             continue;
         }
         out.push(Line { start: from, end: to, text });
+    }
+    if words {
+        // Each word lasts until the next one starts, unless there is a pause.
+        for i in 1..out.len() {
+            let next = out[i].start;
+            let l = &mut out[i - 1];
+            if next - l.end < FLICKS / 4 {
+                l.end = next.max(l.start + 1);
+            }
+        }
+        return Ok(out);
     }
     tighten(&mut out, sound);
     Ok(out)
@@ -385,7 +428,7 @@ mod tests {
         std::fs::File::create(&from).unwrap().set_len(EXTRA[0].size).unwrap();
         assert!(add(&dir.join("s"), &from).is_err());
         assert_eq!(std::fs::read_dir(dir.join("s")).unwrap().count(), 0);
-        assert!(remove(&dir, "../x").is_err() && extra(&dir, "hi").is_none());
+        assert!(remove(&dir, "../x").is_err() && extra(&dir, "hi").is_none() && extra(&dir, "../x").is_none());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

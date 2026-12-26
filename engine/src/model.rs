@@ -42,9 +42,15 @@ pub struct Project {
     pub assets: BTreeMap<String, Asset>,
     /// Bottom-most first. `tracks[0]` is always the main track.
     pub tracks: Vec<Track>,
+    /// What is read out while recording.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub script: String,
     /// Moments the user wants to find again, in order.
     #[serde(default)]
     pub markers: Vec<Time>,
+    /// The moment that stands for the whole film. None: wherever it was last looked at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cover: Option<Time>,
 }
 
 fn black() -> [f32; 3] {
@@ -124,6 +130,16 @@ pub enum Content {
     Shape {
         shape: String,
         color: [f32; 4],
+    },
+    /// Changes everything beneath it: its looks, effects and blur apply to the film so far.
+    /// Its place, size and turn move the mask, not the picture.
+    Layer,
+    /// Clips joined into one, on tracks of their own that begin at 0. `from` is where in them
+    /// this clip begins. They hold no such clips themselves.
+    Film {
+        tracks: Vec<Track>,
+        #[serde(default)]
+        from: Time,
     },
 }
 
@@ -212,8 +228,16 @@ pub struct Props {
     pub volume: f32,
     /// Removes steady background noise from speech.
     pub denoise: bool,
+    /// What is left of the sound, one of `KEEPS`.
+    pub keep: String,
     /// Reshapes faces: slimmer, bigger eyes, smaller nose, shorter chin, smile; 0 leaves them.
     pub face: [f32; 5],
+    /// Reshapes a body: slimmer waist, legs and arms, wider shoulders, smaller head, longer legs.
+    pub body: [f32; 6],
+    /// Lipstick, blush, eye shadow and whiter teeth, 0..1 each.
+    pub makeup: [f32; 4],
+    /// Colours of the first three.
+    pub makeup_colors: [[f32; 3]; 3],
     /// Bass, middle and treble: 1 is much louder, -1 much quieter.
     pub eq: [f32; 3],
     /// Changes how the sound is heard; one of `VOICES`.
@@ -258,6 +282,10 @@ pub struct Props {
     pub mask_y: f32,
     /// Degrees, clockwise.
     pub mask_rotation: f32,
+    /// Corners of the mask "drawn", from the picture's centre, 1 being its edge.
+    pub mask_points: Vec<[f32; 2]>,
+    /// Works out pictures between those of a video, so that slow motion is smooth.
+    pub flowing: bool,
 
     /// Leaves only the people in the picture.
     pub cutout: bool,
@@ -293,7 +321,11 @@ impl Default for Props {
             blend: "normal".into(),
             volume: 1.0,
             denoise: false,
+            keep: "all".into(),
             face: [0.0; 5],
+            body: [0.0; 6],
+            makeup: [0.0; 4],
+            makeup_colors: [[0.72, 0.1, 0.2], [0.95, 0.45, 0.45], [0.45, 0.3, 0.5]],
             eq: [0.0; 3],
             voice: "none".into(),
             keep_pitch: true,
@@ -326,6 +358,8 @@ impl Default for Props {
             mask_x: 0.0,
             mask_y: 0.0,
             mask_rotation: 0.0,
+            mask_points: vec![],
+            flowing: false,
             cutout: false,
             stabilise: 0.0,
             chroma: false,
@@ -352,14 +386,17 @@ pub const FILTERS: &[&str] = &[
 pub const EFFECTS: &[&str] = &[
     "none", "pixelate", "rgb_split", "wave", "mirror", "scanlines", "posterize", "invert", "edges",
     "shake", "pulse", "strobe", "glow", "zoom_blur", "fisheye", "kaleidoscope", "glitch", "old_film",
-    "duotone", "dots",
+    "duotone", "dots", "magnify", "hexagons", "light_leak", "video_tape", "snow", "swirl", "ripples",
+    "split_four", "neon_lines", "soft_focus",
 ];
 pub const TRANSITIONS: &[&str] = &[
     "dissolve", "fade_black", "fade_white", "slide_left", "slide_up", "push", "wipe", "iris",
     "zoom", "spin", "slide_right", "slide_down", "wipe_down", "blinds", "clock", "pixelate", "ripple",
-    "squares",
+    "squares", "heart", "diagonal", "doors", "flash", "stripes", "melt", "whip", "glitch",
 ];
-pub const MASKS: &[&str] = &["none", "circle", "rectangle", "split", "heart", "star"];
+pub const MASKS: &[&str] = &["none", "circle", "rectangle", "split", "heart", "star", "drawn"];
+/// Corners a drawn mask can have.
+pub const CORNERS: usize = 32;
 pub const ANIMS: &[&str] =
     &["none", "fade", "slide_left", "slide_right", "slide_up", "slide_down", "zoom", "pop", "spin"];
 pub const LOOPS: &[&str] = &["none", "breathe", "bounce", "float", "wiggle", "swing", "spin"];
@@ -367,9 +404,14 @@ pub const SHAPES: &[&str] = &[
     "circle", "square", "triangle", "star", "heart", "arrow", "bubble", "burst", "ring", "line",
     "check", "cross",
 ];
+/// Everything, or only voices, or all but voices.
+pub const KEEPS: &[&str] = &["all", "voice", "music"];
 pub const VOICES: &[&str] = &["none", "deep", "high", "robot", "telephone", "hall", "echo"];
 pub const REVEALS: &[&str] = &["none", "typewriter", "words", "highlight"];
-pub const KEYFRAMED: &[&str] = &["x", "y", "scale", "rotation", "opacity", "volume", "blur"];
+pub const KEYFRAMED: &[&str] = &[
+    "x", "y", "scale", "rotation", "opacity", "volume", "blur", "mask_x", "mask_y", "mask_size", "mask_rotation",
+    "brightness", "contrast", "saturation", "temperature", "filter_amount", "effect_amount",
+];
 
 impl Props {
     pub fn validate(&self) -> Result<(), String> {
@@ -417,6 +459,12 @@ impl Props {
         for v in self.face {
             check("face", v, -1.0, 1.0)?;
         }
+        for v in self.body {
+            check("body", v, -1.0, 1.0)?;
+        }
+        for v in self.makeup.iter().chain(self.makeup_colors.iter().flatten()) {
+            check("make-up", *v, 0.0, 1.0)?;
+        }
         for v in self.eq {
             check("equaliser", v, -1.0, 1.0)?;
         }
@@ -425,6 +473,12 @@ impl Props {
         }
         for v in self.curves.iter().flatten() {
             check("colour curve", *v, 0.0, 1.0)?;
+        }
+        if self.mask_points.len() > CORNERS || (self.mask == "drawn" && self.mask_points.len() < 3) {
+            return Err(format!("a drawn mask needs 3 to {CORNERS} corners"));
+        }
+        for v in self.mask_points.iter().flatten() {
+            check("mask corner", *v, -2.0, 2.0)?;
         }
         if self.crop[0] + self.crop[2] > 0.98 || self.crop[1] + self.crop[3] > 0.98 {
             return Err("crop leaves nothing visible".into());
@@ -440,6 +494,7 @@ impl Props {
             ("effect", &self.effect, EFFECTS),
             ("mask", &self.mask, MASKS),
             ("voice", &self.voice, VOICES),
+            ("part of the sound", &self.keep, KEEPS),
             ("animation", &self.anim_in, ANIMS),
             ("animation", &self.anim_out, ANIMS),
             ("animation", &self.anim_loop, LOOPS),
@@ -460,6 +515,16 @@ impl Props {
             "opacity" => self.opacity,
             "volume" => self.volume,
             "blur" => self.blur,
+            "mask_x" => self.mask_x,
+            "mask_y" => self.mask_y,
+            "mask_size" => self.mask_size,
+            "mask_rotation" => self.mask_rotation,
+            "brightness" => self.brightness,
+            "contrast" => self.contrast,
+            "saturation" => self.saturation,
+            "temperature" => self.temperature,
+            "filter_amount" => self.filter_amount,
+            "effect_amount" => self.effect_amount,
             _ => 0.0,
         }
     }
@@ -472,6 +537,16 @@ impl Props {
             "opacity" => self.opacity = v,
             "volume" => self.volume = v,
             "blur" => self.blur = v,
+            "mask_x" => self.mask_x = v,
+            "mask_y" => self.mask_y = v,
+            "mask_size" => self.mask_size = v,
+            "mask_rotation" => self.mask_rotation = v,
+            "brightness" => self.brightness = v,
+            "contrast" => self.contrast = v,
+            "saturation" => self.saturation = v,
+            "temperature" => self.temperature = v,
+            "filter_amount" => self.filter_amount = v,
+            "effect_amount" => self.effect_amount = v,
             _ => {}
         }
     }
@@ -504,6 +579,9 @@ pub enum Ease {
     Slowing,
     /// Stays, then jumps.
     Hold,
+    /// Drawn by hand: a Bézier curve from (0, 0) to (1, 1) with these two handles, x and y
+    /// each. It may shoot past the ends.
+    Own([f32; 4]),
 }
 
 impl Ease {
@@ -517,8 +595,47 @@ impl Ease {
             Ease::Speeding => f * f,
             Ease::Slowing => f * (2.0 - f),
             Ease::Hold => 0.0,
+            Ease::Own([x1, y1, x2, y2]) => {
+                let on = |a: f32, b: f32, t: f32| {
+                    let u = 1.0 - t;
+                    3.0 * u * u * t * a + 3.0 * u * t * t * b + t * t * t
+                };
+                // Time only moves forwards along the curve, so halving finds the place.
+                let (mut lo, mut hi) = (0.0, 1.0);
+                for _ in 0..18 {
+                    let mid = (lo + hi) / 2.0;
+                    if on(x1, x2, mid) < f { lo = mid } else { hi = mid }
+                }
+                on(y1, y2, (lo + hi) / 2.0)
+            }
         }
     }
+    fn validate(self) -> Result<(), String> {
+        if let Ease::Own([x1, y1, x2, y2]) = self {
+            for x in [x1, x2] {
+                check("curve", x, 0.0, 1.0)?;
+            }
+            for y in [y1, y2] {
+                check("curve", y, -1.0, 2.0)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Keeps a value that shot past its keyframe where it still means something.
+fn within(name: &str, v: f32) -> f32 {
+    let (lo, hi) = match name {
+        "x" | "y" => (-10.0, 10.0),
+        "scale" => (0.01, 20.0),
+        "rotation" => (-36000.0, 36000.0),
+        "mask_rotation" => (-360.0, 360.0),
+        "volume" => (0.0, 4.0),
+        "mask_size" => (0.0, 2.0),
+        "mask_x" | "mask_y" | "brightness" | "contrast" | "saturation" | "temperature" => (-1.0, 1.0),
+        _ => (0.0, 1.0),
+    };
+    v.clamp(lo, hi)
 }
 
 impl Key {
@@ -549,7 +666,22 @@ pub struct Clip {
     /// Beat markers in source time, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub beats: Vec<Time>,
+    /// The cameras this moment was filmed with, if there are several. The clip shows one of them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub angles: Vec<Angle>,
+    /// Clips with the same one are selected and moved together.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
+
+/// One of several cameras. The same moment has the same source time less `shift` in all.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Angle {
+    pub asset: String,
+    pub shift: Time,
+}
+/// Cameras one moment can have.
+pub const ANGLES: usize = 9;
 
 /// Multiplier at `x`; the ends extend outwards unchanged.
 pub fn curve_at(curve: &[[f64; 2]], x: f64) -> f64 {
@@ -619,6 +751,7 @@ impl Clip {
     /// Source time for timeline time `t`. May lie outside the clip during transitions.
     pub fn source_time(&self, t: Time) -> Time {
         match &self.content {
+            Content::Film { from, .. } => from + t - self.start,
             Content::Media { source_in, frozen: true, .. } => *source_in,
             Content::Media { source_in, reversed, .. } => {
                 let offset = self.source_offset(t - self.start);
@@ -661,7 +794,7 @@ impl Clip {
         let mut p = self.props.clone();
         for (name, keys) in &self.keys {
             if let Some(v) = sample_keys(keys, t - self.start) {
-                p.set(name, v);
+                p.set(name, within(name, v));
             }
         }
         p
@@ -677,6 +810,7 @@ impl Clip {
             .keys
             .get("volume")
             .and_then(|k| sample_keys(k, rel))
+            .map(|v| within("volume", v))
             .unwrap_or(self.props.volume);
         if rel < self.props.fade_in {
             g *= rel as f32 / self.props.fade_in as f32;
@@ -706,6 +840,7 @@ pub fn sample_keys(keys: &[Key], t: Time) -> Option<f32> {
 impl Project {
     pub fn new(name: &str, width: u32, height: u32, fps: u32) -> Self {
         Project {
+            script: String::new(),
             version: VERSION,
             id: new_id(),
             name: name.into(),
@@ -718,16 +853,28 @@ impl Project {
             assets: BTreeMap::new(),
             tracks: vec![Track::new(TrackKind::Main)],
             markers: vec![],
+            cover: None,
         }
     }
 
     pub fn frame(&self) -> Time {
         FLICKS * self.fps_den as i64 / self.fps_num as i64
     }
-    /// Nearest frame boundary.
+    /// Nearest frame boundary. Times nobody can mean stay outside any film, but add up safely.
     pub fn snap(&self, t: Time) -> Time {
-        let f = self.frame();
+        let (t, f) = (t.clamp(-MAX_TIME * 4, MAX_TIME * 4), self.frame());
         (t + f / 2).div_euclid(f) * f
+    }
+    /// All clips, also those joined into one, each with whether it can be seen and heard.
+    pub fn every_clip(&self) -> impl Iterator<Item = (&Clip, bool, bool)> {
+        self.tracks.iter().flat_map(|t| {
+            let (seen, heard) = (!t.hidden && t.kind != TrackKind::Audio, !t.muted);
+            t.clips.iter().flat_map(move |c| {
+                let inner: &[Track] = if let Content::Film { tracks, .. } = &c.content { tracks } else { &[] };
+                let inner = inner.iter().flat_map(move |t| t.clips.iter().map(move |c| (c, seen && !t.hidden && t.kind != TrackKind::Audio, heard && !t.muted)));
+                std::iter::once((c, seen, heard)).chain(inner)
+            })
+        })
     }
     pub fn duration(&self) -> Time {
         self.tracks.iter().flat_map(|t| &t.clips).map(Clip::end).max().unwrap_or(0)
@@ -774,27 +921,48 @@ impl Project {
         if m.len() > 1_000 || m.windows(2).any(|w| w[1] <= w[0]) || m.iter().any(|t| !(0..=MAX_TIME).contains(t)) {
             return Err("invalid markers".into());
         }
+        if self.script.len() > 100_000 {
+            return Err("the script is too long".into());
+        }
+        if self.cover.is_some_and(|t| !(0..=MAX_TIME).contains(&t)) {
+            return Err("invalid cover".into());
+        }
         if self.tracks.first().map(|t| t.kind) != Some(TrackKind::Main)
             || self.tracks.iter().skip(1).any(|t| t.kind == TrackKind::Main)
             || self.tracks.len() > MAX_TRACKS
         {
             return Err("invalid track layout".into());
         }
-        if self.tracks.iter().map(|t| t.clips.len()).sum::<usize>() > MAX_CLIPS {
+        if self.every_clip().count() > MAX_CLIPS {
             return Err("too many clips".into());
         }
         let mut ids = std::collections::HashSet::new();
-        for t in &self.tracks {
+        self.validate_tracks(&self.tracks, &mut ids)?;
+        for c in self.tracks.iter().flat_map(|t| &t.clips) {
+            let Content::Film { tracks, from } = &c.content else { continue };
+            let end = tracks.iter().flat_map(|t| &t.clips).map(Clip::end).max().unwrap_or(0);
+            if tracks.is_empty() || tracks.len() > MAX_TRACKS || !(0..=MAX_TIME).contains(from) || from + c.duration > end {
+                return Err("invalid combined clips".into());
+            }
+            if tracks.iter().flat_map(|t| &t.clips).any(|c| matches!(c.content, Content::Film { .. })) {
+                return Err("combined clips cannot hold others; take those apart first".into());
+            }
+            self.validate_tracks(tracks, &mut ids)?;
+        }
+        Ok(())
+    }
+
+    fn validate_tracks<'a>(&self, tracks: &'a [Track], ids: &mut std::collections::HashSet<&'a String>) -> Result<(), String> {
+        for t in tracks {
             let mut end = 0;
             for c in &t.clips {
                 if !ids.insert(&c.id) {
                     return Err("duplicate clip id".into());
                 }
-                if c.start < end
-                    || c.duration < self.frame()
-                    || c.duration > MAX_TIME
-                    || c.start > MAX_TIME
-                {
+                if c.start > MAX_TIME || c.duration > MAX_TIME {
+                    return Err("a film cannot be longer than 12 hours".into());
+                }
+                if c.start < end || c.duration < self.frame() {
                     return Err("clips overlap or have an invalid time".into());
                 }
                 end = c.end();
@@ -847,6 +1015,7 @@ impl Project {
                     check("colour", *v, 0.0, 1.0)?;
                 }
             }
+            Content::Layer | Content::Film { .. } => {}
             Content::Shape { shape, color } => {
                 if !SHAPES.contains(&shape.as_str()) {
                     return Err("unknown shape".into());
@@ -855,6 +1024,14 @@ impl Project {
                     check("colour", *v, 0.0, 1.0)?;
                 }
             }
+        }
+        if c.group.as_ref().is_some_and(|g| !valid_id(g)) {
+            return Err("invalid group".into());
+        }
+        let known = |a: &Angle| self.assets.get(&a.asset).is_some_and(|a| a.kind == AssetKind::Video) && (-MAX_TIME..=MAX_TIME).contains(&a.shift);
+        let twice = |i: usize| c.angles[..i].iter().any(|a| a.asset == c.angles[i].asset);
+        if c.angles.len() > ANGLES || !c.angles.iter().all(known) || (0..c.angles.len()).any(twice) {
+            return Err("invalid cameras".into());
         }
         if c.beats.len() > 20_000 || c.beats.windows(2).any(|w| w[1] <= w[0]) {
             return Err("invalid beat markers".into());
@@ -867,6 +1044,7 @@ impl Project {
                 return Err("keyframes are out of order".into());
             }
             for k in keys {
+                k.ease.validate()?;
                 let mut p = Props::default();
                 p.set(name, k.v);
                 p.validate()?;

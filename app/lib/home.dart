@@ -2,9 +2,11 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import 'export.dart';
 import 'panels.dart';
 import 'session.dart';
 import 'ui.dart';
+import 'update.dart';
 
 class Home extends StatefulWidget {
   const Home(this.s, {super.key});
@@ -126,6 +128,10 @@ class _HomeState extends State<Home> {
       child: LayoutBuilder(
         builder: (context, box) {
           final phone = box.maxWidth < 700;
+          final filled = [
+            for (final p in projects)
+              if (p['duration'] > 0) p,
+          ];
           final shown = projects.where(
             (p) => (p['name'] as String).toLowerCase().contains(
               query.toLowerCase(),
@@ -167,7 +173,9 @@ class _HomeState extends State<Home> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
-                            busy ? 'Making your video…' : 'Templates',
+                            busy && widget.s.packing.value == null
+                                ? 'Making your video…'
+                                : 'Templates',
                             style: heading.copyWith(fontSize: 20),
                           ),
                           const SizedBox(height: 16),
@@ -219,10 +227,27 @@ class _HomeState extends State<Home> {
                     const SizedBox(height: 24),
                     Align(
                       alignment: Alignment.centerLeft,
-                      child: Btn(
-                        'Recently deleted',
-                        icon: 'trash',
-                        onTap: () => _dialog(Deleted(widget.s)),
+                      child: Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          if (filled.length > 1)
+                            Btn(
+                              'Export several',
+                              icon: 'many',
+                              onTap: () => showExport(
+                                context,
+                                widget.s,
+                                phone,
+                                several: filled,
+                              ),
+                            ),
+                          Btn(
+                            'Recently deleted',
+                            icon: 'trash',
+                            onTap: () => _dialog(Deleted(widget.s)),
+                          ),
+                        ],
                       ),
                     ),
                   ],
@@ -278,6 +303,22 @@ class _HomeState extends State<Home> {
                 'Start empty',
                 height: 44,
                 onTap: () => _create(pick: false),
+              ),
+            ),
+            ValueListenableBuilder(
+              valueListenable: widget.s.packing,
+              builder: (_, done, _) => SizedBox(
+                width: 220,
+                child: Btn(
+                  done == null
+                      ? 'Open a project file'
+                      : 'Opening… ${percent(done)}. Stop',
+                  icon: done == null ? 'down' : 'x',
+                  height: 44,
+                  onTap: done == null
+                      ? widget.s.unpack
+                      : () => widget.s.run('stop_packing'),
+                ),
               ),
             ),
           ],
@@ -495,9 +536,6 @@ class _DeletedState extends State<Deleted> {
   );
 }
 
-/// The version, given by the release build.
-const version = String.fromEnvironment('VERSION', defaultValue: 'development');
-
 class Settings extends StatefulWidget {
   const Settings(this.s, {super.key});
   final Session s;
@@ -541,6 +579,15 @@ class _SettingsState extends State<Settings> {
             'ClipCraft $version. Everything happens on this device.',
             style: TextStyle(fontSize: 13),
           ),
+          if (canUpdate)
+            Btn(
+              'Check for updates',
+              icon: 'down',
+              onTap: () => showDialog<void>(
+                context: context,
+                builder: (_) => UpdateDialog(widget.s),
+              ),
+            ),
           Btn(
             'Licences',
             onTap: () => showLicensePage(

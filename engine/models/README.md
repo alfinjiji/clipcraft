@@ -14,7 +14,14 @@
   `https://huggingface.co/litert-community/MediaPipe-FaceLandmarker`
   (SHA-256 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff`), converted by `convert.py`.
   Both give the originals' results to within 0.001 of the numbers they return.
-- Hindi and Malayalam: files that users add themselves. `language.py` makes them and
+- `pose.onnx`: finds the places of a body. MediaPipe Pose Landmarker by Google, Apache License 2.0, from
+  `https://huggingface.co/opencv/pose_estimation_mediapipe`
+  (SHA-256 `9d89c599319a18fb7d2e28451a883476164543182bafca5f09eb2cf767ed2f3f`), unchanged.
+- `voice.onnx`: takes voices out of music. Spleeter (two parts) by Deezer, MIT licence, from
+  `https://huggingface.co/csukuangfj/sherpa-onnx-spleeter-2stems-fp16`, unchanged. Not in the repository;
+  `fetch.sh` downloads it and checks it. Without it the app builds, without "Voice or music only".
+- Indian languages, `more` languages and translation: files that users add themselves. `language.py` and
+  `translate.py` make them and
   `.github/workflows/languages.yml` publishes them; sources and authors are named there.
 - `speech.bin`: hears speech. Whisper base (5-bit, from `ggerganov/whisper.cpp`) by OpenAI, MIT licence. Not in the repository;
   `fetch.sh` downloads it and checks it. Without it the app builds, without automatic captions.

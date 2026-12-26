@@ -1,21 +1,21 @@
-name: Caption languages
-# Makes the files for languages that the built-in speech model writes badly, and publishes them
-# once as their own release. The app accepts only these exact files; the sums are in speech.rs.
+name: Language files
+# Makes the files for languages that the built-in speech model writes badly, and for translating
+# captions, and publishes them once as their own release. The app accepts only these exact files; the sums are in speech.rs.
 on:
   push:
     branches: [main]
-    paths: [engine/models/language.py, .github/workflows/languages.yml]
+    paths: [engine/models/language.py, engine/models/translate.py, .github/workflows/languages.yml]
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
   group: languages
 env:
-  TAG: languages-1
+  TAG: languages-2
 jobs:
   make:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     permissions:
       contents: write # the release
     env:
@@ -30,25 +30,47 @@ jobs:
           get() { curl -sSfL --retry 4 "https://huggingface.co/$1" -o "$2"; }
           plain=ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
           get $plain/ggml-small-q5_1.bin small.bin
-          get sanchit-gandhi/whisper-small-hi/resolve/ed47324b1a2a8da5f5d142f26677b76bd4eaba97/model.safetensors hi.safetensors
-          get vrclc/Whisper-small-Malayalam/resolve/1cbdfda14b7f2f237fc5044f63a49754aa1c1374/model.safetensors ml.safetensors
           mkdir dist
-          for l in hi ml; do venv/bin/python engine/models/language.py $l.safetensors small.bin dist/clipcraft-captions-$l.bin; done
+          speech() { # language, model, revision
+            get "$2/resolve/$3/model.safetensors" one.safetensors
+            venv/bin/python engine/models/language.py one.safetensors small.bin "dist/clipcraft-captions-$1.bin"
+            rm one.safetensors
+          }
+          speech hi sanchit-gandhi/whisper-small-hi ed47324b1a2a8da5f5d142f26677b76bd4eaba97
+          speech ml vrclc/Whisper-small-Malayalam 1cbdfda14b7f2f237fc5044f63a49754aa1c1374
+          speech ta vasista22/whisper-tamil-small 3e5d888bf7ef4b821c5b63c0430f680dc43841d3
+          speech te vasista22/whisper-telugu-small 9bde768649e415e347ee13b8d1acfbc7554dd3ec
+          speech kn vasista22/whisper-kannada-small 4e3d5e07ec0acb057b149aba3c51442155958494
+          speech gu vasista22/whisper-gujarati-small 686bcfe0ebc2ed8f45dfed41d50fdd739c675f5e
+          mv small.bin dist/clipcraft-captions-more.bin
+          words=alirezamsh/small100/resolve/8ab680e26a596d2e3d2d2d17ae0f68df1037328c
+          for f in model.safetensors sentencepiece.bpe.model vocab.json tokenization_small100.py; do get "$words/$f" "$f"; done
+          venv/bin/python engine/models/translate.py model.safetensors sentencepiece.bpe.model vocab.json \
+            tokenization_small100.py dist/clipcraft-translation.bin
           cd dist
-          for l in hi ml; do
-            grep -q "\"$(sha256sum clipcraft-captions-$l.bin | cut -d' ' -f1)\"" ../engine/src/speech.rs || { echo "The $l file is not the expected one."; exit 1; }
+          for f in *; do
+            grep -q "\"$(sha256sum "$f" | cut -d' ' -f1)\"" ../engine/src/speech.rs || { echo "$f is not the expected file."; exit 1; }
           done
+          [ "$(ls | wc -l)" = "$(grep -c 'clipcraft-.*\.bin"' ../engine/src/speech.rs)" ] || { echo "Some files are missing."; exit 1; }
           sha256sum -- * > SHA256SUMS
       - name: Publish
         run: |
           [ -d dist ] || exit 0
-          gh release create "$TAG" --latest=false --title "Caption languages" --notes-file - dist/* <<'EOF'
-          Extra files for writing captions from speech. Download the one you need, then in ClipCraft
-          open Captions, choose the language and press "Add the ... file". This is needed once.
+          gh release create "$TAG" --latest=false --title "Language files" --notes-file - dist/* <<'EOF'
+          Extra files for writing captions from speech, and for translating captions. Download the one
+          you need, then add it in ClipCraft under Captions. This is needed once per file.
 
+          - `clipcraft-captions-more.bin`: Arabic, Bulgarian, Catalan, Croatian, Czech, Danish, Finnish, Greek,
+            Hungarian, Norwegian, Romanian, Slovak, Swedish, Ukrainian and Vietnamese. Whisper small by OpenAI
+            (MIT licence), from [whisper.cpp](https://huggingface.co/ggerganov/whisper.cpp), unchanged
           - `clipcraft-captions-hi.bin`: Hindi, from [whisper-small-hi](https://huggingface.co/sanchit-gandhi/whisper-small-hi) by Sanchit Gandhi
           - `clipcraft-captions-ml.bin`: Malayalam, from [Whisper-small-Malayalam](https://huggingface.co/vrclc/Whisper-small-Malayalam) by the Virtual Resource Centre for Language Computing
+          - `clipcraft-captions-ta.bin`, `-te.bin`, `-kn.bin`, `-gu.bin`: Tamil, Telugu, Kannada and Gujarati, from
+            [whisper-tamil-small](https://huggingface.co/vasista22/whisper-tamil-small) and its sister models by
+            Vasista Sai Lodagala, Speech Lab, IIT Madras
+          - `clipcraft-translation.bin`: translates captions. [SMaLL-100](https://huggingface.co/alirezamsh/small100) by
+            Alireza Mohammadshahi and others (MIT licence), which builds on M2M-100 by Meta (MIT licence)
 
-          Both build on Whisper by OpenAI and are under the Apache License 2.0. ClipCraft only changed
-          their format and made them smaller.
+          The Indian languages build on Whisper by OpenAI and are under the Apache License 2.0. Except for
+          the first file, ClipCraft only changed their format and made them smaller.
           EOF

@@ -24,6 +24,8 @@ const SLOP: Time = FLICKS / 1000;
 pub struct Masks(Vec<(Time, Vec<u8>)>);
 /// The faces in each frame, packed.
 pub type Faces = Vec<(Time, Vec<u8>)>;
+/// The body in each frame; nothing where there is none.
+pub type Bodies = Vec<(Time, Vec<u8>)>;
 /// Motion since the previous frame, about the picture's centre: across and down in
 /// picture heights, clockwise angle, and natural logarithm of the growth.
 type Moves = Vec<(Time, [f32; 4])>;
@@ -37,6 +39,7 @@ struct Found {
     masks: HashMap<(String, i64), Arc<Masks>>,
     moves: HashMap<(String, i64), Arc<Moves>>,
     faces: HashMap<(String, i64), Arc<Faces>>,
+    bodies: HashMap<(String, i64), Arc<Bodies>>,
     /// By clip, with what it was made for. While that changes, the old one still helps.
     steady: HashMap<String, (u64, Arc<Steady>)>,
 }
@@ -46,15 +49,20 @@ pub enum Kind {
     People,
     Motion,
     Faces,
+    Bodies,
 }
 
 pub fn wants_faces(c: &Clip) -> bool {
-    c.props.face != [0.0; 5]
+    c.props.face != [0.0; 5] || c.props.makeup != [0.0; 4]
+}
+
+pub fn wants_body(c: &Clip) -> bool {
+    c.props.body != [0.0; 6]
 }
 
 /// What a clip asks to be found out.
 fn kinds(p: &Project, c: &Clip) -> impl Iterator<Item = Kind> {
-    [(c.props.cutout, Kind::People), (wants_steady(p, c), Kind::Motion), (wants_faces(c), Kind::Faces)].into_iter().filter(|k| k.0).map(|k| k.1)
+    [(c.props.cutout, Kind::People), (wants_steady(p, c), Kind::Motion), (wants_faces(c), Kind::Faces), (wants_body(c), Kind::Bodies)].into_iter().filter(|k| k.0).map(|k| k.1)
 }
 
 #[derive(Default, Clone)]
@@ -73,9 +81,8 @@ pub fn wants_steady(p: &Project, c: &Clip) -> bool {
 
 /// Which studies a project asks for. While this stays the same, work under way is useful.
 pub fn wanted(p: &Project) -> HashSet<(String, Kind)> {
-    p.tracks
-        .iter()
-        .flat_map(|t| &t.clips)
+    p.every_clip()
+        .map(|c| c.0)
         .filter_map(|c| Some((asset_of(p, c)?.id.clone(), c)))
         .flat_map(|(id, c)| kinds(p, c).map(move |k| (id.clone(), k)))
         .collect()
@@ -139,6 +146,14 @@ impl Studies {
         at(&part, t).or(part.first()).map(|f| crate::face::Face::unpack(&f.1)).unwrap_or_default()
     }
 
+    pub fn body(&self, asset: &str, t: Time) -> Option<crate::body::Body> {
+        let part = {
+            let f = self.0.lock().unwrap();
+            shown(&f.bodies, |m| &m[..], asset, t)?
+        };
+        crate::body::Body::unpack(&at(&part, t).or(part.first())?.1)
+    }
+
     pub fn steady(&self, c: &Clip, t: Time) -> Option<[f32; 4]> {
         let s = self.0.lock().unwrap().steady.get(&c.id)?.1.clone();
         at(&s.0, t).or(s.0.first()).map(|x| x.1)
@@ -152,6 +167,7 @@ impl Studies {
         f.masks.retain(|k, _| k.0 != asset);
         f.moves.retain(|k, _| k.0 != asset);
         f.faces.retain(|k, _| k.0 != asset);
+        f.bodies.retain(|k, _| k.0 != asset);
         f.steady.clear();
     }
 
@@ -161,7 +177,7 @@ impl Studies {
         // Preview and export may both ask; they must not write the same file at once.
         static ONE: Mutex<()> = Mutex::new(());
         let _turn = ONE.lock().unwrap_or_else(|e| e.into_inner());
-        let clips = || p.tracks.iter().filter(|t| t.kind != TrackKind::Audio).flat_map(|t| &t.clips);
+        let clips = || p.every_clip().filter(|c| c.1).map(|c| c.0);
         let mut jobs: Vec<(&Asset, i64, Kind)> = vec![];
         for c in clips() {
             let Some(a) = asset_of(p, c).filter(|a| Path::new(&a.path).is_file()) else { continue };
@@ -178,6 +194,7 @@ impl Studies {
             f.masks.retain(|k, _| needed(k, Kind::People));
             f.moves.retain(|k, _| needed(k, Kind::Motion));
             f.faces.retain(|k, _| needed(k, Kind::Faces));
+            f.bodies.retain(|k, _| needed(k, Kind::Bodies));
             let ids: HashSet<&String> = clips().filter(|c| wants_steady(p, c)).map(|c| &c.id).collect();
             f.steady.retain(|k, _| ids.contains(k));
             jobs.retain(|(a, n, kind)| {
@@ -186,6 +203,7 @@ impl Studies {
                     Kind::People => f.masks.contains_key(&k),
                     Kind::Motion => f.moves.contains_key(&k),
                     Kind::Faces => f.faces.contains_key(&k),
+                    Kind::Bodies => f.bodies.contains_key(&k),
                 }
             });
         }
@@ -207,6 +225,10 @@ impl Studies {
                 Kind::Faces => {
                     let Some(m) = faces(a, n, cache, stop, &part)? else { return Ok(changed) };
                     self.0.lock().unwrap().faces.insert(key, Arc::new(m));
+                }
+                Kind::Bodies => {
+                    let Some(m) = bodies(a, n, cache, stop, &part)? else { return Ok(changed) };
+                    self.0.lock().unwrap().bodies.insert(key, Arc::new(m));
                 }
             }
             changed = true;
@@ -315,7 +337,7 @@ fn network() -> Res<&'static Network> {
 }
 
 /// How likely each spot belongs to a person, 0..1.
-fn people(img: Image) -> Res<Vec<f32>> {
+pub(crate) fn people(img: Image) -> Res<Vec<f32>> {
     let img = img.upright();
     let (w, h) = (img.width as usize, img.height as usize);
     let mut x = vec![0f32; 3 * SIDE * SIDE];
@@ -377,7 +399,7 @@ fn masks(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dy
 }
 
 fn faces(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dyn Fn(f32)) -> Res<Option<Faces>> {
-    let path = file(cache, a, n, "face");
+    let path = file(cache, a, n, "faces");
     if let Some(f) = fetch(&path) {
         return Ok(Some(f));
     }
@@ -387,6 +409,27 @@ fn faces(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dy
         let list = finder.step(img)?;
         if t >= n * CHUNK {
             out.push((t, crate::face::Face::pack(&list)));
+        }
+        Ok(())
+    })?;
+    if !done {
+        return Ok(None);
+    }
+    store(&path, &out)?;
+    Ok(Some(out))
+}
+
+fn bodies(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dyn Fn(f32)) -> Res<Option<Bodies>> {
+    let path = file(cache, a, n, "body");
+    if let Some(b) = fetch(&path) {
+        return Ok(Some(b));
+    }
+    let mut finder = crate::body::Finder::default();
+    let mut out: Bodies = vec![];
+    let done = look(a, n, (640, 640), stop, progress, &mut |t, img| {
+        let body = finder.step(img)?;
+        if t >= n * CHUNK {
+            out.push((t, body.map(|b| b.pack()).unwrap_or_default()));
         }
         Ok(())
     })?;
@@ -411,6 +454,33 @@ impl Grey {
         let img = img.upright();
         let d = img.data.chunks_exact(4).map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).collect();
         Grey { w: img.width as usize, h: img.height as usize, d }
+    }
+    /// Small, and lying as the picture is stored.
+    pub fn small(img: &Image, side: usize) -> Grey {
+        let (iw, ih) = (img.width as usize, img.height as usize);
+        let k = (side as f32 / iw.max(ih) as f32).min(1.0);
+        let (w, h) = (((iw as f32 * k) as usize).max(2), ((ih as f32 * k) as usize).max(2));
+        let light = |x: usize, y: usize| {
+            let i = y * iw + x;
+            let p = |c: usize| {
+                if img.deep {
+                    crate::media::whole(u16::from_le_bytes([img.data[i * 8 + c * 2], img.data[i * 8 + c * 2 + 1]])).min(1.0) * 255.0
+                } else {
+                    img.data[i * 4 + c] as f32
+                }
+            };
+            0.299 * p(0) + 0.587 * p(1) + 0.114 * p(2)
+        };
+        let span = |i: usize, n: usize, all: usize| (i * all / n, ((i + 1) * all / n).max(i * all / n + 1));
+        let d = (0..w * h)
+            .map(|i| {
+                let ((x0, x1), (y0, y1)) = (span(i % w, w, iw), span(i / w, h, ih));
+                // Four places say enough about each part.
+                let (mx, my) = ((x0 + x1) / 2, (y0 + y1) / 2);
+                (light(x0, y0) + light(mx, y0) + light(x0, my) + light(mx, my)) / 4.0
+            })
+            .collect();
+        Grey { w, h, d }
     }
     fn half(&self) -> Grey {
         let (w, h) = (self.w / 2, self.h / 2);

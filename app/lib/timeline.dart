@@ -329,7 +329,8 @@ class _TimelineState extends State<Timeline> {
   /// Track under the pointer when it can hold the clip, null for a new or free one.
   String? _rowFor(Clip c, Track from) {
     final y = _down.dy + _moved.dy + v.y;
-    final picture = c.media != null && s.assetOf(c)?.kind != 'audio';
+    final picture =
+        c.isFilm || c.media != null && s.assetOf(c)?.kind != 'audio';
     bool fits(Track t) =>
         !t.locked &&
         (t.kind == from.kind ||
@@ -508,6 +509,17 @@ class _Headers extends StatelessWidget {
   }
 }
 
+/// What a layer does to the film, in a few words.
+String layerName(Clip c) {
+  final p = c.props;
+  final parts = [
+    if (p['effect'] != 'none') title(p['effect']),
+    if (p['filter'] != 'none') title(p['filter']),
+    if (c.keys('blur').isNotEmpty || c.prop('blur') > 0) 'Blur',
+  ];
+  return parts.isEmpty ? 'Layer' : 'Layer: ${parts.join(', ')}';
+}
+
 class _LanesPainter extends CustomPainter {
   _LanesPainter(this.t) : super(repaint: Listenable.merge([t.s, t.v]));
   final _TimelineState t;
@@ -673,6 +685,7 @@ class _LanesPainter extends CustomPainter {
     final sound = track.kind == 'audio';
     final color = switch (track.kind) {
       'main' => C.video,
+      _ when c.isLayer => C.layer,
       'overlay' => C.overlay,
       'text' => C.title,
       _ => C.audio,
@@ -700,7 +713,13 @@ class _LanesPainter extends CustomPainter {
     final missing = asset != null && s.missing.contains(asset.id);
     var label =
         c.text?['text'] as String? ??
-        (c.shape != null ? title(c.shape!['shape']) : asset?.name ?? '');
+        (c.shape != null
+            ? title(c.shape!['shape'])
+            : c.isLayer
+            ? layerName(c)
+            : c.isFilm
+            ? 'Combined clip'
+            : asset?.name ?? '');
     label = label.replaceAll('\n', ' ');
     if (missing) label = 'Missing: $label';
     if (c.curve.isNotEmpty) label += '  Curve';
@@ -734,6 +753,10 @@ class _LanesPainter extends CustomPainter {
       }
       p.paint(canvas, at);
       canvas.restore();
+    }
+    if (c.group != null && box.width > 40) {
+      final at = Offset(box.right - 20, box.top + 3);
+      drawIcon(canvas, 'link', at, 12, selected ? C.accent : Colors.white);
     }
     if (selected) {
       canvas.drawRRect(

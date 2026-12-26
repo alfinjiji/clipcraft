@@ -13,6 +13,17 @@ pub enum Edit {
     AddText { at: Time, #[serde(default)] style: TextStyle, #[serde(default)] duration: Option<Time>, #[serde(default)] props: Option<Value> },
     AddCaptions { items: Vec<Caption>, #[serde(default)] style: TextStyle },
     AddShape { at: Time, shape: String, color: [f32; 4], #[serde(default)] props: Option<Value> },
+    /// Something to give the film beneath it looks and effects.
+    AddLayer { at: Time, #[serde(default)] props: Option<Value> },
+    /// Joins clips so that they are selected and moved together, or parts them.
+    Group { clips: Vec<String> },
+    Ungroup { clips: Vec<String> },
+    /// Makes one clip of several. `Unwrap` takes it apart again.
+    Wrap { clips: Vec<String> },
+    Unwrap { clip: String },
+    /// Shortens the clips of the main track so that each ends on one of these times: the
+    /// one `every` further than where it starts, or the last it reaches.
+    ToBeat { beats: Vec<Time>, every: usize },
     /// Fills the canvas and keeps a moving subject in view. Points are time from the
     /// clip's start and the subject's place in the picture, 0..1.
     Follow { clip: String, points: Vec<(Time, f32, f32)> },
@@ -47,6 +58,14 @@ pub enum Edit {
     Background { color: [f32; 3] },
     Backdrop { amount: f32 },
     Rename { name: String },
+    Script { text: String },
+    /// Lets `clip` show any of several cameras. Its own sound stays, by itself; `remove` are
+    /// the clips the others were in.
+    Cameras { clip: String, angles: Vec<Angle>, #[serde(default)] remove: Vec<String> },
+    /// Shows another camera from `at` on, for as long as it was filming.
+    Angle { clip: String, at: Time, angle: usize },
+    /// The moment that stands for the whole film; None leaves it to the app.
+    Cover { #[serde(default)] at: Option<Time> },
     /// Takes these stretches of the timeline out of a clip and closes the gaps.
     CutOut { clip: String, spans: Vec<(Time, Time)> },
     SplitMany { clip: String, times: Vec<Time> },
@@ -74,20 +93,35 @@ const DEFAULT_STILL: Time = FLICKS * 3;
 const HISTORY: usize = 200;
 
 pub struct Editor {
+    /// What is being edited: the film, or the clips inside a combined clip.
     pub project: Arc<Project>,
     undo: Vec<(Arc<Project>, String)>,
     redo: Vec<Arc<Project>>,
+    outside: Option<Outside>,
+}
+
+/// The film around a combined clip while the clips inside it are edited.
+struct Outside {
+    project: Arc<Project>,
+    undo: Vec<(Arc<Project>, String)>,
+    redo: Vec<Arc<Project>>,
+    clip: String,
+    /// What was inside at first.
+    began: Arc<Project>,
 }
 
 impl Editor {
     pub fn new(project: Project) -> Self {
-        Editor { project: Arc::new(project), undo: vec![], redo: vec![] }
+        Editor { project: Arc::new(project), undo: vec![], redo: vec![], outside: None }
     }
 
     /// Applies an edit atomically. Edits sharing a non-empty `group` (one slider drag)
     /// collapse into a single undo step. Returns the id of the clip to select, if any.
     pub fn apply(&mut self, edit: Edit, group: &str) -> Result<Option<String>, String> {
         let merge = !group.is_empty() && self.undo.last().is_some_and(|(_, g)| g == group);
+        if self.is_inside() && matches!(edit, Edit::Fps { .. } | Edit::Cover { .. }) {
+            return Err("go back to the whole film first".into());
+        }
         // Speeds round the length to whole frames. During a drag, start from where it
         // began so that rounding does not add up.
         let base = match (&edit, self.undo.last()) {
@@ -99,6 +133,9 @@ impl Editor {
         next.validate()?;
         if next == *self.project {
             return Ok(select);
+        }
+        if let Some(o) = &self.outside {
+            o.with(&next)?; // It has to fit into the film, too.
         }
         if !merge {
             self.undo.push((self.project.clone(), group.into()));
@@ -119,6 +156,12 @@ impl Editor {
         put(&mut self.project);
         self.undo.iter_mut().for_each(|(p, _)| put(p));
         self.redo.iter_mut().for_each(put);
+        if let Some(o) = &mut self.outside {
+            put(&mut o.project);
+            put(&mut o.began);
+            o.undo.iter_mut().for_each(|(p, _)| put(p));
+            o.redo.iter_mut().for_each(put);
+        }
     }
 
     pub fn undo(&mut self) -> bool {
@@ -137,6 +180,96 @@ impl Editor {
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
     }
+
+    pub fn is_inside(&self) -> bool {
+        self.outside.is_some()
+    }
+
+    /// The film with everything edited so far, also inside a combined clip.
+    pub fn whole(&self) -> Arc<Project> {
+        match &self.outside {
+            // Edits that do not fit were refused, so this works.
+            Some(o) if self.project != o.began => o.with(&self.project).map_or(o.project.clone(), Arc::new),
+            Some(o) => o.project.clone(),
+            None => self.project.clone(),
+        }
+    }
+
+    /// Goes inside a combined clip: until `leave`, its clips are the project.
+    pub fn enter(&mut self, clip: &str) -> Result<(), String> {
+        if self.is_inside() {
+            return Err("go back to the whole film first".into());
+        }
+        let (ti, ci) = locate(&self.project, clip)?;
+        let Content::Film { tracks, .. } = &self.project.tracks[ti].clips[ci].content else {
+            return Err("this clip is not made of others".into());
+        };
+        let mut tracks = tracks.clone();
+        let mut end = 0;
+        let whole = tracks[0].kind == TrackKind::Main && tracks[0].clips.iter().all(|c| c.start == std::mem::replace(&mut end, c.end()));
+        if !whole {
+            // A main track has no gaps. One that has them becomes an ordinary one.
+            tracks.iter_mut().filter(|t| t.kind == TrackKind::Main).for_each(|t| t.kind = TrackKind::Overlay);
+            tracks.insert(0, Track::new(TrackKind::Main));
+        }
+        let inner = Project { tracks, markers: vec![], cover: None, ..(*self.project).clone() };
+        inner.validate()?;
+        let inner = Arc::new(inner);
+        self.outside = Some(Outside {
+            project: std::mem::replace(&mut self.project, inner.clone()),
+            undo: std::mem::take(&mut self.undo),
+            redo: std::mem::take(&mut self.redo),
+            clip: clip.into(),
+            began: inner,
+        });
+        Ok(())
+    }
+
+    /// Back to the film. All that was changed inside is one step there. Answers with the
+    /// combined clip, unless nothing was left of it.
+    pub fn leave(&mut self) -> Option<String> {
+        let whole = self.whole();
+        let o = self.outside.take()?;
+        (self.undo, self.redo) = (o.undo, o.redo);
+        if whole != o.project {
+            self.undo.push((o.project, String::new()));
+            self.redo.clear();
+        }
+        self.project = whole;
+        self.project.find(&o.clip).map(|_| o.clip)
+    }
+}
+
+impl Outside {
+    /// The film with `inner` in place of what was in the combined clip.
+    fn with(&self, inner: &Project) -> Result<Project, String> {
+        let mut p = Project {
+            tracks: self.project.tracks.clone(), markers: self.project.markers.clone(), cover: self.project.cover, ..inner.clone()
+        };
+        let (ti, ci) = p.find(&self.clip).ok_or("that clip no longer exists")?;
+        let mut new = inner.tracks.clone();
+        new.retain(|t| !t.clips.is_empty());
+        let length = new.iter().flat_map(|t| &t.clips).map(Clip::end).max().unwrap_or(0);
+        if length == 0 {
+            p.tracks[ti].clips.remove(ci);
+        } else {
+            let room = if ti == 0 { Time::MAX } else { p.tracks[ti].clips.get(ci + 1).map_or(Time::MAX, |c| c.start) };
+            let frame = p.frame();
+            let c = &mut p.tracks[ti].clips[ci];
+            let Content::Film { tracks, from } = &mut c.content else { return Err("that clip no longer exists".into()) };
+            let old = tracks.iter().flat_map(|t| &t.clips).map(Clip::end).max().unwrap_or(0);
+            // A clip that showed everything to the end still does.
+            let wanted = if *from + c.duration >= old { MAX_TIME } else { c.duration };
+            if *from + frame > length {
+                *from = 0;
+            }
+            c.duration = wanted.min(length - *from).min(room - c.start);
+            *tracks = new;
+        }
+        tidy(&mut p);
+        p.validate()?;
+        Ok(p)
+    }
 }
 
 fn locate(p: &Project, id: &str) -> Result<(usize, usize), String> {
@@ -154,16 +287,28 @@ fn kind_for(p: &Project, c: &Content) -> TrackKind {
             _ => TrackKind::Overlay,
         },
         Content::Text(_) => TrackKind::Text,
-        Content::Shape { .. } => TrackKind::Overlay,
+        Content::Shape { .. } | Content::Layer | Content::Film { .. } => TrackKind::Overlay,
     }
 }
 
 fn accepts(track: TrackKind, kind: TrackKind, c: &Content) -> bool {
-    track == kind || (track == TrackKind::Main && matches!(c, Content::Media { .. }) && kind == TrackKind::Overlay)
+    track == kind || (track == TrackKind::Main && matches!(c, Content::Media { .. } | Content::Film { .. }) && kind == TrackKind::Overlay)
+}
+
+/// Clips inside a copy are others than those inside the original.
+fn renew(c: &mut Clip) {
+    c.id = new_id();
+    if let Content::Film { tracks, .. } = &mut c.content {
+        for t in tracks {
+            t.id = new_id();
+            t.clips.iter_mut().for_each(|c| c.id = new_id());
+        }
+    }
 }
 
 pub fn clip(content: Content, start: Time, duration: Time) -> Clip {
     Clip {
+        angles: vec![],
         id: new_id(),
         start,
         duration,
@@ -172,6 +317,7 @@ pub fn clip(content: Content, start: Time, duration: Time) -> Clip {
         keys: Default::default(),
         transition: None,
         beats: vec![],
+        group: None,
     }
 }
 
@@ -249,6 +395,7 @@ fn source_length(p: &Project, c: &Clip) -> Option<Time> {
         Content::Media { asset, frozen: false, .. } => {
             p.assets.get(asset).filter(|a| a.kind != AssetKind::Image).map(|a| a.duration)
         }
+        Content::Film { tracks, .. } => tracks.iter().flat_map(|t| &t.clips).map(Clip::end).max(),
         _ => None,
     }
 }
@@ -279,7 +426,7 @@ fn split_at(p: &mut Project, ti: usize, ci: usize, at: Time) -> Result<String, S
         return Err("move the playhead inside the clip to split it".into());
     }
     let mut right = c.clone();
-    right.id = new_id();
+    renew(&mut right);
     right.start = at;
     right.duration = c.end() - at;
     right.transition = None;
@@ -295,6 +442,9 @@ fn split_at(p: &mut Project, ti: usize, ci: usize, at: Time) -> Result<String, S
         let x = cut as f64 / total as f64;
         *rc = curve_window(lc, x, 1.0);
         *lc = curve_window(lc, 0.0, x);
+    }
+    if let Content::Film { from, .. } = &mut right.content {
+        *from += cut;
     }
     for (name, keys) in c.keys.clone() {
         let v = sample_keys(&keys, cut).unwrap_or(0.0);
@@ -314,6 +464,21 @@ fn split_at(p: &mut Project, ti: usize, ci: usize, at: Time) -> Result<String, S
     let id = right.id.clone();
     p.tracks[ti].clips.insert(ci + 1, right);
     Ok(id)
+}
+
+/// Takes away the end of a clip.
+fn shorten(c: &mut Clip, to: Time) {
+    let (old, before) = (c.duration, c.clone());
+    if to >= old {
+        return;
+    }
+    if let Content::Media { source_in, reversed, curve, frozen: false, .. } = &mut c.content {
+        if *reversed {
+            *source_in += (before.source_offset(old) - before.source_offset(to)).round() as Time;
+        }
+        *curve = curve_window(curve, 0.0, to as f64 / old as f64);
+    }
+    c.duration = to;
 }
 
 /// Holds still while the subject stays near, then moves smoothly to where it went, the
@@ -346,7 +511,7 @@ fn pan(path: &[(Time, f32)]) -> Vec<Key> {
 /// Plays the same source in `ratio` times the time, moving keyframes along.
 fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time>) {
     let d = ((c.duration as f64 * ratio + 0.5) as Time).div_euclid(frame) * frame;
-    c.duration = d.clamp(frame, next - c.start);
+    c.duration = d.min(next - c.start).max(frame);
     // Rounding up never reaches more than a frame past the end of the source.
     if let (Some(len), Content::Media { source_in, .. }) = (source, &c.content) {
         let average = c.source_offset(c.duration) / c.duration as f64;
@@ -359,11 +524,40 @@ fn retime(c: &mut Clip, ratio: f64, frame: Time, next: Time, source: Option<Time
     }
 }
 
+/// Gives the sound of a clip a clip of its own, and answers with that.
+fn detach(p: &mut Project, clip: &str) -> Result<String, String> {
+    let (ti, ci) = locate(p, clip)?;
+    let c = &mut p.tracks[ti].clips[ci];
+    let Content::Media { asset, frozen: false, .. } = &c.content else {
+        return Err("this clip has no audio".into());
+    };
+    if !p.assets.get(asset).is_some_and(|a| a.has_audio && a.kind == AssetKind::Video) {
+        return Err("this clip has no audio".into());
+    }
+    let mut audio = c.clone();
+    c.props.volume = 0.0;
+    c.keys.remove("volume");
+    audio.id = new_id();
+    audio.transition = None;
+    audio.angles.clear();
+    let id = audio.id.clone();
+    let ti = match p.tracks.iter().position(|t| t.kind == TrackKind::Audio && !t.locked && free(t, audio.start, audio.end())) {
+        Some(i) => i,
+        None => {
+            p.tracks.push(Track::new(TrackKind::Audio));
+            p.tracks.len() - 1
+        }
+    };
+    p.tracks[ti].clips.push(audio);
+    p.tracks[ti].clips.sort_by_key(|c| c.start);
+    Ok(id)
+}
+
 /// What `PasteLook` carries over.
 const LOOK: &[&str] = &[
     "opacity", "blend", "brightness", "contrast", "saturation", "temperature", "tint", "highlights", "shadows", "vignette", "grain",
-    "sharpen", "smooth", "face", "mixer", "curves", "filter", "filter_amount", "lut", "lut_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
-    "mask_feather", "mask_invert", "mask_x", "mask_y", "mask_rotation", "chroma", "chroma_color", "chroma_range", "anim_in",
+    "sharpen", "smooth", "face", "body", "makeup", "makeup_colors", "mixer", "curves", "filter", "filter_amount", "lut", "lut_amount", "effect", "effect_amount", "blur", "mask", "mask_size",
+    "mask_feather", "mask_invert", "mask_x", "mask_y", "mask_rotation", "mask_points", "chroma", "chroma_color", "chroma_range", "anim_in",
     "anim_in_time", "anim_out", "anim_out_time", "anim_loop",
 ];
 
@@ -413,6 +607,144 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             }
             select = Some(place(p, c, None));
         }
+        Edit::AddLayer { at, props } => {
+            let mut c = clip(Content::Layer, at, p.snap(DEFAULT_STILL));
+            if let Some(patch) = props {
+                c.props = patched(&c.props, patch)?;
+            }
+            select = Some(place(p, c, None));
+        }
+        Edit::Group { clips } => {
+            if clips.len() < 2 {
+                return Err("select at least two clips to join them".into());
+            }
+            let id = new_id();
+            for c in &clips {
+                let (ti, ci) = locate(p, c)?;
+                p.tracks[ti].clips[ci].group = Some(id.clone());
+            }
+        }
+        Edit::Ungroup { clips } => {
+            for c in &clips {
+                let (ti, ci) = locate(p, c)?;
+                p.tracks[ti].clips[ci].group = None;
+            }
+        }
+        Edit::Wrap { clips } => {
+            let chosen: std::collections::HashSet<String> = clips.into_iter().collect();
+            for id in &chosen {
+                locate(p, id)?;
+            }
+            let mine = |c: &&Clip| chosen.contains(&c.id);
+            let all: Vec<&Clip> = p.tracks.iter().flat_map(|t| &t.clips).filter(mine).collect();
+            if all.len() < 2 || all.iter().all(|c| kind_for(p, &c.content) == TrackKind::Audio) {
+                return Err("select at least two clips, and not only sound".into());
+            }
+            if all.iter().any(|c| matches!(c.content, Content::Film { .. })) {
+                return Err("combined clips cannot hold others; take those apart first".into());
+            }
+            let start = all.iter().map(|c| c.start).min().unwrap_or(0);
+            let end = all.iter().map(|c| c.end()).max().unwrap_or(0);
+            let first = p.tracks[0].clips.iter().position(|c| chosen.contains(&c.id));
+            let mut tracks = vec![];
+            for t in &mut p.tracks {
+                let (mut taken, left): (Vec<Clip>, Vec<Clip>) = std::mem::take(&mut t.clips).into_iter().partition(|c| chosen.contains(&c.id));
+                t.clips = left;
+                let mut before = -1;
+                for c in &mut taken {
+                    c.start -= start;
+                    c.group = None;
+                    if c.start != before {
+                        c.transition = None;
+                    }
+                    before = c.end();
+                }
+                if !taken.is_empty() {
+                    tracks.push(Track { id: new_id(), clips: taken, locked: false, ..t.clone() });
+                }
+            }
+            let film = clip(Content::Film { tracks, from: 0 }, start, end - start);
+            select = Some(film.id.clone());
+            match first {
+                Some(i) => p.tracks[0].clips.insert(i, film),
+                None => drop(place(p, film, None)),
+            }
+        }
+        Edit::Unwrap { clip } => {
+            let (ti, ci) = locate(p, &clip)?;
+            if !matches!(p.tracks[ti].clips[ci].content, Content::Film { .. }) {
+                return Err("this clip is not made of others".into());
+            }
+            let film = p.tracks[ti].clips.remove(ci);
+            let Content::Film { tracks, from } = film.content else { unreachable!() };
+            let mut at = ci;
+            for t in tracks {
+                let main = ti == 0 && t.kind == TrackKind::Main;
+                let mut row = Track { clips: vec![], kind: if t.kind == TrackKind::Main { TrackKind::Overlay } else { t.kind }, ..t };
+                for mut c in t.clips {
+                    // Only what was still to be seen of it, cut like any other clip.
+                    let (a, b) = (from.max(c.start), (from + film.duration).min(c.end()));
+                    if a >= b {
+                        continue;
+                    }
+                    let mut alone = Project { tracks: vec![Track { clips: vec![], ..Track::new(TrackKind::Main) }, row.clone()], ..p.clone() };
+                    alone.tracks[1].clips = vec![c.clone()];
+                    if b < c.end() {
+                        split_at(&mut alone, 1, 0, b)?;
+                    }
+                    if a > c.start {
+                        split_at(&mut alone, 1, 0, a)?;
+                        alone.tracks[1].clips.remove(0);
+                    }
+                    c = alone.tracks[1].clips.swap_remove(0);
+                    c.start += film.start - from;
+                    if main {
+                        p.tracks[0].clips.insert(at, c);
+                        at += 1;
+                    } else {
+                        row.clips.push(c);
+                    }
+                }
+                if row.clips.is_empty() {
+                    continue;
+                }
+                // Back where there is room, or on a track of its own.
+                let fits = |o: &Track| !o.locked && o.kind == row.kind && o.hidden == row.hidden && o.muted == row.muted && row.clips.iter().all(|c| free(o, c.start, c.end()));
+                match p.tracks.iter().skip(ti.max(1)).position(fits) {
+                    Some(i) => {
+                        let o = &mut p.tracks[i + ti.max(1)];
+                        o.clips.append(&mut row.clips);
+                        o.clips.sort_by_key(|c| c.start);
+                    }
+                    None => {
+                        let i = p.tracks.iter().rposition(|o| o.kind != TrackKind::Audio && (row.kind != TrackKind::Overlay || o.kind != TrackKind::Text));
+                        let i = if row.kind == TrackKind::Audio { p.tracks.len() } else { i.map_or(1, |i| i + 1) };
+                        p.tracks.insert(i, row);
+                    }
+                }
+            }
+        }
+        Edit::ToBeat { mut beats, every } => {
+            if p.tracks[0].locked {
+                return Err("the track is locked".into());
+            }
+            beats.iter_mut().for_each(|t| *t = p.snap(*t));
+            beats.sort_unstable();
+            beats.dedup();
+            if beats.is_empty() || beats.len() > 100_000 || !(1..=64).contains(&every) {
+                return Err("mark the beats of a sound first".into());
+            }
+            let mut at = 0;
+            for c in &mut p.tracks[0].clips {
+                // The first beat after the clip begins, not counting one it begins on.
+                let i = beats.partition_point(|b| *b <= at);
+                let reached = beats[i..].iter().take(every).take_while(|b| **b <= at + c.duration).last();
+                if let Some(b) = reached {
+                    shorten(c, b - at);
+                }
+                at += c.duration;
+            }
+        }
         Edit::Move { clip, track, start } => {
             let (ti, ci) = locate(p, &clip)?;
             let target = match &track {
@@ -446,7 +778,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             };
             let (s0, e0) = (p.tracks[ti].clips[ci].start, p.tracks[ti].clips[ci].end());
             let s = start.map_or(s0, |s| p.snap(s)).clamp(lo, e0 - frame);
-            let e = end.map_or(e0, |e| p.snap(e)).clamp(s + frame, hi);
+            let e = end.map_or(e0, |e| p.snap(e)).min(hi).max(s + frame);
             let c = &mut p.tracks[ti].clips[ci];
             let (mut ds, mut de) = (s - s0, e - e0);
             let old = c.clone();
@@ -459,11 +791,16 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
                     std::mem::swap(&mut left, &mut right);
                 }
                 ds = ds.max(-whole(left, old.rate_at(0)));
-                de = de.min(whole(right, old.rate_at(old.duration)));
+                de = de.min(whole(right, old.rate_at(old.duration))).max(ds + frame - old.duration);
                 let shift = if *reversed { used - old.source_offset(old.duration + de) } else { old.source_offset(ds) };
                 *source_in = (*source_in + shift.round() as Time).max(0);
                 let d = old.duration as f64;
                 *curve = curve_window(curve, ds as f64 / d, (old.duration + de) as f64 / d);
+            }
+            if let (Some(len), Content::Film { from, .. }) = (limit, &mut c.content) {
+                ds = ds.max(-*from);
+                de = de.min(len - *from - old.duration).max(ds + frame - old.duration);
+                *from += ds;
             }
             c.start = s0 + ds;
             c.duration = e0 + de - c.start;
@@ -487,7 +824,8 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
         Edit::Duplicate { clip } => {
             let (ti, ci) = locate(p, &clip)?;
             let mut c = p.tracks[ti].clips[ci].clone();
-            c.id = new_id();
+            renew(&mut c);
+            c.group = None;
             c.start = c.end();
             c.transition = None;
             if ti == 0 {
@@ -632,29 +970,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             p.tracks[0].clips.insert(i, still);
         }
         Edit::DetachAudio { clip } => {
-            let (ti, ci) = locate(p, &clip)?;
-            let c = &mut p.tracks[ti].clips[ci];
-            let Content::Media { asset, frozen: false, .. } = &c.content else {
-                return Err("this clip has no audio".into());
-            };
-            if !p.assets.get(asset).is_some_and(|a| a.has_audio && a.kind == AssetKind::Video) {
-                return Err("this clip has no audio".into());
-            }
-            let mut audio = c.clone();
-            c.props.volume = 0.0;
-            c.keys.remove("volume");
-            audio.id = new_id();
-            audio.transition = None;
-            select = Some(audio.id.clone());
-            let ti = match p.tracks.iter().position(|t| t.kind == TrackKind::Audio && !t.locked && free(t, audio.start, audio.end())) {
-                Some(i) => i,
-                None => {
-                    p.tracks.push(Track::new(TrackKind::Audio));
-                    p.tracks.len() - 1
-                }
-            };
-            p.tracks[ti].clips.push(audio);
-            p.tracks[ti].clips.sort_by_key(|c| c.start);
+            select = Some(detach(p, &clip)?);
         }
         Edit::Key { clip, prop, at, value } => {
             let (ti, ci) = locate(p, &clip)?;
@@ -697,7 +1013,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
         Edit::Ease { clip, at, ease } => {
             let (ti, ci) = locate(p, &clip)?;
             let c = &mut p.tracks[ti].clips[ci];
-            let t = at - c.start;
+            let t = at.saturating_sub(c.start);
             for keys in c.keys.values_mut() {
                 if let Some(k) = keys.iter_mut().rev().find(|k| k.t <= t) {
                     k.ease = ease;
@@ -736,6 +1052,65 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
         }
         Edit::Background { color } => p.background = color,
         Edit::Backdrop { amount } => p.backdrop = amount,
+        Edit::Cover { at } => p.cover = at.map(|t| p.snap(t).clamp(0, (p.duration() - p.frame()).max(0))),
+        Edit::Script { text } => p.script = text,
+        Edit::Cameras { clip, angles, remove } => {
+            let own = matches!(p.clip(&clip).map(|c| &c.content), Some(Content::Media { asset, .. }) if angles.iter().any(|a| a.asset == *asset));
+            if !own || angles.len() < 2 || remove.contains(&clip) {
+                return Err("choose at least two videos of the same moment".into());
+            }
+            for id in &remove {
+                let (ti, ci) = locate(p, id)?;
+                p.tracks[ti].clips.remove(ci);
+            }
+            // The clip may move when others before it go; its sound must start with it.
+            tidy(p);
+            if p.clip(&clip).is_some_and(|c| c.angles.is_empty()) {
+                detach(p, &clip)?;
+            }
+            let (ti, ci) = locate(p, &clip)?;
+            p.tracks[ti].clips[ci].angles = angles;
+            select = Some(clip);
+        }
+        Edit::Angle { clip, at, angle } => {
+            let (ti, mut ci) = locate(p, &clip)?;
+            let (at, frame) = (p.snap(at), p.frame());
+            let c = &p.tracks[ti].clips[ci];
+            let Content::Media { asset, frozen, .. } = &c.content else { return Err("this clip has one camera".into()) };
+            let next = c.angles.get(angle).ok_or("this clip has no such camera")?.clone();
+            let was = c.angles.iter().find(|a| a.asset == *asset).ok_or("this clip has one camera")?.clone();
+            if next == was {
+                return Ok(Some(clip));
+            }
+            let length = p.assets.get(&next.asset).ok_or("unknown media")?.duration;
+            let by = next.shift - was.shift;
+            let films = |t: Time| (0..length).contains(&(c.source_time(t) + by));
+            if !films(at.clamp(c.start, c.end() - frame)) {
+                return Err("that camera was not filming at this moment".into());
+            }
+            // The last frame it still has.
+            let mut end = c.end();
+            if !*frozen && !films(end - frame) {
+                let mut lo = at.max(c.start);
+                while end - lo > frame {
+                    let mid = p.snap((lo + end) / 2);
+                    if films(mid) { lo = mid } else { end = mid }
+                }
+            }
+            if at > c.start && at < c.end() {
+                split_at(p, ti, ci, at)?;
+                ci += 1;
+            }
+            if end < p.tracks[ti].clips[ci].end() {
+                split_at(p, ti, ci, end)?;
+            }
+            let c = &mut p.tracks[ti].clips[ci];
+            if let Content::Media { asset, source_in, .. } = &mut c.content {
+                (*asset, *source_in) = (next.asset, (*source_in + by).max(0));
+            }
+            c.beats.clear();
+            select = Some(c.id.clone());
+        }
         Edit::Rename { name } => {
             let name = name.trim();
             if name.is_empty() {
@@ -802,6 +1177,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             };
             (*asset, *source_in) = (a.id.clone(), 0);
             c.beats.clear();
+            c.angles.clear();
             if a.kind == AssetKind::Image {
                 (*speed, *reversed, *frozen) = (1.0, false, false);
                 curve.clear();
@@ -821,12 +1197,23 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             {
                 return Err("the copied clip's file is not in this project".into());
             }
-            c.id = new_id();
+            if c.angles.iter().any(|a| !p.assets.contains_key(&a.asset)) {
+                c.angles.clear();
+            }
+            renew(&mut c);
+            if let Content::Film { tracks, .. } = &c.content {
+                let known = |c: &Clip| !matches!(&c.content, Content::Media { asset, .. } if !p.assets.contains_key(asset));
+                let mut inner = tracks.iter().flat_map(|t| &t.clips);
+                if !inner.all(known) {
+                    return Err("the copied clip's files are not in this project".into());
+                }
+            }
             c.start = at.clamp(0, MAX_TIME);
+            c.group = None;
             c.transition = None;
             // Checked before its length is used to find a place.
             p.validate_clip(&c)?;
-            let main = main && kind_for(p, &c.content) == TrackKind::Overlay && matches!(c.content, Content::Media { .. });
+            let main = main && kind_for(p, &c.content) == TrackKind::Overlay && matches!(c.content, Content::Media { .. } | Content::Film { .. });
             if main && p.tracks[0].locked {
                 return Err("the track is locked".into());
             }
@@ -1100,6 +1487,90 @@ mod tests {
     }
 
     #[test]
+    fn several_cameras_become_one_clip_and_can_be_switched() {
+        let (mut e, a) = editor();
+        let mut second = e.project.assets["v"].clone();
+        second.id = "w".into();
+        second.duration = 6 * FLICKS;
+        e.add_asset(second);
+        let b = go(&mut e, json!({"op":"add_media","asset":"w","at":0,"overlay":true})).unwrap();
+        // The second camera was started two seconds later and stopped at eight.
+        let angles = json!([{"asset":"v","shift":0},{"asset":"w","shift":-2*FLICKS}]);
+        assert!(go(&mut e, json!({"op":"cameras","clip":a,"angles":[{"asset":"v","shift":0}]})).is_err());
+        assert!(go(&mut e, json!({"op":"cameras","clip":a,"angles":[{"asset":"v","shift":0},{"asset":"a","shift":0}]})).is_err());
+        assert!(go(&mut e, json!({"op":"cameras","clip":a,"angles":[{"asset":"v","shift":0},{"asset":"v","shift":1}]})).is_err());
+        go(&mut e, json!({"op":"cameras","clip":a,"angles":angles,"remove":[b]})).unwrap();
+        let kinds: Vec<TrackKind> = e.project.tracks.iter().map(|t| t.kind).collect();
+        assert_eq!(kinds, [TrackKind::Main, TrackKind::Audio]);
+        assert_eq!(e.project.tracks[0].clips[0].props.volume, 0.0);
+        assert!(go(&mut e, json!({"op":"angle","clip":a,"at":FLICKS,"angle":1})).unwrap_err().contains("not filming"));
+        assert!(go(&mut e, json!({"op":"angle","clip":a,"at":FLICKS,"angle":2})).is_err());
+        let shown = |e: &Editor| -> Vec<(String, Time, Time)> {
+            e.project.tracks[0].clips.iter().map(|c| {
+                let Content::Media { asset, source_in, .. } = &c.content else { panic!() };
+                (asset.clone(), c.duration / FLICKS, source_in / FLICKS)
+            }).collect()
+        };
+        let now = go(&mut e, json!({"op":"angle","clip":a,"at":3*FLICKS,"angle":1})).unwrap();
+        // Where it stopped filming, the first one goes on.
+        assert_eq!(shown(&e), [("v".into(), 3, 0), ("w".into(), 5, 1), ("v".into(), 2, 8)]);
+        assert_eq!(e.project.tracks[1].clips[0].duration, 10 * FLICKS);
+        // The same one again changes nothing; at the start of a clip nothing is cut.
+        go(&mut e, json!({"op":"angle","clip":now,"at":4*FLICKS,"angle":1})).unwrap();
+        go(&mut e, json!({"op":"angle","clip":now,"at":3*FLICKS,"angle":0})).unwrap();
+        assert_eq!(shown(&e), [("v".into(), 3, 0), ("v".into(), 5, 3), ("v".into(), 2, 8)]);
+        assert!(e.undo() && e.undo() && e.undo());
+        assert_eq!(e.project.tracks.len(), 2);
+        assert_eq!(e.project.tracks[1].kind, TrackKind::Overlay);
+    }
+
+    #[test]
+    fn clips_become_one_and_come_apart_as_they_were() {
+        let (mut e, a) = editor();
+        let b = go(&mut e, json!({"op":"add_media","asset":"i","at":10*FLICKS})).unwrap();
+        let text = go(&mut e, json!({"op":"add_text","at":2*FLICKS,"style":{"text":"hi"},"duration":3*FLICKS})).unwrap();
+        let sound = go(&mut e, json!({"op":"add_media","asset":"a","at":FLICKS})).unwrap();
+        go(&mut e, json!({"op":"transition","clip":b,"kind":"dissolve","duration":FLICKS})).unwrap();
+        let before = e.project.clone();
+        assert!(go(&mut e, json!({"op":"wrap","clips":[a]})).is_err());
+        let film = go(&mut e, json!({"op":"wrap","clips":[a,b,text,sound]})).unwrap();
+        assert_eq!(e.project.tracks.len(), 1);
+        assert_eq!(e.project.duration(), 13 * FLICKS);
+        assert_eq!(e.project.every_clip().count(), 5);
+        assert!(go(&mut e, json!({"op":"wrap","clips":[film]})).is_err());
+        // Whole again, but for the names of tracks.
+        go(&mut e, json!({"op":"unwrap","clip":film})).unwrap();
+        let clips = |p: &Project| -> Vec<Vec<Clip>> { p.tracks.iter().map(|t| t.clips.clone()).collect() };
+        assert_eq!(clips(&e.project), clips(&before));
+        assert!(e.undo());
+        // Cut, trimmed and copied like a video.
+        let right = go(&mut e, json!({"op":"split","clip":film,"at":4*FLICKS})).unwrap();
+        go(&mut e, json!({"op":"trim","clip":right,"end":60*FLICKS})).unwrap();
+        assert_eq!(e.project.duration(), 13 * FLICKS);
+        go(&mut e, json!({"op":"trim","clip":right,"end":11*FLICKS})).unwrap();
+        go(&mut e, json!({"op":"trim","clip":film,"end":3*FLICKS})).unwrap();
+        let copy = go(&mut e, json!({"op":"duplicate","clip":right})).unwrap();
+        assert!(go(&mut e, json!({"op":"wrap","clips":[film, copy]})).unwrap_err().contains("apart"));
+        go(&mut e, json!({"op":"delete","clips":[copy]})).unwrap();
+        assert_eq!(e.project.duration(), 10 * FLICKS);
+        // Only what was left of it comes back.
+        go(&mut e, json!({"op":"unwrap","clip":right})).unwrap();
+        let p = e.project.clone();
+        let main: Vec<_> = p.tracks[0].clips.iter().map(|c| (c.start / FLICKS, c.duration / FLICKS)).collect();
+        assert_eq!(main, [(0, 3), (3, 6), (9, 1)]);
+        assert_eq!(p.tracks[0].clips[1].source_time(3 * FLICKS), 4 * FLICKS);
+        let text = p.tracks.iter().find(|t| t.kind == TrackKind::Text).unwrap();
+        assert_eq!((text.clips[0].start, text.clips[0].duration), (3 * FLICKS, FLICKS));
+        for bad in [json!({"tracks":[],"from":0}), json!({"tracks":[{"id":"x","kind":"overlay","clips":[]}],"from":0})] {
+            let mut p = (*p).clone();
+            let mut c = bad;
+            c["type"] = json!("film");
+            p.tracks[0].clips[0].content = serde_json::from_value(c).unwrap();
+            assert!(p.validate().is_err());
+        }
+    }
+
+    #[test]
     fn freeze_inserts_a_still_and_transitions_need_neighbours() {
         let (mut e, c) = editor();
         let still = go(&mut e, json!({"op":"freeze","clip":c,"at":4*FLICKS})).unwrap();
@@ -1218,5 +1689,222 @@ mod tests {
             while e.undo() {}
             assert!(e.project.tracks[0].clips.is_empty());
         }
+    }
+
+    #[test]
+    fn groups_layers_and_cuts_on_the_beat() {
+        let (mut e, first) = editor();
+        let s = FLICKS;
+        let second = go(&mut e, json!({"op":"add_media","asset":"v","at":99 * s})).unwrap();
+        let layer = go(&mut e, json!({"op":"add_layer","at":s,"props":{"effect":"glitch"}})).unwrap();
+        let t = e.project.find(&layer).unwrap().0;
+        assert_eq!(e.project.tracks[t].kind, TrackKind::Overlay);
+        // A layer only makes sense above the film.
+        let main = e.project.tracks[0].id.clone();
+        assert!(go(&mut e, json!({"op":"move","clip":layer,"track":main,"start":0})).is_err());
+
+        assert!(go(&mut e, json!({"op":"group","clips":[first]})).is_err());
+        go(&mut e, json!({"op":"group","clips":[first, layer]})).unwrap();
+        let group = |e: &Editor, id: &str| e.project.clip(id).unwrap().group.clone();
+        assert!(group(&e, &first).is_some() && group(&e, &first) == group(&e, &layer) && group(&e, &second).is_none());
+        let copy = go(&mut e, json!({"op":"duplicate","clip":layer})).unwrap();
+        assert!(group(&e, &copy).is_none());
+        go(&mut e, json!({"op":"ungroup","clips":[first, layer]})).unwrap();
+        assert!(group(&e, &layer).is_none());
+
+        go(&mut e, json!({"op":"reverse","clip":second})).unwrap();
+        let whole = e.project.clip(&second).unwrap().clone();
+        let beats: Vec<Time> = (0..100).map(|i| i * s / 2 + s / 10).collect();
+        go(&mut e, json!({"op":"to_beat","beats":beats,"every":4})).unwrap();
+        let (x, y) = (e.project.clip(&first).unwrap(), e.project.clip(&second).unwrap());
+        assert_eq!((x.end(), y.start, y.end()), (e.project.snap(s * 16 / 10), x.end(), e.project.snap(s * 36 / 10)));
+        // Backwards, the end taken away is the start of the source.
+        assert_eq!(y.source_time(y.start), whole.source_time(whole.start));
+        let before = e.project.clone();
+        for v in [json!({"op":"to_beat","beats":[],"every":1}), json!({"op":"to_beat","beats":[1],"every":0}), json!({"op":"group","clips":[first, "nope"]})] {
+            assert!(go(&mut e, v).is_err());
+            assert_eq!(e.project, before);
+        }
+        // Beats beyond the clips change nothing.
+        go(&mut e, json!({"op":"to_beat","beats":[MAX_TIME],"every":1})).unwrap();
+        assert_eq!(e.project, before);
+    }
+
+    #[test]
+    fn drawn_masks_and_more_keyframes_are_checked() {
+        let (mut e, id) = editor();
+        let mut set = |v: Value| go(&mut e, json!({"op":"props","clip":id,"patch":v}));
+        assert!(set(json!({"mask":"drawn"})).is_err());
+        assert!(set(json!({"mask":"drawn","mask_points":[[0, 0], [1, 0]]})).is_err());
+        assert!(set(json!({"mask":"drawn","mask_points":vec![[0, 0]; CORNERS + 1]})).is_err());
+        assert!(set(json!({"mask":"drawn","mask_points":[[0, 0], [1, 0], [0, 9]]})).is_err());
+        set(json!({"mask":"drawn","mask_points":[[0, 0], [1, 0], [0, 1]]})).unwrap();
+        for k in KEYFRAMED {
+            go(&mut e, json!({"op":"key","clip":id,"prop":k,"at":0,"value":0.5})).unwrap();
+            assert_eq!(e.project.clip(&id).unwrap().props_at(0).get(k), 0.5, "{k}");
+        }
+        assert!(go(&mut e, json!({"op":"key","clip":id,"prop":"contrast","at":0,"value":5})).is_err());
+    }
+
+    /// Long runs of edits nobody thought of, some with absurd values. `CC_EDITS=5000` tries more.
+    #[test]
+    fn random_edits_never_break_a_project() {
+        let runs = std::env::var("CC_EDITS").ok().and_then(|n| n.parse().ok()).unwrap_or(60);
+        let mut done = 0;
+        for seed in 1..=runs as u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut r = move |below: usize| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state % below.max(1) as u64) as usize
+            };
+            let (mut e, _) = editor();
+            let mut log: Vec<String> = vec![];
+            for _ in 0..80 {
+                let ids: Vec<String> = e.project.tracks.iter().flat_map(|t| &t.clips).map(|c| c.id.clone()).collect();
+                let wild = r(12) == 0;
+                let time = |r: &mut dyn FnMut(usize) -> usize| match r(if wild { 6 } else { 2 }) {
+                    2 => i64::MIN,
+                    3 => i64::MAX,
+                    4 => -(r(40) as Time) * FLICKS,
+                    5 => MAX_TIME,
+                    0 => r(400) as Time * FLICKS / 13,
+                    _ => r(900) as Time * FLICKS / 30,
+                };
+                let (a, b, c) = (time(&mut r), time(&mut r), time(&mut r));
+                let one = ids.get(r(ids.len())).cloned().unwrap_or_default();
+                let some: Vec<_> = ids.iter().filter(|_| r(3) == 0).cloned().collect();
+                let track = e.project.tracks[r(e.project.tracks.len())].id.clone();
+                let part = r(101) as f64 / 100.0;
+                let copy = e.project.clip(&one).cloned();
+                let prop = ["x", "scale", "opacity", "volume", "rotation", "mask_size"][r(6)];
+                let edit = match r(46) {
+                    0 | 1 => json!({"op":"add_media","asset":(["v","a","i"][r(3)]),"at":a,"overlay":r(2)==0}),
+                    2 => json!({"op":"add_text","at":a,"style":{"text":"x"}}),
+                    3 => json!({"op":"add_captions","items":[{"start":a.min(b),"end":a.max(b),"text":"x"},{"start":c,"end":c.saturating_add(FLICKS),"text":"y"}]}),
+                    4 => json!({"op":"add_shape","at":a,"shape":"circle","color":[1,1,1,1]}),
+                    5 => json!({"op":"add_layer","at":a}),
+                    6 => json!({"op":"group","clips":some}),
+                    7 => json!({"op":"ungroup","clips":some}),
+                    8 | 9 => json!({"op":"wrap","clips":some}),
+                    10 | 11 => json!({"op":"unwrap","clip":one}),
+                    12 => json!({"op":"to_beat","beats":(0..r(20)).map(|i| i as Time * FLICKS * 7 / 10).collect::<Vec<_>>(),"every":r(4)}),
+                    13 => json!({"op":"follow","clip":one,"points":[[0,part,0.5],[a,0.2,part]]}),
+                    14 | 15 => json!({"op":"move","clip":one,"track":if r(2) == 0 { Some(track) } else { None },"start":a}),
+                    16 | 17 => json!({"op":"trim","clip":one,"start":if r(2) == 0 { Some(a) } else { None },"end":if r(2) == 0 { Some(b) } else { None }}),
+                    18 | 19 => json!({"op":"split","clip":one,"at":a}),
+                    20 => json!({"op":"delete","clips":if r(3) == 0 { some } else { vec![one] }}),
+                    21 => json!({"op":"duplicate","clip":one}),
+                    22 => json!({"op":"props","clip":one,"patch":{"scale":part * 3.0,"fade_in":a,"fade_out":b,"anim_in":"fade"}}),
+                    23 | 24 => json!({"op":"speed","clip":one,"speed":([0.1, 0.33, 1.0, 1.7, 8.0, 100.0, 1e300, -1.0][r(if wild { 8 } else { 6 })])}),
+                    25 | 26 => json!({"op":"speed_curve","clip":one,"points":if r(3) == 0 { json!([]) } else { json!([[0, 0.2 + part * 3.0], [part.clamp(0.01, 0.99), 2.7], [1, 0.4]]) }}),
+                    27 => json!({"op":"beats","clip":one,"beats":[a.min(b), a.max(b)]}),
+                    28 => json!({"op":"reverse","clip":one}),
+                    29 => json!({"op":"freeze","clip":one,"at":a}),
+                    30 => json!({"op":"detach_audio","clip":one}),
+                    31 | 32 => json!({"op":"key","clip":one,"prop":prop,"at":a,"value":part}),
+                    33 => json!({"op":"remove_key","clip":one,"prop":prop,"at":a}),
+                    34 => json!({"op":"ease","clip":one,"at":a,"ease":"hold"}),
+                    35 | 36 => json!({"op":"transition","clip":one,"kind":"fade","duration":a}),
+                    37 => json!({"op":"track_flags","track":track,"locked":r(5) == 0,"muted":r(2) == 0}),
+                    38 => json!({"op":"fps","fps":([24, 25, 30, 60, 1, 120][r(6)])}),
+                    39 => json!({"op":"cut_out","clip":one,"spans":[[a.min(b),a.max(b)]]}),
+                    40 => json!({"op":"split_many","clip":one,"times":[a,b,c]}),
+                    41 => json!({"op":"replace","clip":one,"asset":(["v","a","i"][r(3)])}),
+                    42 => json!({"op":"paste","from":copy,"at":a,"main":r(2)==0}),
+                    43 => json!({"op":"move_many","clips":some,"by":if r(2) == 0 { a } else { a.saturating_neg() }}),
+                    44 => json!({"op":"marker","at":a}),
+                    _ => json!({"op":"delete_track","track":track}),
+                };
+                log.push(edit.to_string());
+                let Ok(edit) = serde_json::from_value::<Edit>(edit) else { continue };
+                match r(25) {
+                    0 | 1 if !e.is_inside() => drop(e.enter(&ids[r(ids.len().max(1)).min(ids.len().saturating_sub(1))..].first().cloned().unwrap_or_default())),
+                    2 if e.is_inside() => drop(e.leave()),
+                    _ => {}
+                }
+                e.whole().validate().unwrap();
+                let before = e.project.clone();
+                match e.apply(edit, "") {
+                    Err(why) => {
+                        assert_eq!(e.project, before);
+                        let own = ["overlap", "duplicate", "layout", "invalid combined"];
+                        assert!(wild || !own.iter().any(|w| why.contains(w)), "{}\nseed {seed}: {why}", log.join("\n"));
+                    }
+                    Ok(_) if e.project != before => {
+                        done += 1;
+                        let after = e.project.clone();
+                        after.validate().unwrap();
+                        let mut end = 0;
+                        for c in &after.tracks[0].clips {
+                            assert_eq!(c.start, end, "{}\nseed {seed}: a gap", log.join("\n"));
+                            end = c.end();
+                        }
+                        let kept: Project = serde_json::from_str(&serde_json::to_string(&*after).unwrap()).unwrap();
+                        assert!(kept == *after, "{}\nseed {seed}: saving changes it", log.join("\n"));
+                        assert!(e.undo() && e.project == before && e.redo() && e.project == after, "seed {seed}: undo");
+                        if r(9) == 0 {
+                            e.undo();
+                        }
+                    }
+                    Ok(_) => {}
+                }
+            }
+        }
+        assert!(done > runs * 20, "only {done} edits did something");
+    }
+
+    #[test]
+    fn combined_clips_are_edited_from_inside() {
+        let (mut e, a) = editor();
+        let s = FLICKS;
+        let b = go(&mut e, json!({"op":"duplicate","clip":a})).unwrap();
+        let text = go(&mut e, json!({"op":"add_text","at":2*s,"style":{"text":"x"}})).unwrap();
+        let film = go(&mut e, json!({"op":"wrap","clips":[a, text]})).unwrap();
+        let before = e.project.clone();
+        assert!(e.enter(&b).is_err() && e.enter("no").is_err() && e.leave().is_none());
+        // Looking is no change.
+        e.enter(&film).unwrap();
+        assert!(e.is_inside() && !e.can_undo() && e.project.clip(&a).is_some() && e.project.clip(&b).is_none());
+        assert!(e.whole() == before && e.enter(&film).is_err());
+        assert_eq!(e.leave(), Some(film.clone()));
+        assert!(e.project == before && !e.is_inside());
+        // Inside it becomes shorter, and so does the film; the next clip follows.
+        e.enter(&film).unwrap();
+        go(&mut e, json!({"op":"trim","clip":a,"end":6*s})).unwrap();
+        e.add_asset(Asset { id: "new".into(), path: "n".into(), name: "n".into(), kind: AssetKind::Image, duration: 0, width: 10, height: 10, has_audio: false });
+        assert_eq!(e.whole().clip(&b).unwrap().start, 6 * s);
+        assert!(go(&mut e, json!({"op":"fps","fps":25})).is_err() && go(&mut e, json!({"op":"cover","at":0})).is_err());
+        assert!(go(&mut e, json!({"op":"wrap","clips":[a, text]})).is_err(), "films inside films");
+        assert!(e.undo() && e.whole().clip(&b).unwrap().start == 10 * s && e.redo());
+        e.leave();
+        assert_eq!((e.project.clip(&film).unwrap().duration, e.project.clip(&b).unwrap().start), (6 * s, 6 * s));
+        assert!(e.undo() && e.project.assets.contains_key("new") && e.project.tracks == before.tracks);
+        // A part keeps its length as long as there is enough.
+        go(&mut e, json!({"op":"trim","clip":film,"start":s,"end":4*s})).unwrap();
+        e.enter(&film).unwrap();
+        go(&mut e, json!({"op":"trim","clip":a,"end":8*s})).unwrap();
+        assert_eq!(e.whole().clip(&film).unwrap().duration, 3 * s);
+        go(&mut e, json!({"op":"delete","clips":[text]})).unwrap();
+        go(&mut e, json!({"op":"trim","clip":a,"end":2*s})).unwrap();
+        assert_eq!(e.whole().clip(&film).unwrap().duration, s);
+        go(&mut e, json!({"op":"delete","clips":[a]})).unwrap();
+        assert_eq!(e.leave(), None);
+        assert!(e.project.clip(&film).is_none() && e.undo() && e.project.clip(&film).is_some());
+    }
+
+    #[test]
+    fn gaps_inside_a_combined_clip_stay() {
+        let (mut e, a) = editor();
+        let b = go(&mut e, json!({"op":"duplicate","clip":a})).unwrap();
+        let c = go(&mut e, json!({"op":"duplicate","clip":b})).unwrap();
+        let film = go(&mut e, json!({"op":"wrap","clips":[a, c]})).unwrap();
+        e.enter(&film).unwrap();
+        assert!(e.project.tracks[0].clips.is_empty() && e.project.clip(&c).unwrap().start == 20 * FLICKS);
+        go(&mut e, json!({"op":"props","clip":a,"patch":{"scale":0.5}})).unwrap();
+        assert_eq!(e.project.clip(&c).unwrap().start, 20 * FLICKS);
+        e.leave();
+        assert_eq!(e.project.clip(&film).unwrap().duration, 30 * FLICKS);
     }
 }

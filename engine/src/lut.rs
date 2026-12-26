@@ -86,6 +86,36 @@ pub fn add(dir: &Path, name: &str, text: &str) -> Result<String, String> {
     Ok(id)
 }
 
+/// A look as it is stored, to go with a project.
+pub fn read(dir: &Path, id: &str) -> Option<Vec<u8>> {
+    let path = file(dir, id);
+    load(&path)?;
+    std::fs::read(path).ok()
+}
+
+/// Stores a look that came with a project, unless it is there already.
+pub fn keep(dir: &Path, id: &str, data: &[u8]) -> Result<(), String> {
+    if !valid_id(id) {
+        return Err("unknown look".into());
+    }
+    let to = file(dir, id);
+    if to.exists() {
+        return Ok(());
+    }
+    if list(dir).len() >= MOST {
+        return Err("delete a look first; there is room for 200".into());
+    }
+    let tmp = to.with_extension("tmp");
+    std::fs::create_dir_all(dir).and_then(|_| std::fs::write(&tmp, data)).map_err(|e| format!("cannot save the look: {e}"))?;
+    let Some((name, table)) = load(&tmp) else {
+        let _ = std::fs::remove_file(&tmp);
+        return Err("a look in this project is damaged".into());
+    };
+    std::fs::rename(&tmp, &to).map_err(|e| format!("cannot save the look: {e}"))?;
+    with(|k| k.insert(id.into(), (name, table)));
+    Ok(())
+}
+
 pub fn delete(dir: &Path, id: &str) -> Result<(), String> {
     if !valid_id(id) {
         return Err("unknown look".into());

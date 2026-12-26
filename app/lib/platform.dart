@@ -71,6 +71,34 @@ Future<void> keepAwake(bool on) async {
 Future<bool> allowMicrophone() async =>
     !Platform.isAndroid || (await _ask<bool>('microphone') ?? false);
 
+/// Opens the phone's camera. Answers with the video, or null if none was made.
+Future<List<String>> film() async =>
+    (await _ask<List<Object?>>('film'))?.cast<String>() ?? [];
+
+/// Who records the screen: the engine by itself, the desktop by giving it pictures, or the phone.
+enum ScreenBy { engine, desktop, phone }
+
+/// How the screen can be recorded here, or null if it cannot. [own]: the engine can see it.
+Future<ScreenBy?> screenRecorder(bool own) async {
+  if (Platform.isAndroid) return ScreenBy.phone;
+  if (own) return ScreenBy.engine;
+  if (Platform.isLinux && await _ask<bool>('screen_there') == true) {
+    return ScreenBy.desktop;
+  }
+  return null;
+}
+
+/// Asks what may be recorded, and begins. False if the person said no.
+Future<bool> startScreen({required bool sound}) async =>
+    await _ask<bool>('screen_start', sound) ?? false;
+
+/// Whether the phone still records its screen.
+Future<bool> screenRuns() async => await _ask<bool>('screen_running') ?? false;
+
+/// Ends it. A phone answers with the video.
+Future<String?> stopScreen({required bool keep}) =>
+    _ask<String>('screen_stop', keep);
+
 const videoTypes = [
   'mp4',
   'mov',
@@ -265,6 +293,26 @@ Future<bool> saveText(String name, String text) async {
   if (to == null) return false;
   await File(to.path).writeAsString(text);
   return true;
+}
+
+/// Where to write a project file: the chosen place, or on a phone one of the app's own, from
+/// which [deliver] takes it.
+Future<String?> packTarget(String name) async {
+  final file =
+      '${name.replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), ' ').trim()}.clipcraft';
+  if (Platform.isAndroid) return p.join(await videosFolder(), file);
+  final to = (await getSaveLocation(suggestedName: file))?.path;
+  return to == null || to.endsWith('.clipcraft') ? to : '$to.clipcraft';
+}
+
+/// On a phone, asks where a project file goes and moves it there.
+Future<bool> deliver(String path) async {
+  if (!Platform.isAndroid) return true;
+  try {
+    return await _ask<bool>('store', [p.basename(path), path]) ?? false;
+  } finally {
+    await File(path).delete();
+  }
 }
 
 /// Where finished videos go unless the user picks another folder.

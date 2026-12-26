@@ -39,6 +39,9 @@ enum Command {
     State,
     Edit { edit: Edit, #[serde(default)] group: String },
     Undo,
+    /// Edits the clips in a combined clip, until `GoBack`.
+    GoInside { clip: String },
+    GoBack,
     Redo,
     Import { paths: Vec<String> },
     Relink { asset: String, path: String },
@@ -46,7 +49,12 @@ enum Command {
     Pause,
     Seek { t: Time },
     Poll,
-    Export { settings: Settings },
+    /// Makes a file of the open project, or of another one while none is open.
+    Export { settings: Settings, #[serde(default)] project: Option<String> },
+    /// The colours of the picture on screen; see `scopes`.
+    Scopes,
+    /// Shows light brighter than white, as HDR exports keep it, by making everything darker.
+    Dim { on: bool },
     CancelExport,
     Options,
     /// Looks from files, for the whole app.
@@ -66,6 +74,9 @@ enum Command {
     FindScenes { clip: String },
     /// Works out volumes that make a clip, or all on its track, equally loud.
     MatchLevel { clip: String, #[serde(default)] all: bool },
+    /// Finds out by their sound how several videos of one moment lie to each other; answers
+    /// with an `aligned` event that has everything the `cameras` edit wants.
+    LineUp { clips: Vec<String> },
     StopFinding,
     /// Plays a sound file of the project, a sound effect or music, on its own.
     TryOut { #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String>, #[serde(default)] music: Option<String> },
@@ -74,8 +85,20 @@ enum Command {
     /// Composes music of this length; answers with a `ready` event.
     AddMusic { music: String, length: Time, at: Time },
     /// Writes captions for one clip, or for everything; answers with a `speech` event.
-    Transcribe { #[serde(default)] clip: Option<String>, #[serde(default)] language: Option<String> },
+    /// With `words`, answers with a `words` event instead: each word by itself.
+    Transcribe { #[serde(default)] clip: Option<String>, #[serde(default)] language: Option<String>, #[serde(default)] words: bool },
+    /// Writes the open project and its files into one; answers with a `packed` event.
+    Pack { path: PathBuf },
+    /// Makes a project from such a file; answers with a `made` event.
+    Unpack { path: PathBuf },
+    StopPacking,
     StopTranscribing,
+    /// Records the screen into a file. `pushed`: the desktop gives the pictures.
+    RecordScreen { pushed: bool, sound: bool },
+    /// The finished file comes as an event.
+    StopScreen { discard: bool },
+    /// Translates text clips. Their new texts come as an event.
+    Translate { clips: Vec<String>, to: String },
     /// Keeps the file for one more spoken language; answers with a `language` event.
     AddLanguage { path: String },
     RemoveLanguage { language: String },
@@ -105,6 +128,8 @@ pub struct Engine {
     /// Wakes the thread that prepares sound.
     prepare: Sender<()>,
     preparing: AtomicBool,
+    /// Held by work that `quit` waits for.
+    working: Arc<()>,
 }
 
 enum Save {
@@ -122,6 +147,10 @@ struct Inner {
     /// Music that is being composed to be tried out.
     wanted: Option<String>,
     transcript: Option<Arc<Transcript>>,
+    /// The recording of the screen.
+    screen: Option<crate::screen::Capture>,
+    /// The project file being written or read: how to end it, and how far it is.
+    packing: Option<(Arc<AtomicBool>, f32)>,
     /// Ends the search for keyframes that is running.
     finding: Option<Arc<AtomicBool>>,
 }
@@ -161,6 +190,7 @@ impl Engine {
         let (saver, rx) = channel::<Save>();
         let (st, ev) = (shelves.clone(), events.clone());
         std::thread::spawn(move || {
+            let mut tidied = std::time::Instant::now();
             while let Ok(first) = rx.recv() {
                 let (mut latest, mut acks) = (None, vec![]);
                 let mut next = Some(first);
@@ -187,6 +217,10 @@ impl Engine {
                     write(&st, &ev, &p);
                 }
                 acks.into_iter().for_each(|a| { let _ = a.send(()); });
+                if tidied.elapsed().as_secs() >= 15 {
+                    hand_back();
+                    tidied = std::time::Instant::now();
+                }
             }
         });
         let (prepare, work) = channel();
@@ -199,6 +233,7 @@ impl Engine {
             studying: Default::default(),
             recorder: Default::default(),
             preparing: Default::default(),
+            working: Default::default(),
         });
         engine.set_prefs(&mut engine.inner.lock().unwrap(), prefs);
         type Job = (std::sync::mpsc::Receiver<()>, fn(&Engine));
@@ -290,7 +325,7 @@ impl Engine {
 
     fn changed(&self, ed: &Editor) {
         self.player.set_project(Some(ed.project.clone()));
-        let _ = self.saver.send(Save::Project(ed.project.clone()));
+        let _ = self.saver.send(Save::Project(ed.whole()));
         let _ = self.prepare.send(());
         let _ = self.study.send(());
     }
@@ -303,10 +338,35 @@ impl Engine {
         }
     }
 
+    /// Ends long work, waiting a moment so that it can clean up, and saves. For when the app closes.
+    pub fn quit(&self) {
+        self.player.pause();
+        {
+            let mut inner = self.inner.lock().unwrap();
+            if let Some(e) = &inner.export {
+                e.cancel.store(true, SeqCst);
+            }
+            if let Some((halt, _)) = &inner.packing {
+                halt.store(true, SeqCst);
+            }
+            if let Some(t) = inner.transcript.take() {
+                t.stop.store(true, SeqCst);
+            }
+            if let Some(f) = &inner.finding {
+                f.store(true, SeqCst);
+            }
+        }
+        let begin = std::time::Instant::now();
+        while Arc::strong_count(&self.working) > 1 && begin.elapsed().as_secs() < 3 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        self.flush();
+    }
+
     fn state(ed: &Editor, select: Option<String>) -> Value {
         json!({
             "project": *ed.project, "duration": ed.project.duration(), "frame": ed.project.frame(),
-            "undo": ed.can_undo(), "redo": ed.can_redo(), "select": select,
+            "undo": ed.can_undo(), "redo": ed.can_redo(), "select": select, "inside": ed.is_inside(),
         })
     }
 
@@ -354,7 +414,8 @@ impl Engine {
                     f.store(true, SeqCst);
                 }
                 drop(self.recorder.lock().unwrap().take());
-                if let Some(ed) = inner.editor.take() {
+                // Inside a combined clip, the picture is not that of the film.
+                if let Some(ed) = inner.editor.take().filter(|e| e.project.cover.is_none() && !e.is_inside()) {
                     self.save_cover(&ed.project, self.shelves.projects.cover(&ed.project.id));
                 }
                 self.player.set_project(None);
@@ -404,9 +465,14 @@ impl Engine {
                 Value::Null
             }
             Command::SaveTemplate { name } => {
-                let mut p = (*inner.editor.as_ref().ok_or(none)?.project).clone();
+                let mut p = (*inner.editor.as_ref().ok_or(none)?.whole()).clone();
                 p.id = new_id();
                 p.name = name.trim().into();
+                p.script.clear();
+                if p.every_clip().any(|c| matches!(c.0.content, Content::Film { .. })) {
+                    return Err("take combined clips apart before saving a template".into());
+                }
+                p.tracks.iter_mut().flat_map(|t| &mut t.clips).for_each(|c| c.angles.clear());
                 p.validate()?;
                 if p.name.is_empty() || crate::template::slots(&p).is_empty() {
                     return Err("a template needs a name and at least one video or photo".into());
@@ -450,7 +516,27 @@ impl Engine {
             Command::State => Self::state(inner.editor.as_ref().ok_or(none)?, None),
             Command::Edit { edit, group } => {
                 let ed = inner.editor.as_mut().ok_or(none)?;
+                let covers = matches!(edit, Edit::Cover { at: Some(_) });
                 let select = ed.apply(edit, &group)?;
+                self.changed(ed);
+                if covers {
+                    let (me, p) = (self.clone(), ed.project.clone());
+                    in_background(move || {
+                        let made = export::still(&p, &me.studies, p.cover.unwrap_or(0), 270);
+                        if let (Ok((png, _)), Ok(to)) = (made, me.shelves.projects.cover(&p.id)) {
+                            let _ = std::fs::write(to, png);
+                        }
+                    });
+                }
+                Self::state(ed, select)
+            }
+            Command::GoInside { .. } | Command::GoBack => {
+                if inner.transcript.is_some() || inner.finding.is_some() || self.recorder.lock().unwrap().is_some() {
+                    return Err("wait until the work on this film is finished".into());
+                }
+                let ed = inner.editor.as_mut().ok_or(none)?;
+                self.player.pause();
+                let select = if let Command::GoInside { clip } = &c { ed.enter(clip).map(|_| None)? } else { ed.leave() };
                 self.changed(ed);
                 Self::state(ed, select)
             }
@@ -513,21 +599,38 @@ impl Engine {
                     "bounds": *s.bounds.lock().unwrap(), "errors": *s.errors.lock().unwrap(),
                     "short": s.short.load(SeqCst), "shown": s.shown.load(SeqCst),
                     "dropped": s.dropped.load(SeqCst), "render_us": s.render_us.load(SeqCst),
+                    "packing": inner.packing.as_ref().map(|p| p.1),
                     "preparing": self.preparing.load(SeqCst),
                     "recording": self.recorder.lock().unwrap().as_ref().map(Recording::status),
+                    "screen": inner.screen.as_ref().map(|s| s.status()),
                     "export": inner.export.as_ref().map(|p| json!([p.done.load(SeqCst), p.total.load(SeqCst)])),
                 })
             }
-            Command::Export { settings } => {
+            Command::Dim { on } => {
+                self.player.shared.dim.store(on, SeqCst);
+                self.player.refresh();
+                Value::Null
+            }
+            Command::Scopes => {
+                let f = self.player.shared.frame.lock().unwrap().clone();
+                f.map_or(Value::Null, |f| json!(crate::scopes::measure(&f.data, f.width, f.height)))
+            }
+            Command::Export { settings, project } => {
                 if inner.export.is_some() {
                     return Err("an export is already running".into());
                 }
-                let p = inner.editor.as_ref().ok_or(none)?.project.clone();
+                let p = match project {
+                    Some(_) if inner.editor.is_some() => return Err("close the project first".into()),
+                    Some(id) => Arc::new(self.shelves.projects.load(&id)?),
+                    None => inner.editor.as_ref().ok_or(none)?.whole(),
+                };
                 self.player.pause();
                 let progress = Arc::new(Progress::default());
                 inner.export = Some(progress.clone());
                 let me = self.clone();
+                let here = self.working.clone();
                 in_background(move || {
+                    let _here = here;
                     // Sound is decoded in the background after import; make sure it is complete.
                     let r = p
                         .assets
@@ -708,6 +811,68 @@ impl Engine {
                 });
                 Value::Null
             }
+            Command::LineUp { clips } => {
+                if inner.finding.is_some() {
+                    return Err("wait for the current search to finish".into());
+                }
+                let p = inner.editor.as_ref().ok_or(none)?.project.clone();
+                let mut list = vec![];
+                for id in clips.iter().take(ANGLES + 1) {
+                    let (ti, _) = p.find(id).ok_or("that clip no longer exists")?;
+                    let c = p.clip(id).ok_or("that clip no longer exists")?;
+                    let a = match &c.content {
+                        Content::Media { asset, frozen: false, .. } => p.assets.get(asset).filter(|a| a.kind == AssetKind::Video && a.has_audio),
+                        _ => None,
+                    };
+                    let a = a.filter(|_| p.tracks[ti].kind != TrackKind::Audio).ok_or("choose only videos with sound")?.clone();
+                    if !Path::new(&a.path).is_file() {
+                        return Err(format!("\"{}\" is missing", a.name));
+                    }
+                    if list.iter().any(|(_, _, b): &(usize, Clip, Asset)| b.id == a.id) {
+                        return Err("choose each video only once".into());
+                    }
+                    list.push((ti, c.clone(), a));
+                }
+                if !(2..=ANGLES).contains(&list.len()) {
+                    return Err(format!("choose 2 to {ANGLES} videos of the same moment"));
+                }
+                // The one on the main track stays; the others become its cameras.
+                list.sort_by_key(|(ti, c, _)| (*ti, c.start));
+                let halt = Arc::new(AtomicBool::new(false));
+                inner.finding = Some(halt.clone());
+                let me = self.clone();
+                in_background(move || {
+                    let gone = || halt.load(SeqCst) || me.open_project().is_none_or(|n| n.id != p.id);
+                    let work = || -> Result<Vec<Angle>, String> {
+                        list.iter().try_for_each(|(_, _, a)| if gone() { Ok(()) } else { me.load_audio(a) })?;
+                        let bank = me.sounds.snapshot();
+                        let sound = |a: &Asset| bank.pcm.get(&a.id).cloned().ok_or_else(|| format!("\"{}\" cannot be heard", a.name));
+                        let first = sound(&list[0].2)?;
+                        let mut out = vec![Angle { asset: list[0].2.id.clone(), shift: 0 }];
+                        for (_, _, a) in &list[1..] {
+                            let shift = crate::align::shift(first.samples(), sound(a)?.samples(), &gone);
+                            if gone() {
+                                return Ok(vec![]);
+                            }
+                            let shift = shift.ok_or_else(|| format!("\"{}\" and \"{}\" did not hear the same", list[0].2.name, a.name))?;
+                            out.push(Angle { asset: a.id.clone(), shift });
+                        }
+                        Ok(out)
+                    };
+                    let r = work();
+                    let stopped = gone();
+                    let mut inner = me.inner.lock().unwrap();
+                    inner.finding.take_if(|f| Arc::ptr_eq(f, &halt));
+                    drop(inner);
+                    let ids: Vec<&String> = list.iter().map(|l| &l.1.id).collect();
+                    me.event(match r {
+                        _ if stopped => json!({ "type": "aligned" }),
+                        Ok(angles) => json!({ "type": "aligned", "clip": ids[0], "angles": angles, "remove": ids[1..] }),
+                        Err(e) => json!({ "type": "aligned", "error": e }),
+                    });
+                });
+                Value::Null
+            }
             Command::StopFinding => {
                 if let Some(f) = &inner.finding {
                     f.store(true, SeqCst);
@@ -823,7 +988,7 @@ impl Engine {
                 });
                 Value::Null
             }
-            Command::Transcribe { clip, language } => {
+            Command::Transcribe { clip, language, words } => {
                 if inner.transcript.is_some() {
                     return Err("captions are already being written".into());
                 }
@@ -836,12 +1001,14 @@ impl Engine {
                         t.clips.iter_mut().for_each(|c| c.transition = None);
                     }
                 }
-                let from = p.tracks.iter().flat_map(|t| &t.clips).filter(|c| matches!(c.content, Content::Media { .. })).map(|c| c.start).min().unwrap_or(0);
+                let from = p.tracks.iter().flat_map(|t| &t.clips).filter(|c| matches!(c.content, Content::Media { .. } | Content::Film { .. })).map(|c| c.start).min().unwrap_or(0);
                 let job = Arc::new(Transcript::default());
                 inner.transcript = Some(job.clone());
                 let me = self.clone();
+                let here = self.working.clone();
                 in_background(move || {
-                    let used = |a: &&Asset| p.tracks.iter().flat_map(|t| &t.clips).any(|c| matches!(&c.content, Content::Media { asset, .. } if *asset == a.id));
+                    let _here = here;
+                    let used = |a: &&Asset| p.every_clip().any(|c| matches!(&c.0.content, Content::Media { asset, .. } if *asset == a.id));
                     let heard = job.clone();
                     let r = p
                         .assets
@@ -851,7 +1018,7 @@ impl Engine {
                         .try_for_each(|a| me.load_audio(a))
                         .and_then(|_| {
                             let sound = crate::speech::hear(&p, &me.sounds.snapshot(), from, &job.stop);
-                            crate::speech::listen(&sound, language.as_deref(), &me.data.join("speech"), job.stop.clone(), Arc::new(move |x| *heard.progress.lock().unwrap() = x))
+                            crate::speech::listen(&sound, language.as_deref(), words, &me.data.join("speech"), job.stop.clone(), Arc::new(move |x| *heard.progress.lock().unwrap() = x))
                         });
                     let mut inner = me.inner.lock().unwrap();
                     // Closed or cancelled meanwhile: nobody is waiting.
@@ -861,9 +1028,44 @@ impl Engine {
                     me.event(match r {
                         Ok(mut lines) => {
                             lines.iter_mut().for_each(|l| (l.start, l.end) = (l.start + from, l.end + from));
-                            json!({ "type": "speech", "lines": lines })
+                            json!({ "type": if words { "words" } else { "speech" }, "clip": clip, "lines": lines })
                         }
                         Err(e) => json!({ "type": "speech", "error": e }),
+                    });
+                });
+                Value::Null
+            }
+            Command::Translate { clips, to } => {
+                if inner.transcript.is_some() {
+                    return Err("captions are already being written".into());
+                }
+                let p = inner.editor.as_ref().ok_or(none)?.project.clone();
+                let file = crate::speech::extra(&self.data.join("speech"), crate::speech::TRANSLATION).ok_or("add the translation file first")?;
+                let mut lines = vec![];
+                for id in clips {
+                    let c = p.clip(&id).ok_or("that clip no longer exists")?;
+                    let Content::Text(style) = &c.content else { return Err("only text can be translated".into()) };
+                    lines.push((c.start, c.end(), style.text.clone(), id));
+                }
+                lines.sort_by_key(|l| l.0);
+                let job = Arc::new(Transcript::default());
+                inner.transcript = Some(job.clone());
+                let me = self.clone();
+                let here = self.working.clone();
+                in_background(move || {
+                    let _here = here;
+                    let texts: Vec<_> = lines.iter().map(|l| (l.0, l.1, l.2.as_str())).collect();
+                    let r = crate::translate::captions(&file, &texts, &to, &job.stop, &|x| *job.progress.lock().unwrap() = x);
+                    let mut inner = me.inner.lock().unwrap();
+                    if inner.transcript.take_if(|t| Arc::ptr_eq(t, &job)).is_none() || job.stop.load(SeqCst) {
+                        return;
+                    }
+                    me.event(match r {
+                        Ok(new) => {
+                            let lines: Vec<_> = lines.iter().zip(new).map(|(l, text)| json!({ "clip": l.3, "text": text })).collect();
+                            json!({ "type": "translated", "lines": lines })
+                        }
+                        Err(e) => json!({ "type": "translated", "error": e }),
                     });
                 });
                 Value::Null
@@ -888,6 +1090,57 @@ impl Engine {
                     return Err("wait until the captions are written".into());
                 }
                 crate::speech::remove(&self.data.join("speech"), &language)?;
+                Value::Null
+            }
+            Command::Pack { .. } | Command::Unpack { .. } => {
+                if inner.packing.is_some() {
+                    return Err("wait until the other project file is finished".into());
+                }
+                let open = inner.editor.as_ref().map(|e| e.whole());
+                if matches!(c, Command::Pack { .. }) && open.is_none() {
+                    return Err(none.into());
+                }
+                let halt = Arc::new(AtomicBool::new(false));
+                inner.packing = Some((halt.clone(), 0.0));
+                let me = self.clone();
+                let here = self.working.clone();
+                in_background(move || {
+                    let _here = here;
+                    let stop = || halt.load(SeqCst);
+                    let progress = |x: f32| {
+                        if let Some(p) = &mut me.inner.lock().unwrap().packing {
+                            p.1 = x;
+                        }
+                    };
+                    let looks = me.data.join("looks");
+                    let event = match c {
+                        Command::Pack { path } => match crate::store::pack(&open.unwrap(), &looks, &path, &stop, &progress) {
+                            Ok(()) => json!({ "type": "packed", "path": path }),
+                            Err(e) => json!({ "type": "packed", "cancelled": e == export::CANCELLED, "error": e }),
+                        },
+                        Command::Unpack { path } => {
+                            let r = crate::store::unpack(&path, &me.data.join("media"), &looks, &stop, &progress)
+                                .and_then(|p| me.shelves.projects.save(&p).map(|_| p.id));
+                            // On a phone the chosen file is a copy made for this.
+                            if path.starts_with(me.data.join("media")) {
+                                let _ = std::fs::remove_file(&path);
+                            }
+                            match r {
+                                Ok(id) => json!({ "type": "made", "project": id }),
+                                Err(e) => json!({ "type": "made", "cancelled": e == export::CANCELLED, "error": e }),
+                            }
+                        }
+                        _ => unreachable!(),
+                    };
+                    me.inner.lock().unwrap().packing = None;
+                    me.event(event);
+                });
+                Value::Null
+            }
+            Command::StopPacking => {
+                if let Some(p) = &inner.packing {
+                    p.0.store(true, SeqCst);
+                }
                 Value::Null
             }
             Command::StopTranscribing => {
@@ -921,6 +1174,33 @@ impl Engine {
                 }
                 Value::Null
             }
+            Command::RecordScreen { pushed, sound } => {
+                if inner.screen.is_some() || inner.export.is_some() || self.recorder.lock().unwrap().is_some() {
+                    return Err("finish what is running first".into());
+                }
+                self.player.pause();
+                let dir = self.data.join("media").join(new_id());
+                std::fs::create_dir_all(&dir).map_err(|e| format!("cannot save a recording: {e}"))?;
+                inner.screen = Some(crate::screen::Capture::start(&dir, pushed, sound, self.player.shared.clone()).inspect_err(|_| drop(std::fs::remove_dir_all(&dir)))?);
+                Value::Null
+            }
+            Command::StopScreen { discard } => {
+                let r = inner.screen.take().ok_or("the screen is not being recorded")?;
+                let me = self.clone();
+                in_background(move || {
+                    let dir = r.path.parent().map(Path::to_path_buf);
+                    let done = r.stop();
+                    if let Some(dir) = dir.filter(|_| discard || done.is_err()) {
+                        let _ = std::fs::remove_dir_all(dir);
+                    }
+                    me.event(match done {
+                        _ if discard => json!({ "type": "screen" }),
+                        Ok(path) => json!({ "type": "screen", "path": path }),
+                        Err(e) => json!({ "type": "screen", "error": e }),
+                    });
+                });
+                Value::Null
+            }
             Command::StopRecording { discard } => {
                 let r = self.recorder.lock().unwrap().take().ok_or("nothing is being recorded")?;
                 self.player.pause();
@@ -950,9 +1230,13 @@ impl Engine {
                 let (speech, more) = crate::speech::languages(&self.data.join("speech"));
                 json!({
                     "filters": FILTERS, "effects": EFFECTS, "transitions": TRANSITIONS, "blends": BLENDS,
-                    "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "voices": VOICES, "music": crate::music::names(), "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
-                    "speech": speech, "more_speech": more, "added_speech": crate::speech::added(&self.data.join("speech")), "fonts": crate::raster::font_families(),
-                    "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(), "hdr": export::hdr(),
+                    "masks": MASKS, "anims": ANIMS, "shapes": SHAPES, "loops": LOOPS, "voices": VOICES, "keeps": if crate::split::available() { KEEPS } else { &[] }, "music": crate::music::names(), "reveals": REVEALS, "sounds": crate::fx::SOUNDS,
+                    "speech": speech, "more_speech": more, "translations": crate::translate::LANGUAGES,
+                    "files": crate::speech::EXTRA.iter().map(|e| json!({
+                        "name": e.name, "file": e.file, "languages": e.languages, "size": e.size,
+                        "added": crate::speech::extra(&self.data.join("speech"), e.name).is_some(),
+                    })).collect::<Vec<_>>(), "fonts": crate::raster::font_families(),
+                    "gpu": *self.player.shared.info.lock().unwrap(), "audio": self.player.has_audio_device(), "hdr": export::hdr(), "screen": crate::screen::available(),
                 })
             }
         })
@@ -1032,7 +1316,8 @@ impl Engine {
     /// Uses the last preview frame as the project picture.
     fn save_cover(&self, p: &Project, to: Result<PathBuf, String>) {
         let Some(f) = self.player.shared.frame.lock().unwrap().clone() else { return };
-        if p.duration() == 0 {
+        // While dimmed, the picture is not what the project looks like.
+        if p.duration() == 0 || self.player.shared.dim.load(SeqCst) {
             return;
         }
         let k = 480.0 / f.width.max(f.height) as f32;
@@ -1078,4 +1363,14 @@ fn write(shelves: &Shelves, events: &Events, p: &Project) {
         Ok(()) => json!({ "type": "saved" }),
         Err(e) => json!({ "type": "save_failed", "error": e }),
     });
+}
+
+/// Gives memory that is no longer used back to the system. The allocator of most Linux systems
+/// keeps what other threads freed, which adds up to hundreds of megabytes of old frames.
+fn hand_back() {
+    // SAFETY: takes no pointers and may be called from any thread.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }

@@ -15,6 +15,7 @@ abstract final class C {
   static const stage = Color(0xFF0B0C10);
   static const video = Color(0xFF4F78A8);
   static const overlay = Color(0xFF8E68B4);
+  static const layer = Color(0xFFB0507E);
   static const title = Color(0xFFD99A3D);
   static const audio = Color(0xFF26796B);
   static const danger = Color(0xFFFF8A7A);

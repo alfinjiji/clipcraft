@@ -23,9 +23,11 @@ runs:
     - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       if: inputs.system != 'windows'
       with:
-        path: engine/models/speech.bin
-        key: speech-${{ hashFiles('engine/models/fetch.sh') }}
-    - name: Speech model
+        path: |
+          engine/models/speech.bin
+          engine/models/voice.onnx
+        key: models-${{ hashFiles('engine/models/fetch.sh') }}
+    - name: Models that are not in the repository
       if: inputs.system != 'windows'
       shell: bash
       run: engine/models/fetch.sh
@@ -34,7 +36,7 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev \
+        sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libasound2-dev libpipewire-0.3-dev \
           libavcodec-dev libavformat-dev libavutil-dev libavfilter-dev libavdevice-dev \
           libswscale-dev libswresample-dev ffmpeg mesa-vulkan-drivers fonts-noto-color-emoji espeak-ng
     - name: Compiler for Windows

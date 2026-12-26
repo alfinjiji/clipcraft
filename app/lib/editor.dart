@@ -63,6 +63,9 @@ class _EditorPageState extends State<EditorPage>
   void initState() {
     super.initState();
     s.playing.addListener(_tick);
+    s.heardWords = (c, words) {
+      if (mounted) showWords(context, s, c, words);
+    };
     attachTexture().then((id) {
       if (mounted) setState(() => _texture = id);
     });
@@ -94,6 +97,7 @@ class _EditorPageState extends State<EditorPage>
         LogicalKeyboardKey.keyB => s.splitHere,
         LogicalKeyboardKey.keyD => _duplicate,
         LogicalKeyboardKey.keyE => _export,
+        LogicalKeyboardKey.keyG => shift ? s.part : (s.several ? s.join : null),
         LogicalKeyboardKey.keyA => s.selectAll,
         LogicalKeyboardKey.keyC => s.copy,
         LogicalKeyboardKey.keyV => shift ? s.pasteLook : s.paste,
@@ -116,6 +120,12 @@ class _EditorPageState extends State<EditorPage>
           s.selected = null;
           setState(() => _full = false);
         },
+        _ when s.filmedAt(s.playhead.value) != null => switch (int.tryParse(
+          k.keyLabel,
+        )) {
+          final int n when n > 0 => () => s.showCamera(n - 1),
+          _ => null,
+        },
         _ => null,
       };
     }
@@ -130,6 +140,8 @@ class _EditorPageState extends State<EditorPage>
 
   void _export() {
     if (s.isEmpty) return s.say('Add a clip before exporting');
+    s.goBack();
+    s.finishDrawing();
     showExport(context, s, _phone);
   }
 
@@ -147,7 +159,9 @@ class _EditorPageState extends State<EditorPage>
   Widget build(BuildContext context) => PopScope(
     canPop: false,
     onPopInvokedWithResult: (done, _) {
-      if (!done) sheet != null ? setState(() => sheet = null) : s.close();
+      if (done) return;
+      if (sheet != null) return setState(() => sheet = null);
+      s.inside != null ? s.goBack() : s.close();
     },
     child: Focus(
       focusNode: _focus,
@@ -322,6 +336,7 @@ class _EditorPageState extends State<EditorPage>
                           ),
                         ),
                       ),
+                      _guides(36),
                       IconBtn(
                         'full',
                         full ? 'Leave full screen' : 'Full screen',
@@ -336,6 +351,31 @@ class _EditorPageState extends State<EditorPage>
         ),
       ],
     ),
+  );
+
+  /// Shown while the clips in a combined clip are edited.
+  Widget _inside() => ListenableBuilder(
+    listenable: s,
+    builder: (context, _) => s.inside == null
+        ? const SizedBox.shrink()
+        : Container(
+            color: C.raised,
+            padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+            child: Row(
+              children: [
+                const Ico('many', size: 18, color: C.accent),
+                const SizedBox(width: 10),
+                const Expanded(
+                  child: Text(
+                    'Inside a combined clip',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 13),
+                  ),
+                ),
+                Btn('Back to the film', icon: 'check', onTap: s.goBack),
+              ],
+            ),
+          ),
   );
 
   // ---- Desktop ----
@@ -375,6 +415,7 @@ class _EditorPageState extends State<EditorPage>
         ),
       ),
       _toolbar(),
+      _inside(),
       Expanded(
         flex: 38,
         child: Timeline(s, view, phone: false, onTransition: _transition),
@@ -476,6 +517,10 @@ class _EditorPageState extends State<EditorPage>
       ? 'Text'
       : c.shape != null
       ? title(c.shape!['shape'])
+      : c.isLayer
+      ? 'Layer'
+      : c.isFilm
+      ? 'Combined clip'
       : s.assetOf(c)?.name ?? 'Clip';
 
   Widget _inspector() {
@@ -532,6 +577,17 @@ class _EditorPageState extends State<EditorPage>
           ),
         ),
       ),
+    ),
+  );
+
+  Widget _guides(double size) => ValueListenableBuilder(
+    valueListenable: s.guides,
+    builder: (_, on, _) => IconBtn(
+      'grid',
+      on ? 'Hide the guides' : 'Show guides',
+      size: size,
+      color: on ? C.accent : C.text,
+      onTap: () => s.guides.value = !on,
     ),
   );
 
@@ -679,6 +735,7 @@ class _EditorPageState extends State<EditorPage>
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
+                        _guides(40),
                         IconBtn(
                           'undo',
                           'Undo',
@@ -699,6 +756,7 @@ class _EditorPageState extends State<EditorPage>
             ),
           ),
         ),
+        _inside(),
         if (open)
           SizedBox(height: box.maxHeight * 0.44, child: _sheet())
         else ...[
@@ -755,6 +813,15 @@ class _EditorPageState extends State<EditorPage>
               item('copy', 'Copy', s.copy),
               if (s.copied.value.isNotEmpty)
                 item('brush', 'Paste look', s.pasteLook),
+              if (s.joined)
+                item('x', 'Part', s.part)
+              else if (s.several)
+                item('link', 'Join', s.join),
+              if (s.several && !s.selection.every((c) => isSound(s, c)))
+                item('copy', 'Combine', s.combine),
+              if (s.several &&
+                  s.selection.every((c) => c.media != null && hasSound(s, c)))
+                item('media', 'Cameras', s.joinCameras),
               item('trash', 'Delete', s.deleteSelected),
             ]
           : [
@@ -778,6 +845,10 @@ class _EditorPageState extends State<EditorPage>
                   'Reverse',
                   () => s.edit('reverse', {'clip': c.id}),
                 ),
+              ],
+              if (c.isFilm) ...[
+                item('many', 'Go inside', () => s.goInside(c)),
+                item('split', 'Take apart', () => s.takeApart(c)),
               ],
               item('copy', 'Duplicate', _duplicate),
               item('copy', 'Copy', s.copy),
@@ -804,6 +875,7 @@ class _EditorPageState extends State<EditorPage>
     'style' => c.text != null ? 'text' : 'adjust',
     'sound' => 'vol',
     'speed' => 'speed',
+    'cameras' => 'media',
     'motion' => 'anim',
     'crop' => 'crop',
     'mask' => 'mask',
