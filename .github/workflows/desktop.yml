@@ -107,6 +107,11 @@ jobs:
           if-no-files-found: error
   windows-tests:
     needs: windows-test-engine
+    # They take longest of all, so each of two computers runs every other one.
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [0, 1]
     runs-on: windows-2025
     timeout-minutes: 60
     defaults:
@@ -124,19 +129,25 @@ jobs:
           name: part-windows-tests
           path: app/windows/engine
       - name: Engine tests
+        env:
+          HALF: ${{ matrix.half }}
         run: |
           export CC_MEDIA="$(cygpath -w "$PWD/engine/tests/media")"
           mkdir -p engine/tests/media
           mv app/windows/engine/{unit,journeys}.exe .
           export PATH="$PWD/app/windows/engine:$PATH"
           export PATH="$PATH:/c/Program Files/eSpeak NG"
-          # This one records in real time and comes up short beside the others.
-          timed=screen::tests::pushed_pictures_become_a_video
-          ./unit.exe --skip "$timed"
-          ./unit.exe --exact "$timed"
+          if [ "$HALF" = 0 ]; then
+            # This one records in real time and comes up short beside the others.
+            timed=screen::tests::pushed_pictures_become_a_video
+            ./unit.exe --skip "$timed"
+            ./unit.exe --exact "$timed"
+          fi
+          mine=($(./journeys.exe --list --format terse | tr -d '\r' | sed -n 's/: test$//p' | awk "NR % 2 == $HALF"))
+          [ ${#mine[@]} -gt 0 ] # With no names it would run them all.
           code=0
           # Two at a time: all draw with one software driver, and one of them plays in real time.
-          ./journeys.exe --test-threads 2 &
+          ./journeys.exe --exact "${mine[@]}" --test-threads 2 &
           tests=$!
           # If they get stuck, says where.
           echo 'thread apply all bt 25' > stuck.gdb
@@ -147,7 +158,7 @@ jobs:
           if [ $code = 137 ]; then exit $code; fi
           # A failed test says why; a crash in FFmpeg or a driver says nothing by itself.
           if [ $code -lt 128 ]; then exit $code; fi
-          /c/mingw64/bin/gdb.exe -batch -ex run -ex bt --args ./journeys.exe --test-threads 1 2>&1 | tail -150
+          /c/mingw64/bin/gdb.exe -batch -ex run -ex bt --args ./journeys.exe --exact "${mine[@]}" --test-threads 1 2>&1 | tail -150
           exit $code
   macos:
     runs-on: macos-15
