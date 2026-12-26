@@ -324,6 +324,29 @@ class Session extends ChangeNotifier {
   final drawing = ValueNotifier<String?>(null);
   final outline = ValueNotifier<List<Offset>>(const []);
   String _drawGroup = '';
+
+  /// The clip that something is being taken out of, the lines painted over it so far (their
+  /// width in heights of the canvas, their points from its middle), and the brush.
+  final painting = ValueNotifier<String?>(null);
+  final painted = ValueNotifier<List<(double, List<Offset>)>>(const []);
+  final brush = ValueNotifier<double>(0.1);
+
+  /// The clip whose corners are being put in place.
+  final pinning = ValueNotifier<String?>(null);
+
+  /// Whether better colours are being worked out.
+  final colouring = ValueNotifier<bool>(false);
+
+  /// Whether a first cut is being made.
+  final drafting = ValueNotifier<bool>(false);
+
+  /// Ends whatever is being done by hand on the picture.
+  void _handsOff(String? id) {
+    if (drawing.value != null && drawing.value != id) finishDrawing();
+    if (painting.value != id) stopPainting();
+    if (pinning.value != id) pinning.value = null;
+  }
+
   Map<String, dynamic> _before = const {}, _keysBefore = const {};
 
   /// What was said in a clip, word by word, once it has been heard.
@@ -371,7 +394,7 @@ class Session extends ChangeNotifier {
   String? get selected => _selected;
   set selected(String? id) {
     if (id == _selected && _others.isEmpty) return;
-    if (drawing.value != null && drawing.value != id) finishDrawing();
+    _handsOff(id);
     _selected = id;
     _others.clear();
     _addMates();
@@ -608,6 +631,8 @@ class Session extends ChangeNotifier {
     if (drawing.value != null && find(drawing.value) == null) {
       drawing.value = null;
     }
+    if (find(painting.value) == null) stopPainting();
+    if (find(pinning.value) == null) pinning.value = null;
     notifyListeners();
     return true;
   }
@@ -761,6 +786,7 @@ class Session extends ChangeNotifier {
     findingBeats.value = false;
     findingSubject.value = false;
     findingKeys.value = false;
+    colouring.value = false;
     composing.value = false;
     _replace = null;
     trial.value = null;
@@ -1065,6 +1091,109 @@ class Session extends ChangeNotifier {
     }, _drawGroup);
   }
 
+  void startPainting(Clip c) {
+    _handsOff(null);
+    if (playing.value) togglePlay();
+    final t = playhead.value;
+    if (t < c.start || t >= c.end) seek(c.start);
+    painted.value = const [];
+    painting.value = c.id;
+  }
+
+  void stopPainting() {
+    painting.value = null;
+    painted.value = const [];
+  }
+
+  /// Takes what is painted over out of the picture. With [moves] it is followed.
+  void takeOut({required bool moves}) {
+    final id = painting.value;
+    if (id == null || painted.value.isEmpty) return;
+    final done = _apply(
+      run('take_out', {
+        'clip': id,
+        'at': playhead.value,
+        'strokes': [
+          for (final (size, points) in painted.value)
+            {
+              'size': size,
+              'points': [
+                for (final p in points) [p.dx, p.dy],
+              ],
+            },
+        ],
+        'moves': moves,
+        'more': true,
+      }),
+    );
+    if (done) stopPainting();
+  }
+
+  static const flatCorners = [
+    Offset(-1, -1),
+    Offset(1, -1),
+    Offset(1, 1),
+    Offset(-1, 1),
+  ];
+
+  /// Where the corners of [c] are pinned, or where they are by themselves.
+  static List<Offset> cornersOf(Clip c) {
+    final pin = c.props['pin'] as List;
+    if (pin.length != 4) return flatCorners;
+    return [
+      for (final p in pin)
+        Offset((p[0] as num).toDouble(), (p[1] as num).toDouble()),
+    ];
+  }
+
+  void startPinning(Clip c) {
+    _handsOff(null);
+    if (playing.value) togglePlay();
+    final t = playhead.value;
+    if (t < c.start || t >= c.end) seek(c.start);
+    // Leaning as well would put the corners somewhere else than where they are dragged.
+    if (['tilt_x', 'tilt_y'].any((k) => c.propAt(k, t) != 0)) {
+      final g = group();
+      clearKeys(c, ['tilt_x', 'tilt_y'], g);
+      edit('props', {
+        'clip': c.id,
+        'patch': {'tilt_x': 0, 'tilt_y': 0},
+      }, g);
+    }
+    pinning.value = c.id;
+  }
+
+  /// Better colours for [c], or those of [like].
+  void colours(Clip c, [Clip? like]) {
+    final args = {'clip': c.id, 'like': like?.id};
+    if (run('colours', args, true) != null) colouring.value = true;
+  }
+
+  /// Makes a project of the best moments of [paths].
+  void draft(
+    String name,
+    (int, int) size,
+    List<String> paths, {
+    String? tune,
+    String? music,
+    required int seconds,
+  }) {
+    final args = {
+      'name': name,
+      'width': size.$1,
+      'height': size.$2,
+      'fps': 30,
+      'paths': paths,
+      'tune': tune,
+      'music': music,
+      'length': seconds * flicks,
+    };
+    if (run('draft', args, true) != null) {
+      packing.value = 0;
+      making.value = drafting.value = true;
+    }
+  }
+
   /// Adds something that changes the film beneath it.
   bool addLayer(Map<String, dynamic> props) =>
       edit('add_layer', {'at': playhead.value, 'props': props});
@@ -1354,7 +1483,12 @@ class Session extends ChangeNotifier {
   static bool _sameBounds(List<Map> a, List<Map> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i++) {
-      if (!mapEquals(a[i], b[i])) return false;
+      if (!mapEquals(
+        a[i].map((k, v) => MapEntry(k, v is List ? '$v' : v)),
+        b[i].map((k, v) => MapEntry(k, v is List ? '$v' : v)),
+      )) {
+        return false;
+      }
     }
     return true;
   }
@@ -1420,6 +1554,20 @@ class Session extends ChangeNotifier {
           return say('No person was found in this clip');
         }
         edit('follow', {'clip': e['clip'], 'points': e['points']});
+      case 'colours':
+        colouring.value = false;
+        final c = find(e['clip']);
+        if (c == null) return;
+        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['props'] case final Map props) {
+          final g = group();
+          final moved = [
+            for (final k in props.keys)
+              if (c.keys(k as String).isNotEmpty) k,
+          ];
+          if (moved.isNotEmpty) clearKeys(c, moved, g);
+          edit('props', {'clip': c.id, 'patch': props}, g);
+        }
       case 'keys':
         findingKeys.value = false;
         if (find(e['clip']) == null) return;
@@ -1498,7 +1646,7 @@ class Session extends ChangeNotifier {
         }
         notifyListeners();
       case 'made':
-        making.value = false;
+        making.value = drafting.value = false;
         if (e['cancelled'] == true) return;
         if (e['error'] case final String m) return say(_sentence(m));
         if (project == null) open(e['project']);

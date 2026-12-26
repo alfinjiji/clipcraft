@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:clipcraft/captions.dart';
 import 'package:clipcraft/engine.dart';
+import 'package:clipcraft/home.dart';
 import 'package:clipcraft/main.dart';
 import 'package:clipcraft/panels.dart';
 import 'package:clipcraft/preview.dart';
@@ -937,6 +938,106 @@ void main() {
     ('desktop', const Size(1440, 900)),
     ('phone', const Size(360, 740)),
   ]) {
+    testWidgets('$name: things are painted away and corners pinned', (t) async {
+      await start(t, size);
+      await tapOn(t, find.text('Start empty'));
+      await importClips(t);
+      s.selected = s.tracks.first.clips.first.id;
+      await pump(t);
+      final clip = s.clip!.id;
+      await tapOn(t, find.text('Remove'));
+      await tapOn(t, find.text('Paint over something'));
+      expect(s.painting.value, clip);
+      final box = t.getRect(find.byType(Preview));
+      final pic = Alignment.center.inscribe(
+        applyBoxFit(
+          BoxFit.contain,
+          Size(s.width.toDouble(), s.height.toDouble()),
+          box.size,
+        ).destination,
+        box,
+      );
+      Offset at(double x, double y) =>
+          pic.topLeft + Offset(x * pic.width, y * pic.height);
+      await t.dragFrom(at(0.4, 0.5), at(0.6, 0.5) - at(0.4, 0.5));
+      await pump(t);
+      await t.tapAt(at(0.7, 0.4));
+      await pump(t);
+      expect(s.painted.value.length, 2);
+      expect(s.painted.value.last.$2.single.dx, closeTo(0.2, 0.01));
+      await tapOn(t, find.text('Undo line'));
+      expect(s.painted.value.length, 1);
+      await tapOn(t, find.textContaining('Remove it').last);
+      expect(s.painting.value, isNull);
+      expect(s.clip!.props['erase'], hasLength(1));
+      await until(t, () => s.studying.value == null);
+      expect(s.status.value.errors, isEmpty);
+      await tapOn(t, find.text('Bring everything back'));
+      expect(s.clip!.props['erase'], isEmpty);
+      if (name == 'phone') await tapOn(t, tip('Done'));
+
+      await tapOn(t, find.text('Picture'));
+      await tapOn(t, find.text('Move the corners'));
+      expect(s.pinning.value, clip);
+      final b = s.bounds.value.firstWhere((b) => b['id'] == clip);
+      double n(String k) => (b[k] as num).toDouble();
+      final corner = Offset(n('x') + n('w') / 2, n('y') - n('h') / 2);
+      await t.dragFrom(
+        at(corner.dx, corner.dy) + const Offset(-4, 4),
+        Offset(-pic.width * 0.2, pic.height * 0.1),
+      );
+      await until(t, () => (s.clip!.props['pin'] as List).isNotEmpty);
+      final pin = s.clip!.props['pin'] as List;
+      expect(pin[1][0], lessThan(0.9));
+      expect(pin[0], [-1, -1]);
+      // It would fold over: held back instead of refused.
+      expect(s.status.value.errors, isEmpty);
+      await tapOn(t, find.text('Done').last);
+      expect(s.pinning.value, isNull);
+      await tapOn(t, find.text('Straighten'));
+      expect(s.clip!.props['pin'], isEmpty);
+      expect(t.takeException(), isNull);
+    });
+  }
+
+  testWidgets('phone: colours by themselves, moving stickers, a first cut', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Filters'));
+    await tapOn(t, find.text('Adjust'));
+    await tapOn(t, find.text('Improve automatically'));
+    await until(t, () => !s.colouring.value);
+    expect(s.clip!.props['curves'][0], isNot(Tones.straight));
+    await tapOn(t, find.text('Match another clip'));
+    await tapOn(t, find.textContaining('At 0').last);
+    await until(t, () => !s.colouring.value);
+    expect(t.takeException(), isNull);
+    await tapOn(t, tip('Done'));
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Stickers'));
+    await tapOn(t, find.text('Moving'));
+    await tapOn(t, find.text('Beating heart'));
+    expect(s.clip!.shape!['shape'], 'beating_heart');
+    final files = [for (final a in s.assets.values) a.path];
+    s.close();
+    s.draft('First', (1080, 1920), files, music: 'neon', seconds: 5);
+    expect(s.drafting.value, isTrue);
+    await until(t, () => !s.drafting.value);
+    expect(s.isOpen, isTrue);
+    expect(s.tracks.first.clips.length, greaterThanOrEqualTo(files.length));
+    expect(s.tracks.last.kind, 'audio');
+  });
+
+  for (final (name, size) in [
+    ('desktop', const Size(1440, 900)),
+    ('phone', const Size(360, 740)),
+  ]) {
     testWidgets('$name: a layer with a mask drawn on the picture', (t) async {
       await start(t, size);
       await tapOn(t, find.text('Start empty'));
@@ -1230,6 +1331,17 @@ void main() {
       }
       await tapOn(t, tip('Close'));
     }
+  });
+
+  testWidgets('a first cut asks for music and length', (t) async {
+    await start(t, const Size(360, 740));
+    await t.pumpWidget(MaterialApp(home: Scaffold(body: DraftDialog(s, 3))));
+    await pump(t);
+    await tapOn(t, tip('Music'));
+    await tapOn(t, find.text('No music, keep the sound').last);
+    await tapOn(t, find.text('1 min'));
+    expect(find.text('No music, keep the sound'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('templates, settings and recently deleted', (t) async {

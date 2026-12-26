@@ -71,8 +71,9 @@ fn main() -> Result<(), String> {
         png.save_png(Path::new(out).join(format!("template_{name}.png"))).map_err(|e| e.to_string())?;
     }
     let mut raster = clipcraft_engine::raster::Raster::default();
-    for x in SHAPES {
-        let i = raster.shape(x, [0.945, 0.953, 0.969, 1.0], 96);
+    for x in SHAPES.iter().chain(MOVING) {
+        let white = [0.945, 0.953, 0.969, 1.0];
+        let i = if MOVING.contains(x) { raster.moving(x, white, 96, 1.1) } else { raster.shape(x, white, 96) };
         let size = tiny_skia::IntSize::from_wh(i.width, i.height).ok_or("size")?;
         let png = tiny_skia::Pixmap::from_vec(i.data.clone(), size).ok_or("picture")?;
         png.save_png(Path::new(out).join(format!("shape_{x}.png"))).map_err(|e| e.to_string())?;

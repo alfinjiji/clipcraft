@@ -880,6 +880,7 @@ class _EditorPageState extends State<EditorPage>
     'crop' => 'crop',
     'mask' => 'mask',
     'chroma' => 'bg',
+    'remove' => 'brush',
     _ => 'adjust',
   };
 

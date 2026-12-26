@@ -35,6 +35,24 @@ class _HomeState extends State<Home> {
     }
   }
 
+  Future<void> _draft() async {
+    final files = await chooseMedia(widget.s, picturesOnly: true);
+    if (files.isEmpty || !mounted) return;
+    final how = await showDialog<_How>(
+      context: context,
+      builder: (_) => DraftDialog(widget.s, files.length),
+    );
+    if (how == null) return;
+    widget.s.draft(
+      _nextName(),
+      ratios[ratio]!,
+      files,
+      tune: how.tune,
+      music: how.music,
+      seconds: how.seconds,
+    );
+  }
+
   late List<Map<String, dynamic>> templates = _templates();
   List<Map<String, dynamic>> _templates() =>
       ((widget.s.run('templates') as List?) ?? const []).cast();
@@ -173,7 +191,9 @@ class _HomeState extends State<Home> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
-                            busy && widget.s.packing.value == null
+                            busy &&
+                                    (widget.s.packing.value == null ||
+                                        widget.s.drafting.value)
                                 ? 'Making your video…'
                                 : 'Templates',
                             style: heading.copyWith(fontSize: 20),
@@ -305,20 +325,52 @@ class _HomeState extends State<Home> {
                 onTap: () => _create(pick: false),
               ),
             ),
-            ValueListenableBuilder(
-              valueListenable: widget.s.packing,
-              builder: (_, done, _) => SizedBox(
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                widget.s.packing,
+                widget.s.drafting,
+              ]),
+              builder: (_, _) {
+                final busy = widget.s.packing.value;
+                final own = widget.s.drafting.value;
+                return SizedBox(
+                  width: 220,
+                  child: Btn(
+                    own
+                        ? 'Cutting… ${percent(busy ?? 0)}. Stop'
+                        : 'Make a first cut for me',
+                    icon: own ? 'x' : 'effect',
+                    height: 44,
+                    onTap: own
+                        ? () => widget.s.run('stop_packing')
+                        : busy != null
+                        ? null
+                        : _draft,
+                  ),
+                );
+              },
+            ),
+            ListenableBuilder(
+              listenable: Listenable.merge([
+                widget.s.packing,
+                widget.s.drafting,
+              ]),
+              builder: (_, _) => SizedBox(
                 width: 220,
-                child: Btn(
-                  done == null
-                      ? 'Open a project file'
-                      : 'Opening… ${percent(done)}. Stop',
-                  icon: done == null ? 'down' : 'x',
-                  height: 44,
-                  onTap: done == null
-                      ? widget.s.unpack
-                      : () => widget.s.run('stop_packing'),
-                ),
+                child: switch (widget.s.packing.value) {
+                  final double done when !widget.s.drafting.value => Btn(
+                    'Opening… ${percent(done)}. Stop',
+                    icon: 'x',
+                    height: 44,
+                    onTap: () => widget.s.run('stop_packing'),
+                  ),
+                  final busy => Btn(
+                    'Open a project file',
+                    icon: 'down',
+                    height: 44,
+                    onTap: busy == null ? widget.s.unpack : null,
+                  ),
+                },
               ),
             ),
           ],
@@ -468,6 +520,80 @@ class _HomeState extends State<Home> {
       ],
     );
   }
+}
+
+typedef _How = ({String? tune, String? music, int seconds});
+
+/// Asks how a first cut should be made.
+class DraftDialog extends StatefulWidget {
+  const DraftDialog(this.s, this.files, {super.key});
+  final Session s;
+  final int files;
+  @override
+  State<DraftDialog> createState() => _DraftDialogState();
+}
+
+class _DraftDialogState extends State<DraftDialog> {
+  late final List<String> _all = (widget.s.options['music'] as List).cast();
+  late String music = _all.first;
+  String? tune;
+  int length = 30;
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    title: const Text('Make a first cut', style: heading),
+    content: SizedBox(
+      width: 420,
+      child: SingleChildScrollView(
+        child: column([
+          Text(
+            'The best moments of ${widget.files == 1 ? 'your file' : 'your ${widget.files} files'}, in the order you chose them. With music, the shots change on its beat. Everything can be changed afterwards.',
+            style: const TextStyle(fontSize: 13, height: 1.5),
+          ),
+          Pick(
+            'Music',
+            [..._all, 'none', 'own'],
+            tune != null ? 'own' : music,
+            (v) async {
+              if (v != 'own') {
+                return setState(() {
+                  music = v;
+                  tune = null;
+                });
+              }
+              final f = await chooseMedia(widget.s, soundOnly: true);
+              if (f.isNotEmpty && mounted) setState(() => tune = f.first);
+            },
+            name: (v) => switch (v) {
+              'none' => 'No music, keep the sound',
+              'own' =>
+                tune?.split(Platform.pathSeparator).last ?? 'From a file…',
+              _ => title(v),
+            },
+          ),
+          const Label('Length'),
+          Seg(
+            const {15: '15 s', 30: '30 s', 60: '1 min', 180: '3 min'},
+            length,
+            (v) => setState(() => length = v),
+          ),
+        ]),
+      ),
+    ),
+    actions: [
+      Btn('Cancel', onTap: () => Navigator.pop(context)),
+      Btn(
+        'Make it',
+        icon: 'effect',
+        primary: true,
+        onTap: () => Navigator.pop<_How>(context, (
+          tune: tune,
+          music: tune == null && music != 'none' ? music : null,
+          seconds: length,
+        )),
+      ),
+    ],
+  );
 }
 
 /// Projects deleted in the last 30 days.
