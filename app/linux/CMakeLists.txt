@@ -57,10 +57,12 @@ pkg_check_modules(GTK REQUIRED IMPORTED_TARGET gtk+-3.0)
 # The Rust engine. Cargo decides what is out of date, so it always runs.
 set(ENGINE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../engine")
 set(ENGINE_LIBRARY "${ENGINE_DIR}/target/release/libclipcraft_engine.so")
+# Reads media files apart from the app, see engine/src/reader.rs.
+set(ENGINE_READER "${ENGINE_DIR}/target/release/clipcraft-reader")
 add_custom_target(clipcraft_engine
-  COMMAND cargo build --release --locked --lib
+  COMMAND cargo build --release --locked --lib --bins
   WORKING_DIRECTORY "${ENGINE_DIR}"
-  BYPRODUCTS "${ENGINE_LIBRARY}")
+  BYPRODUCTS "${ENGINE_LIBRARY}" "${ENGINE_READER}")
 
 # Application build; see runner/CMakeLists.txt.
 add_subdirectory("runner")
@@ -109,6 +111,8 @@ install(FILES "${FLUTTER_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
 install(FILES "${ENGINE_LIBRARY}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+  COMPONENT Runtime)
+install(PROGRAMS "${ENGINE_READER}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
   COMPONENT Runtime)
 
 foreach(bundled_library ${PLUGIN_BUNDLED_LIBRARIES})

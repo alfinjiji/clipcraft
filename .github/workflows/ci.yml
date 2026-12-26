@@ -19,7 +19,7 @@ jobs:
         run: cargo test --locked
       - name: Build engine
         working-directory: engine
-        run: cargo build --release --locked --lib
+        run: cargo build --release --locked --lib --bins
       - name: App checks
         working-directory: app
         run: |

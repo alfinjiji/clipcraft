@@ -12,7 +12,7 @@ trap 'rm -rf "$work"' EXIT
 pkg="$work/clipcraft"
 mkdir -p "$pkg/DEBIAN" "$pkg/opt/clipcraft" "$pkg/usr/bin" "$work/debian" "$root/dist"
 cp -a "$bundle/." "$pkg/opt/clipcraft/"
-strip --strip-unneeded "$pkg/opt/clipcraft/lib/libclipcraft_engine.so"
+strip --strip-unneeded "$pkg/opt/clipcraft/lib/libclipcraft_engine.so" "$pkg/opt/clipcraft/lib/clipcraft-reader"
 ln -s /opt/clipcraft/clipcraft "$pkg/usr/bin/clipcraft"
 install -Dm644 "$root/packaging/$id.desktop" "$pkg/usr/share/applications/$id.desktop"
 install -Dm644 "$root/packaging/$id.svg" "$pkg/usr/share/icons/hicolor/scalable/apps/$id.svg"
@@ -22,7 +22,7 @@ chmod -R u=rwX,go=rX "$pkg"
 # The system libraries it was linked with, FFmpeg above all, decide where it can be installed.
 echo "Source: clipcraft" > "$work/debian/control"
 libraries="$(cd "$work" && dpkg-shlibdeps -O --ignore-missing-info -l"$pkg/opt/clipcraft/lib" \
-  "$pkg/opt/clipcraft/clipcraft" "$pkg"/opt/clipcraft/lib/*.so 2> "$work/log" | sed 's/^shlibs:Depends=//')" \
+  "$pkg/opt/clipcraft/clipcraft" "$pkg/opt/clipcraft/lib/clipcraft-reader" "$pkg"/opt/clipcraft/lib/*.so 2> "$work/log" | sed 's/^shlibs:Depends=//')" \
   || { cat "$work/log" >&2; exit 1; }
 cat > "$pkg/DEBIAN/control" <<CTL
 Package: clipcraft
