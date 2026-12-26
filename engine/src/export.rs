@@ -309,9 +309,14 @@ pub fn system(name: &str) -> bool {
 
 const HEVC: &[&str] = &["hevc_nvenc", "hevc_mediacodec", "hevc_videotoolbox", "hevc_mf", "libx265"];
 
-/// Whether an encoder is there that may take ten bits. The one of Windows never does.
+/// Whether an encoder starts in ten bits. Some phones have one that does not take such pictures,
+/// and the one of Windows never does. Tried once.
 pub fn hdr() -> bool {
-    HEVC.iter().any(|n| !n.ends_with("_mf") && ff::encoder::find_by_name(n).is_some())
+    static CAN: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *CAN.get_or_init(|| {
+        let s = Settings { path: PathBuf::new(), short: 720, fps: 30, quality: "balanced".into(), codec: "hdr".into(), at: 0, part: None, megabits: None, clear: false };
+        open_video(&s, (1280, 720), false).is_ok()
+    })
 }
 
 /// Whether videos can be made that are transparent where nothing is.

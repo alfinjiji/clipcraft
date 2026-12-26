@@ -28,3 +28,6 @@
   `.github/workflows/languages.yml` publishes them; sources and authors are named there.
 - `speech.bin`: hears speech. Whisper base (5-bit, from `ggerganov/whisper.cpp`) by OpenAI, MIT licence. Not in the repository;
   `fetch.sh` downloads it and checks it. Without it the app builds, without automatic captions.
+- `emoji.ttf`: Noto Color Emoji 2.047 by Google, SIL Open Font License, from `googlefonts/noto-emoji`,
+  unchanged. Only the Android app carries it: recent phones have no emoji that can be drawn here. Not in
+  the repository; `fetch.sh` downloads it and checks it.
