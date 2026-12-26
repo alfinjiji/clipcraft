@@ -304,6 +304,12 @@ impl Drop for Player {
 /// Sizes of the preview. Under strain the first ones are left out.
 const TIERS: [u32; 4] = [720, 540, 360, 240];
 
+/// Whether the next larger size would do, too, if every point of it took as long as now. `load` is
+/// the part of a frame's time that one takes.
+fn roomy(tier: usize, load: f64) -> bool {
+    tier > 0 && load * (TIERS[tier - 1] as f64 / TIERS[tier] as f64).powi(2) < 0.7
+}
+
 /// Puts the painted picture into the window, if there is one of this size that works.
 fn straight(s: &Shared, renderer: &mut Renderer, size: (u32, u32)) -> bool {
     let mut screen = s.screen.lock().unwrap();
@@ -439,11 +445,11 @@ fn run(s: Arc<Shared>, studies: Studies) {
         // Step quality down after sustained overload; only ever upwards when clearly idle.
         if playing && quality == 0 {
             let load = took.as_secs_f64() / seconds(frame);
-            slow = if load > 0.9 { slow.max(0) + 1 } else if load < 0.25 { slow.min(0) - 1 } else { 0 };
+            slow = if load > 0.9 { slow.max(0) + 1 } else if roomy(tier, load) { slow.min(0) - 1 } else { 0 };
             if slow > 8 && tier + 1 < TIERS.len() {
                 tier += 1;
                 slow = 0;
-            } else if slow < -150 && tier > 0 {
+            } else if slow < -150 {
                 tier -= 1;
                 slow = 0;
             }

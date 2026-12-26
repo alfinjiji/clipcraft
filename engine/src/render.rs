@@ -76,6 +76,17 @@ struct LayerUniform {
     keying: [f32; 4],
 }
 
+impl LayerUniform {
+    /// Whether nothing is asked for that the shader leaves out when `PLAIN`.
+    fn is_plain(&self) -> bool {
+        let effect = self.flip[2] != 0.0 || self.adj2[1] != 0.0 || self.adj2[3] >= 0.0 || self.mask[0] != 0.0;
+        let people = self.key[3] != 0.0 || self.behind[2][0] > 0.0 || self.rows[0][3] > 0.5 || bytemuck::cast_slice::<_, f32>(&self.bands).iter().any(|v| *v != 0.0);
+        // Strength of a look, warps, the way to the next frame and make-up.
+        let more = self.more.iter().any(|v| *v != 0.0) || [0, 1, 2, 4].iter().any(|i| self.mixer[*i][3] != 0.0);
+        !(effect || people || more || self.wheels[0][3] > 0.5)
+    }
+}
+
 /// What one track shows at an instant.
 pub struct Shown<'a> {
     pub clip: &'a Clip,
@@ -323,6 +334,11 @@ pub struct Painter {
     layout4: wgpu::BindGroupLayout,
     layout_layer: wgpu::BindGroupLayout,
     layer: wgpu::RenderPipeline,
+    /// `layer` and `comp` for pictures that nothing special is done to: the same, but much quicker
+    /// on phones.
+    plain: [wgpu::RenderPipeline; 2],
+    /// Never uses those. Only for tests, which compare the two.
+    pub thorough: bool,
     /// Everything but the people, to be blurred.
     behind: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
@@ -464,10 +480,13 @@ impl Renderer {
         let Opened { instance, adapter, device, queue, max_side } = open(wgpu::Backends::all())
             .or_else(|e| if cfg!(target_os = "android") { open(wgpu::Backends::GL).map_err(|_| e) } else { Err(e) })?;
         let info = adapter.get_info();
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: None,
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").replace("const DEEP: bool = false", &format!("const DEEP: bool = {deep}")).into()),
-        });
+        let shader = |plain: bool| {
+            let text = include_str!("shader.wgsl")
+                .replace("const DEEP: bool = false", &format!("const DEEP: bool = {deep}"))
+                .replace("const PLAIN: bool = false", &format!("const PLAIN: bool = {plain}"));
+            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(text.into()) })
+        };
+        let (module, plain) = (shader(false), shader(true));
         let tex = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -505,7 +524,7 @@ impl Renderer {
         let layout2 = bgl(&[tex(2)]);
         let layout4 = bgl(&[tex(2), tex(3), tex(4)]);
         let layout_layer = bgl(&[tex(2), tex(5), tex(6), tex(7), tex(8), tex(9), tex(10), tex(11), tex(12), tex(13)]);
-        let pipe_to = |entry: &str, l: &wgpu::BindGroupLayout, format: wgpu::TextureFormat| {
+        let pipe_to = |module: &wgpu::ShaderModule, entry: &str, l: &wgpu::BindGroupLayout, format: wgpu::TextureFormat| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
                 bind_group_layouts: &[Some(l)],
@@ -515,7 +534,7 @@ impl Renderer {
                 label: Some(entry),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {
-                    module: &module,
+                    module,
                     entry_point: Some("vs"),
                     compilation_options: Default::default(),
                     buffers: &[],
@@ -524,7 +543,7 @@ impl Renderer {
                 depth_stencil: None,
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
-                    module: &module,
+                    module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
                     targets: &[Some(format.into())],
@@ -533,7 +552,7 @@ impl Renderer {
                 cache: None,
             })
         };
-        let pipe = |entry: &str, l: &wgpu::BindGroupLayout| pipe_to(entry, l, format);
+        let pipe = |entry: &str, l: &wgpu::BindGroupLayout| pipe_to(&module, entry, l, format);
         static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
@@ -541,10 +560,12 @@ impl Renderer {
             ..Default::default()
         });
         Ok(Renderer(ManuallyDrop::new(Painter {
-            show: pipe_to("fs_show", &layout2, FORMAT),
+            show: pipe_to(&module, "fs_show", &layout2, FORMAT),
             number: NUMBER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
             done: 0,
             layer: pipe("fs_layer", &layout_layer),
+            plain: [pipe_to(&plain, "fs_layer", &layout_layer, format), pipe_to(&plain, "fs_comp", &layout4, format)],
+            thorough: false,
             behind: pipe("fs_behind", &layout_layer),
             blur: pipe("fs_blur", &layout2),
             comp: pipe("fs_comp", &layout4),
@@ -854,6 +875,7 @@ impl Painter {
                 [was, to]
             },
         };
+        let plain = !self.thorough && u.is_plain();
         let gone = match &d.gone {
             Some(g) => Some([
                 self.upload(&format!("{} plate", d.clip.id), &g.plate)?,
@@ -862,6 +884,7 @@ impl Painter {
             ]),
             None => None,
         };
+        let layer = if plain { &self.plain[0] } else { &self.layer };
         let [plate, painted, tints] = gone.unwrap_or_else(|| [view.clone(), view.clone(), view.clone()]);
         let mut tex = vec![(2, &view), (5, &people), (6, &table), (7, &later), (8, &flow), (9, makeup.as_ref().unwrap_or(&view)), (10, &plate), (11, &painted), (12, &tints), (13, &view)];
         if u.key[3] > 1.5 {
@@ -878,7 +901,7 @@ impl Painter {
         let dressed = (p.outline > 0.0 || p.shade > 0.0) && !under && !d.behind;
         let way = if p.motion_blur > 0.0 && !under && !d.behind { self.way(p, d.clip, t, frame, (bw, bh)) } else { None };
         if !dressed && way.is_none() {
-            self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &tex);
+            self.pass(enc, layer, target, bytemuck::bytes_of(&u), &tex);
             if blur > 0.3 && !under {
                 soften(self, enc, target, 4, target);
             }
@@ -895,7 +918,7 @@ impl Painter {
             self.pass_to(enc, &self.blur, by, bytemuck::bytes_of(&[k / w, 0.0, 0.0, 0.0]), &[(2, from)]);
             self.pass_to(enc, &self.blur, into, bytemuck::bytes_of(&[0.0, k / h, 0.0, 0.0]), &[(2, by)]);
         };
-        self.pass_to(enc, &self.layer, now, bytemuck::bytes_of(&u), &tex);
+        self.pass_to(enc, layer, now, bytemuck::bytes_of(&u), &tex);
         if blur > 0.3 {
             blurred(enc, now, scratch, now, blur);
         }
@@ -1075,7 +1098,8 @@ impl Painter {
                 errors.push(e);
             }
             let u = [kind, progress, blend, self.size.0 as f32 / self.size.1 as f32];
-            self.pass(enc, &self.comp, 1 - acc, bytemuck::bytes_of(&u), &[(2, &self.targets[2]), (3, &self.targets[acc]), (4, &self.targets[3])]);
+            let comp = if !self.thorough && transition.is_none() && blend == 0.0 { &self.plain[1] } else { &self.comp };
+            self.pass(enc, comp, 1 - acc, bytemuck::bytes_of(&u), &[(2, &self.targets[2]), (3, &self.targets[acc]), (4, &self.targets[3])]);
             acc = 1 - acc;
         }
         acc
