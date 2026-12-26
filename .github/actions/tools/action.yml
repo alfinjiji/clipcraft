@@ -37,8 +37,8 @@ runs:
           engine/target/tests
           engine/target/aarch64-linux-android
           engine/target/x86_64-pc-windows-gnu
-        key: rust-${{ inputs.system }}-${{ github.job }}-${{ hashFiles('engine/Cargo.lock', 'engine/Cargo.toml', 'engine/*.sh', '.github/actions/tools/action.yml') }}
-        restore-keys: rust-${{ inputs.system }}-${{ github.job }}-
+        key: rust-${{ hashFiles('engine/.cargo/config.toml') }}-${{ inputs.system }}-${{ github.job }}-${{ hashFiles('engine/Cargo.lock', 'engine/Cargo.toml', 'engine/*.sh', '.github/actions/tools/action.yml') }}
+        restore-keys: rust-${{ hashFiles('engine/.cargo/config.toml') }}-${{ inputs.system }}-${{ github.job }}-
     - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       if: inputs.system != 'windows' && github.ref != 'refs/heads/main'
       with:
@@ -50,8 +50,8 @@ runs:
           engine/target/tests
           engine/target/aarch64-linux-android
           engine/target/x86_64-pc-windows-gnu
-        key: rust-${{ inputs.system }}-${{ github.job }}-${{ hashFiles('engine/Cargo.lock', 'engine/Cargo.toml', 'engine/*.sh', '.github/actions/tools/action.yml') }}
-        restore-keys: rust-${{ inputs.system }}-${{ github.job }}-
+        key: rust-${{ hashFiles('engine/.cargo/config.toml') }}-${{ inputs.system }}-${{ github.job }}-${{ hashFiles('engine/Cargo.lock', 'engine/Cargo.toml', 'engine/*.sh', '.github/actions/tools/action.yml') }}
+        restore-keys: rust-${{ hashFiles('engine/.cargo/config.toml') }}-${{ inputs.system }}-${{ github.job }}-
     # FFmpeg as android.sh, windows.sh and macos.sh build it; they skip what is there.
     - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       if: inputs.system == 'android' || inputs.system == 'windows-engine' || inputs.system == 'macos'
