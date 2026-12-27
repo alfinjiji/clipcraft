@@ -212,7 +212,7 @@ mod tests {
         let mut e = Editor::new(Project::new("t", 64, 64, 30));
         e.add_asset(Asset {
             id: "a".into(), path: "".into(), name: "a".into(), kind: AssetKind::Audio,
-            duration: 2 * FLICKS, width: 0, height: 0, has_audio: true,
+            duration: 2 * FLICKS, width: 0, height: 0, has_audio: true, repeats: false, credit: String::new(),
         });
         let id = go(&mut e, json!({"op":"add_media","asset":"a","at":FLICKS}));
         std::fs::remove_file(path).ok();
@@ -258,7 +258,7 @@ mod tests {
         let (mut e, id, s) = setup("film");
         e.add_asset(Asset {
             id: "i".into(), path: "".into(), name: "i".into(), kind: AssetKind::Image,
-            duration: 0, width: 4, height: 4, has_audio: false,
+            duration: 0, width: 4, height: 4, has_audio: false, repeats: false, credit: String::new(),
         });
         let picture = go(&mut e, json!({"op":"add_media","asset":"i","at":0}));
         go(&mut e, json!({"op":"trim","clip":id,"start":FLICKS*3/2}));

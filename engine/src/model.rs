@@ -75,6 +75,19 @@ pub struct Asset {
     pub width: u32,
     pub height: u32,
     pub has_audio: bool,
+    /// Begins again whenever it ends, as GIFs do.
+    #[serde(default)]
+    pub repeats: bool,
+    /// Whom to name for it, in the words its library asks for.
+    #[serde(default)]
+    pub credit: String,
+}
+
+impl Asset {
+    /// How long it can be shown.
+    pub fn lasts(&self) -> Time {
+        if self.repeats { MAX_TIME } else { self.duration }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -915,11 +928,12 @@ impl Clip {
         }
     }
 
-    /// The moment of a file of length `whole` that is on screen at `t`.
-    pub fn shown_time(&self, t: Time, frame: Time, whole: Time) -> Time {
+    /// The moment of the file that is on screen at `t`.
+    pub fn shown_time(&self, t: Time, frame: Time, a: &Asset) -> Time {
         // The end of the range is exclusive when playing backwards.
         let back = matches!(self.content, Content::Media { reversed: true, frozen: false, .. }) as Time * frame / 2;
-        (self.source_time(t) - back).clamp(0, (whole - 1).max(0))
+        let at = self.source_time(t) - back;
+        if a.repeats { at.rem_euclid(a.duration.max(1)) } else { at.clamp(0, (a.duration - 1).max(0)) }
     }
 
     /// How much source plays in the first `rel` of the clip. Continues outside it.

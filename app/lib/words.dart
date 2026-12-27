@@ -235,7 +235,7 @@ Text to read out while recording. It moves past as you speak.|रिकॉर्
 Record voice|आवाज़ रिकॉर्ड करें|ശബ്ദം റെക്കോർഡ് ചെയ്യുക
 Hear the film while recording. Use headphones, or the microphone picks it up.|रिकॉर्डिंग के दौरान फ़िल्म सुनें। हेडफ़ोन लगाएँ, नहीं तो माइक उसे भी पकड़ लेगा।|റെക്കോർഡ് ചെയ്യുമ്പോൾ ഫിലിം കേൾക്കുക. ഹെഡ്ഫോൺ ഉപയോഗിക്കുക, അല്ലെങ്കിൽ മൈക്ക് അതും പിടിക്കും.
 Import music, voice or effects. Added sound starts at the playhead.|संगीत, आवाज़ या इफ़ेक्ट लाएँ। जोड़ी गई आवाज़ मौजूदा जगह से शुरू होती है।|സംഗീതമോ ശബ്ദമോ ഇഫക്റ്റുകളോ ചേർക്കുക. ചേർത്ത ശബ്ദം ഇപ്പോഴത്തെ സ്ഥാനത്തു തുടങ്ങും.
-Import videos, photos and sound. Your files stay where they are and never leave this device.|वीडियो, फ़ोटो और आवाज़ लाएँ। आपकी फ़ाइलें अपनी जगह रहती हैं और इस डिवाइस से बाहर नहीं जातीं।|വീഡിയോകളും ഫോട്ടോകളും ശബ്ദവും ചേർക്കുക. നിങ്ങളുടെ ഫയലുകൾ അതേ സ്ഥലത്ത് തുടരും, ഈ ഉപകരണം വിട്ടുപോകില്ല.
+Import videos, photos and sound. They never leave this device.|वीडियो, फ़ोटो और आवाज़ लाएँ। वे इस डिवाइस से बाहर कभी नहीं जाते।|വീഡിയോ, ഫോട്ടോ, ശബ്ദം എന്നിവ ചേർക്കുക. അവ ഈ ഉപകരണം വിട്ടുപോകില്ല.
 Search media|मीडिया खोजें|മീഡിയ തിരയുക
 All|सभी|എല്ലാം
 Photo|फ़ोटो|ഫോട്ടോ
@@ -621,7 +621,7 @@ Download and install|डाउनलोड करके इंस्टॉल �
 Nothing was installed.|कुछ इंस्टॉल नहीं हुआ।|ഒന്നും ഇൻസ്റ്റാൾ ചെയ്തില്ല.
 Projects stay as they are. ClipCraft connects to github.com only for this, and sends nothing about you.|प्रोजेक्ट जैसे हैं वैसे रहेंगे। ClipCraft सिर्फ़ इसके लिए github.com से जुड़ता है और आपके बारे में कुछ नहीं भेजता।|പ്രോജക്റ്റുകൾ അതേപടി തുടരും. ClipCraft ഇതിനു മാത്രമാണ് github.com-മായി ബന്ധപ്പെടുന്നത്; നിങ്ങളെക്കുറിച്ച് ഒന്നും അയയ്ക്കില്ല.
 An export is running. Update when it is done.|एक्सपोर्ट चल रहा है। पूरा होने पर अपडेट करें।|എക്സ്പോർട്ട് നടക്കുന്നു. തീർന്നശേഷം അപ്ഡേറ്റ് ചെയ്യുക.
-ClipCraft #. Everything happens on this device.|ClipCraft #. सब कुछ इसी डिवाइस पर होता है।|ClipCraft #. എല്ലാം ഈ ഉപകരണത്തിൽ തന്നെ നടക്കുന്നു.
+ClipCraft #. Your films stay on this device.|ClipCraft #. आपकी फ़िल्में इसी डिवाइस पर रहती हैं।|ClipCraft #. നിങ്ങളുടെ ഫിലിമുകൾ ഈ ഉപകരണത്തിൽ തന്നെ നിൽക്കും.
 Main|मुख्य|പ്രധാനം
 Overlay|ऊपर की परत|മുകളിൽ
 Quick cuts|फटाफट कट|വേഗ കട്ടുകൾ
@@ -806,4 +806,47 @@ The cameras play together. Choose one in “Cameras”|कैमरे साथ
 Pauses cut out: #, # s in all|हटाए गए विराम: #, कुल # से.|നീക്കിയ ഇടവേളകൾ: #, ആകെ # സെ.
 Split at every new shot. Shots: #|हर नए शॉट पर बाँटा गया। शॉट: #|ഓരോ പുതിയ ഷോട്ടിലും മുറിച്ചു. ഷോട്ടുകൾ: #
 Volume evened out. Clips: #|आवाज़ बराबर की गई। क्लिप: #|ശബ്ദനില തുല്യമാക്കി. ക്ലിപ്പുകൾ: #
+Choose from|कहाँ से चुनें|എവിടെ നിന്ന് തിരഞ്ഞെടുക്കണം
+Videos and photos|वीडियो और फ़ोटो|വീഡിയോകളും ഫോട്ടോകളും
+Videos|वीडियो|വീഡിയോകൾ
+Photos|फ़ोटो|ഫോട്ടോകൾ
+Photo picker of the phone|फ़ोन का फ़ोटो पिकर|ഫോണിന്റെ ഫോട്ടോ പിക്കർ
+Files|फ़ाइलें|ഫയലുകൾ
+Some galleries show only photos here. Choose “Videos” above to see the videos in them.|कुछ गैलरी यहाँ केवल फ़ोटो दिखाती हैं। उनके वीडियो देखने के लिए ऊपर “वीडियो” चुनें।|ചില ഗാലറികൾ ഇവിടെ ഫോട്ടോകൾ മാത്രം കാണിക്കും. അവയിലെ വീഡിയോകൾ കാണാൻ മുകളിൽ “വീഡിയോകൾ” തിരഞ്ഞെടുക്കുക.
+Search|खोजें|തിരയുക
+Songs|गाने|പാട്ടുകൾ
+Composed|रचा हुआ|ചിട്ടപ്പെടുത്തിയത്
+Free songs online|ऑनलाइन मुफ़्त गाने|ഓൺലൈൻ സൗജന്യ പാട്ടുകൾ
+On this phone|इस फ़ोन पर|ഈ ഫോണിൽ
+Song, artist or mood|गाना, कलाकार या मूड|പാട്ട്, കലാകാരൻ, ഭാവം
+Allow music for ClipCraft in the phone settings to see the songs here.|यहाँ गाने देखने के लिए फ़ोन की सेटिंग में ClipCraft को संगीत की अनुमति दें।|പാട്ടുകൾ ഇവിടെ കാണാൻ ഫോൺ ക്രമീകരണത്തിൽ ClipCraft-ന് സംഗീതം അനുവദിക്കുക.
+Search for music that is free to use. Only the words you search for are sent. Film and chart songs are not in it; if you have the file, import it or look on this phone.|मुफ़्त इस्तेमाल वाला संगीत खोजें। केवल आपके खोज शब्द भेजे जाते हैं। फ़िल्मी और चार्ट गाने इसमें नहीं हैं; फ़ाइल आपके पास हो तो उसे लाएँ या इस फ़ोन पर खोजें।|സൗജന്യമായി ഉപയോഗിക്കാവുന്ന സംഗീതം തിരയുക. നിങ്ങൾ തിരയുന്ന വാക്കുകൾ മാത്രമാണ് അയക്കുന്നത്. സിനിമാ, ചാർട്ട് പാട്ടുകൾ അതിലില്ല; ഫയൽ കൈവശമുണ്ടെങ്കിൽ ചേർക്കുക, അല്ലെങ്കിൽ ഈ ഫോണിൽ തിരയുക.
+Added. Whom to name for it is under Canvas, Credits.|जोड़ा गया। किसे श्रेय देना है, यह कैनवस में श्रेय के नीचे है।|ചേർത്തു. ആരുടെ പേര് നൽകണമെന്ന് ക്യാൻവാസിലെ കടപ്പാടിൽ കാണാം.
+Untitled|बिना नाम|പേരില്ലാത്തത്
+Moving stickers and GIFs come from GIPHY, which needs a free key once. On developers.giphy.com, log in, choose “Create an API Key”, then “API”, and copy the key here. It stays on this device.|चलने वाले स्टिकर और GIF GIPHY से आते हैं, जिसे एक बार मुफ़्त कुंजी चाहिए। developers.giphy.com पर लॉग इन करें, “Create an API Key” और फिर “API” चुनें, और कुंजी यहाँ डालें। वह इसी डिवाइस पर रहती है।|ചലിക്കുന്ന സ്റ്റിക്കറുകളും GIF-കളും GIPHY-ൽ നിന്നാണ്; അതിന് ഒരിക്കൽ സൗജന്യ കീ വേണം. developers.giphy.com-ൽ ലോഗിൻ ചെയ്ത് “Create an API Key”, പിന്നെ “API” തിരഞ്ഞെടുത്ത് കീ ഇവിടെ പകർത്തുക. അത് ഈ ഉപകരണത്തിൽ തന്നെ നിൽക്കും.
+GIPHY key|GIPHY कुंजी|GIPHY കീ
+Save the key|कुंजी सहेजें|കീ സൂക്ഷിക്കുക
+That does not look like a key.|यह कुंजी नहीं लगती।|ഇത് കീ പോലെ തോന്നുന്നില്ല.
+Search GIPHY|GIPHY में खोजें|GIPHY-ൽ തിരയുക
+Sticker|स्टिकर|സ്റ്റിക്കർ
+GIFs|GIF|GIF-കൾ
+Forget the key|कुंजी हटाएँ|കീ മറക്കുക
+Jamendo key|Jamendo कुंजी|Jamendo കീ
+Search more often|और ज़्यादा खोजें|കൂടുതൽ തവണ തിരയുക
+Music from Jamendo|संगीत Jamendo से|സംഗീതം Jamendo-ൽ നിന്ന്
+Music from Openverse|संगीत Openverse से|സംഗീതം Openverse-ൽ നിന്ന്
+Without a key only about ten searches a day are possible. Choose “Search more often” below.|कुंजी के बिना दिन में लगभग दस खोजें ही हो सकती हैं। नीचे “और ज़्यादा खोजें” चुनें।|കീ ഇല്ലാതെ ദിവസം ഏകദേശം പത്ത് തിരയലുകളേ സാധിക്കൂ. താഴെ “കൂടുതൽ തവണ തിരയുക” തിരഞ്ഞെടുക്കുക.
+Jamendo lets you search its songs as often as you like with a free key. On devportal.jamendo.com, sign up, add an application, and copy its Client ID here. It stays on this device.|मुफ़्त कुंजी से आप Jamendo के गाने जितनी बार चाहें खोज सकते हैं। devportal.jamendo.com पर साइन अप करें, एक एप्लिकेशन जोड़ें और उसकी Client ID यहाँ डालें। वह इसी डिवाइस पर रहती है।|സൗജന്യ കീ ഉണ്ടെങ്കിൽ Jamendo-ലെ പാട്ടുകൾ എത്ര തവണ വേണമെങ്കിലും തിരയാം. devportal.jamendo.com-ൽ സൈൻ അപ്പ് ചെയ്ത് ഒരു ആപ്ലിക്കേഷൻ ചേർത്ത് അതിന്റെ Client ID ഇവിടെ പകർത്തുക. അത് ഈ ഉപകരണത്തിൽ തന്നെ നിൽക്കും.
+More|और|കൂടുതൽ
+Credits|श्रेय|കടപ്പാട്
+Name these when you show the film to others, for example under the video.|फ़िल्म दूसरों को दिखाते समय इनका नाम दें, जैसे वीडियो के नीचे।|ഫിലിം മറ്റുള്ളവരെ കാണിക്കുമ്പോൾ ഇവരുടെ പേര് നൽകുക, ഉദാഹരണത്തിന് വീഡിയോയ്ക്കു താഴെ.
+Copy the credits|श्रेय कॉपी करें|കടപ്പാട് പകർത്തുക
+No secure connection could be made.|सुरक्षित कनेक्शन नहीं बन सका।|സുരക്ഷിത ബന്ധം സ്ഥാപിക്കാനായില്ല.
+It could not be saved. Is the storage full?|सहेजा नहीं जा सका। क्या स्टोरेज भरा है?|സൂക്ഷിക്കാനായില്ല. സ്റ്റോറേജ് നിറഞ്ഞോ?
+Could not connect. Check the internet connection and try again.|कनेक्ट नहीं हो सका। इंटरनेट कनेक्शन जाँचें और फिर कोशिश करें।|ബന്ധിപ്പിക്കാനായില്ല. ഇന്റർനെറ്റ് പരിശോധിച്ച് വീണ്ടും ശ്രമിക്കുക.
+The site answered with something unexpected.|साइट ने कुछ अनपेक्षित जवाब दिया।|സൈറ്റ് അപ്രതീക്ഷിതമായ മറുപടി നൽകി.
+That leads to an unknown site. Stopped.|यह किसी अनजान साइट पर ले जाता है। रोक दिया गया।|ഇത് അറിയാത്ത സൈറ്റിലേക്കാണ് നയിക്കുന്നത്. നിർത്തി.
+The site refused. Is the key right?|साइट ने मना किया। क्या कुंजी सही है?|സൈറ്റ് നിരസിച്ചു. കീ ശരിയാണോ?
+Too many searches for now. Try again later.|अभी बहुत खोजें हो गईं। बाद में कोशिश करें।|ഇപ്പോൾ തിരയലുകൾ കൂടുതലായി. പിന്നീട് ശ്രമിക്കുക.
+That file is too large.|वह फ़ाइल बहुत बड़ी है।|ആ ഫയൽ വളരെ വലുതാണ്.
 ''';

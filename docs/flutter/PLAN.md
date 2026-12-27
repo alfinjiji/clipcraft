@@ -1,6 +1,6 @@
 # ClipCraft fresh start: Flutter implementation plan
 
-Status: **approved and under way.** Personal use, offline, no accounts. Order of targets:
+Status: **approved and under way.** Personal use, no accounts; online only to search music, GIFs and stickers and for updates. Order of targets:
 Linux desktop, Android 10 with 6 GB RAM, other desktops, iOS, web.
 Design: https://claude.ai/artifact/Bm2yJtGtpvJjsNF1zeuDiP (private to the owner).
 
@@ -22,10 +22,10 @@ platform documentation, and general editing conventions (timeline, trim handles,
 | --- | --- | --- |
 | Timeline | Multi-track, trim, slip, moving a cut between two clips, split screens, the order of tracks, split, move, snap, selecting several clips to move, copy, delete or join, markers, layers that change what is beneath them, duplicate, copy and paste of clips and looks, replacing files, cutting out pauses, cutting by words, splitting at new shots, combining clips into one, several cameras lined up by their sound, cutting to the beat, freeze, reverse, speed curves, undo, autosave, 14 templates, a first cut made by itself, light copies of videos above 1080p, changing the clips inside combined ones | |
 | Picture | Scale, move, rotate, crop, flip, 14 blend modes, round corners, outline, shadow, motion blur, perspective, removing things that stand still or move, colours improved by themselves or matched to another clip, 5 masks and drawn ones that move and turn, key colour picked from the picture with a soft edge and spill taken off, videos inside texts and shapes, people cut-out or a blur behind them, person in view, following objects that turn, change size or are hidden for a while, reshaping faces and bodies, make-up, steadying, 16 filters, 11 adjustments with sharpening and skin smoothing, looks from `.cube` files, tone curves, a mixer for 6 colours, wheels for shadows, middle and highlights, blur, blurred picture behind, 37 effects, 34 transitions, 12 entrance and exit animations, 9 continuous ones, keyframes with 5 easings or a drawn curve for place, mask, light, colour and strength, smooth slow motion, guides, colour charts, HDR input and a preview of its bright light | |
-| Text | 21 styles, fonts, letter and line spacing, two-colour fills, single words in another colour, finding and replacing in captions, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, letters that rise, drop, appear or gather, SRT and VTT import, SRT export, 12 shape stickers, 16 that move, emoji, captions from speech in 14 languages, in 21 more and translated between 44 with files the user adds, reading aloud | |
-| Sound | Tracks, one heard alone, volume and left-right keyframes, fades, detach, waveforms, voice-over with a text to read out, beat markers, noise removal, a three-part equaliser, 13 voice changers, clearer speech, several takes, a loudness meter, lowering under other sound, equal loudness, natural pitch, 27 sound effects, 8 composed tunes of any length, listening before adding, taking voices and music apart | |
+| Text | 21 styles, fonts, letter and line spacing, two-colour fills, single words in another colour, finding and replacing in captions, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, letters that rise, drop, appear or gather, SRT and VTT import, SRT export, 12 shape stickers, 16 that move, stickers and repeating GIFs from GIPHY, emoji, captions from speech in 14 languages, in 21 more and translated between 44 with files the user adds, reading aloud | |
+| Sound | Tracks, one heard alone, volume and left-right keyframes, fades, detach, waveforms, voice-over with a text to read out, beat markers, noise removal, a three-part equaliser, 13 voice changers, clearer speech, several takes, a loudness meter, lowering under other sound, equal loudness, natural pitch, 27 sound effects, 8 composed tunes of any length, searching free songs online and the songs on a phone, with credits, listening before adding, taking voices and music apart | |
 | Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; HDR (HEVC, 10 bits, HLG) where the encoder allows; GIF, M4A and WAV sound, PNG picture; on computers also MOV with ProRes 4444 and no background; everything or a part, own bit rate, a chosen cover, several projects in a row | |
-| Projects | Filming with the phone's camera app, recording the screen on Android, Linux and Windows, atomic saves with a backup, one file that holds a project and its media, reopen, relink, copying a project, recently deleted for 30 days, settings and storage, menus in three languages, changeable keys, updating from inside the desktop app | Recording the screen on a Mac |
+| Projects | Choosing from any gallery app of the phone, filming with the phone's camera app, recording the screen on Android, Linux and Windows, atomic saves with a backup, one file that holds a project and its media, reopen, relink, copying a project, recently deleted for 30 days, settings and storage, menus in three languages, changeable keys, updating from inside the desktop app | Recording the screen on a Mac |
 | Platforms | Linux; Android 10 and newer, run so far only in an emulator; Windows 10 and newer and Macs with Apple chips, run so far only on test machines | iOS: needs a paid Apple developer account to install. Web: needs another engine, as browsers cannot run this one |
 
 The design shows some of the unbuilt items. The app must not show a control before it works.
@@ -91,9 +91,14 @@ export always at original quality. Tests run on physical devices, not only emula
 ## 6. Security and privacy
 
 In place:
-- No accounts, analytics or uploads. The only network code is the desktop app's update button, and it runs
-  only when pressed: HTTPS to GitHub alone, nothing about the user is sent, and a download is installed
-  only if its size and SHA-256 match what the release states. The Android app has no network permission.
+- No accounts, analytics or uploads. The app goes online in two places, and only when asked to:
+  - The desktop app's update button: HTTPS to GitHub alone, nothing about the user is sent, and a download is installed
+    only if its size and SHA-256 match what the release states.
+  - Searching music, GIFs and stickers (`online.dart`): HTTPS to Openverse, Jamendo and GIPHY and the places their files are kept,
+    checked again at every redirect. Only the words searched for and the person's own key are sent. Answers are
+    untrusted and their sizes limited; what is downloaded is read like any other media file.
+- The Android app may read the songs on the phone only once the person looks for them there. Videos and photos need no permission:
+  the gallery hands over what was chosen.
 - FFmpeg may open local files only, and playlist formats that point at other files are refused.
 - Picture sizes, sound length, project size, clip counts and all numbers have limits.
 - Project ids and export names cannot leave their folders, nor can anything in a project file from

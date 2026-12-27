@@ -31,7 +31,9 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> _create({bool pick = true}) async {
-    final files = pick ? await chooseMedia(widget.s) : const <String>[];
+    final files = pick
+        ? await chooseMedia(context, widget.s)
+        : const <String>[];
     if (pick && files.isEmpty) return;
     final (w, h) = ratios[ratio]!;
     if (widget.s.create(_nextName(), w, h)) {
@@ -40,7 +42,7 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> _draft() async {
-    final files = await chooseMedia(widget.s, picturesOnly: true);
+    final files = await chooseMedia(context, widget.s, picturesOnly: true);
     if (files.isEmpty || !mounted) return;
     final how = await showDialog<_How>(
       context: context,
@@ -92,8 +94,8 @@ class _HomeState extends State<Home> {
         ],
       ),
     );
-    if (yes != true) return;
-    final files = await chooseMedia(widget.s, picturesOnly: true);
+    if (yes != true || !mounted) return;
+    final files = await chooseMedia(context, widget.s, picturesOnly: true);
     if (files.isEmpty) return;
     widget.s.useTemplate(t['id'], t['name'], files);
   }
@@ -598,7 +600,7 @@ class _DraftDialogState extends State<DraftDialog> {
                   tune = null;
                 });
               }
-              final f = await chooseMedia(widget.s, soundOnly: true);
+              final f = await chooseMedia(context, widget.s, soundOnly: true);
               if (f.isNotEmpty && mounted) setState(() => tune = f.first);
             },
             name: (v) => switch (v) {
@@ -756,7 +758,7 @@ class _SettingsState extends State<Settings> {
           const Empty('They are made again when a project needs them.'),
           const Label('About'),
           Text(
-            tr('ClipCraft $version. Everything happens on this device.'),
+            tr('ClipCraft $version. Your films stay on this device.'),
             style: TextStyle(fontSize: 13),
           ),
           if (canUpdate)

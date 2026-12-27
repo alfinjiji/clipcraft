@@ -95,8 +95,8 @@ enum Command {
     /// here; answers with a `made` event.
     Draft { name: String, width: u32, height: u32, fps: u32, paths: Vec<String>, #[serde(default)] tune: Option<String>, #[serde(default)] music: Option<String>, length: Time },
     StopFinding,
-    /// Plays a sound file of the project, a sound effect or music, on its own.
-    TryOut { #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String>, #[serde(default)] music: Option<String> },
+    /// Plays a sound file of the project or any other, a sound effect or music, on its own.
+    TryOut { #[serde(default)] file: Option<PathBuf>, #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String>, #[serde(default)] music: Option<String> },
     StopTrial,
     AddSound { sound: String, at: Time },
     /// Composes music of this length; answers with a `ready` event.
@@ -616,11 +616,11 @@ impl Engine {
                 let ed = inner.editor.as_mut().ok_or(none)?;
                 let old = ed.project.assets.get(&asset).ok_or("unknown media")?.clone();
                 let mut new = media::probe(&path)?;
-                if new.kind != old.kind || new.duration + FLICKS / 10 < old.duration {
+                if new.kind != old.kind || (old.repeats && !new.repeats) || new.duration + FLICKS / 10 < old.duration {
                     return Err("that file is a different type or too short to replace the original".into());
                 }
                 new.id = old.id;
-                new.duration = old.duration;
+                (new.duration, new.repeats, new.credit) = (old.duration, old.repeats, old.credit);
                 self.sounds.forget(&new.id);
                 self.studies.forget(&new.id);
                 for f in std::fs::read_dir(&self.cache).into_iter().flatten().flatten() {
@@ -979,12 +979,12 @@ impl Engine {
                     let points: Vec<[f32; 2]> = points.into_iter().map(|p| p.map(|v| v.clamp(-1.2, 1.2))).collect();
                     erase.push(Stroke { size: (s.size * k).clamp(0.002, 1.0), points });
                 }
-                let whole = match &c.content {
-                    Content::Media { asset, .. } => p.assets.get(asset).map_or(0, |a| a.duration),
+                let shown = match &c.content {
+                    Content::Media { asset, .. } => p.assets.get(asset).map_or(0, |a| c.shown_time(at, p.frame(), a)),
                     _ => 0,
                 };
                 // Lines painted later belong to the moment the first ones were painted at.
-                let first = if more && !c.props.erase.is_empty() { c.props.erase_at } else { c.shown_time(at, p.frame(), whole) };
+                let first = if more && !c.props.erase.is_empty() { c.props.erase_at } else { shown };
                 let patch = json!({ "erase": erase, "erase_at": first, "erase_moves": moves });
                 let select = ed.apply(Edit::Props { clip, patch }, "")?;
                 self.changed(ed);
@@ -1021,6 +1021,29 @@ impl Engine {
                 if let Some(f) = &inner.finding {
                     f.store(true, SeqCst);
                 }
+                Value::Null
+            }
+            Command::TryOut { file: Some(f), .. } => {
+                if self.recorder.lock().unwrap().is_some() || inner.export.is_some() {
+                    return Err("finish what is running first".into());
+                }
+                self.player.stop_trial();
+                let name = f.to_string_lossy().into_owned();
+                inner.wanted = Some(name.clone());
+                let me = self.clone();
+                in_background(move || {
+                    let r = me.read_once(&name);
+                    let mut inner = me.inner.lock().unwrap();
+                    let busy = inner.editor.is_none() || inner.export.is_some() || me.recorder.lock().unwrap().is_some();
+                    if inner.wanted.as_ref() != Some(&name) || busy {
+                        return;
+                    }
+                    inner.wanted = None;
+                    match r.and_then(|pcm| me.player.try_out(Arc::new(pcm))) {
+                        Ok(()) => inner.trial = Some(name),
+                        Err(e) => me.event(json!({ "type": "notice", "error": e })),
+                    }
+                });
                 Value::Null
             }
             Command::TryOut { music: Some(m), .. } => {
@@ -1459,7 +1482,8 @@ impl Engine {
             // The user may have closed or switched project meanwhile.
             let Some(ed) = inner.editor.as_mut().filter(|e| e.project.id == project) else { return };
             match r {
-                Ok(a) => {
+                Ok(mut a) => {
+                    a.credit = self.credit(&a.path);
                     if let Some(old) = ed.project.assets.values().find(|o| o.path == a.path) {
                         self.event(json!({ "type": "imported", "asset": old.id }));
                         continue;
@@ -1476,6 +1500,33 @@ impl Engine {
                 })),
             }
         }
+    }
+
+    /// Whom to name for a file: the app writes that beside what it downloads.
+    fn credit(&self, path: &str) -> String {
+        use std::io::Read;
+        let dir = Path::new(path).parent();
+        let Some(dir) = dir.filter(|d| d.parent() == Some(&self.data.join("media"))) else { return String::new() };
+        let mut text = vec![];
+        let _ = std::fs::File::open(dir.join("credit.txt")).and_then(|f| f.take(600).read_to_end(&mut text));
+        String::from_utf8_lossy(&text).chars().filter(|c| !c.is_control()).take(500).collect()
+    }
+
+    /// The sound of a file that is only listened to. Nothing of it is kept.
+    fn read_once(&self, path: &str) -> Result<media::Pcm, String> {
+        let old = |f: &std::fs::DirEntry| f.file_name().to_string_lossy().starts_with("trial-");
+        for f in std::fs::read_dir(&self.cache).into_iter().flatten().flatten().filter(old) {
+            // Windows keeps one that is still in use; it goes next time.
+            let _ = std::fs::remove_file(f.path());
+        }
+        let to = self.cache.join(format!("trial-{}.pcm", new_id()));
+        let out = std::fs::File::create(&to).map_err(|e| format!("cannot write the cache: {e}"))?;
+        crate::reader::sound(path, out)?;
+        let pcm = media::Pcm::load(&to)?;
+        if pcm.samples().is_empty() {
+            return Err("nothing to play".into());
+        }
+        Ok(pcm)
     }
 
     fn load_audio(&self, a: &Asset) -> Result<(), String> {

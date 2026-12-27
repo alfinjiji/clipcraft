@@ -9,6 +9,7 @@ import 'package:flutter/foundation.dart';
 
 import 'captions.dart';
 import 'engine.dart';
+import 'online.dart';
 import 'platform.dart';
 import 'words.dart';
 
@@ -52,6 +53,10 @@ extension type Asset(Map<String, dynamic> j) {
   String get kind => j['kind'];
   int get duration => j['duration'];
   bool get hasAudio => j['has_audio'];
+
+  /// Begins again whenever it ends, as GIFs do.
+  bool get repeats => j['repeats'] == true;
+  String get credit => j['credit'] ?? '';
   double get aspect => (j['height'] as int) == 0
       ? 1
       : (j['width'] as int) / (j['height'] as int);
@@ -222,6 +227,13 @@ double curveArea(List<(double, double)> c, double x) {
   }
   return sum + math.max(0, x - 1) * c.last.$2;
 }
+
+/// The makers that the libraries ask to name, for what is in the film.
+List<String> creditsOf(Session s) => {
+  for (final t in s.tracks)
+    for (final c in t.clips)
+      if (s.assetOf(c)?.credit case final String x when x.isNotEmpty) x,
+}.toList();
 
 class Strip {
   Strip(this.image, this.tiles);
@@ -875,6 +887,13 @@ class Session extends ChangeNotifier {
   bool _addWhenReady = false;
   bool _keepSelection = false;
   int? _addAt;
+
+  /// Music and stickers from the internet, and what of them is already here.
+  Online online = Online();
+  final fetched = <Uri, String>{};
+
+  /// Whether it goes over the film at the playhead, as stickers do.
+  bool _over = false;
   String? _replace;
 
   /// Imports a file and puts it in the place of a clip's own.
@@ -890,10 +909,12 @@ class Session extends ChangeNotifier {
     bool addToTimeline = false,
     int? at,
     bool keepSelection = false,
+    bool over = false,
   }) {
     if (paths.isEmpty) return;
+    _over = over;
     _keepSelection = keepSelection;
-    _addWhenReady = addToTimeline || at != null;
+    _addWhenReady = addToTimeline || at != null || over;
     _addAt = at;
     _replace = null;
     run('import', {'paths': paths});
@@ -1404,14 +1425,15 @@ class Session extends ChangeNotifier {
       }, group);
 
   /// Starts or stops playing one sound by itself.
-  void tryOut({String? asset, String? sound, String? music}) {
-    final id = asset ?? sound ?? music;
+  void tryOut({String? asset, String? sound, String? music, String? file}) {
+    final id = asset ?? sound ?? music ?? file;
     if (trial.value == id) {
       run('stop_trial');
     } else if (run('try_out', {
           'asset': asset,
           'sound': sound,
           'music': music,
+          'file': file,
         }, true) !=
         null) {
       trial.value = id;
@@ -1615,8 +1637,19 @@ class Session extends ChangeNotifier {
           final was = _selected;
           edit('add_media', {
             'asset': a.id,
-            'at': a.kind == 'audio' ? _addAt ?? 0 : duration,
+            'at': _over
+                ? playhead.value
+                : a.kind == 'audio'
+                ? _addAt ?? 0
+                : duration,
+            'overlay': _over,
           });
+          if (_over && clip != null) {
+            edit('props', {
+              'clip': clip!.id,
+              'patch': {'scale': 0.5},
+            });
+          }
           if (_keepSelection && was != null && find(was) != null) {
             selected = was;
           }

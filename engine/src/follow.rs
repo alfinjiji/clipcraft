@@ -377,7 +377,7 @@ impl View {
         let (w, h) = (p.width as f32, p.height as f32);
         let (aw, ah) = (a.width.max(1) as f32, a.height.max(1) as f32);
         let fit = if props.fill { (w / aw).max(h / ah) } else { (w / aw).min(h / ah) } * props.scale / 2.0;
-        let steady = study::wants_steady(p, c).then(|| studies.steady(c, c.shown_time(t, p.frame(), a.duration))).flatten();
+        let steady = study::wants_steady(p, c).then(|| studies.steady(c, c.shown_time(t, p.frame(), a))).flatten();
         View { half: (aw * fit, ah * fit), aspect: aw / ah, look: steady.unwrap_or([1.0, 0.0, 0.0, 0.0]), canvas: (w, h), props }
     }
     fn centre(&self) -> (f32, f32) {
@@ -462,7 +462,7 @@ pub fn picture_scale(p: &Project, c: &Clip, at: Time, studies: &Studies) -> Opti
 pub fn keys(p: &Project, c: &Clip, at: Time, resize: bool, turn: bool, studies: &Studies, stop: &dyn Fn() -> bool, progress: &dyn Fn(f32)) -> Res<Vec<(&'static str, Vec<Key>)>> {
     let (v, a, spot) = beneath(p, c, at, studies).ok_or("put it over the thing to follow in a video first, and the playhead where both can be seen")?;
     let (from, to) = (c.start.max(v.start), c.end().min(v.end()));
-    let source = |t: Time| v.shown_time(t, p.frame(), a.duration);
+    let source = |t: Time| v.shown_time(t, p.frame(), a);
     let (s0, s1) = (source(from), source(to));
     let found = track(a, source(at), spot, (s0.min(s1), s0.max(s1)), stop, progress)?;
     let (Some(first), Some(end)) = (found.first(), found.last()) else { return Err("nothing could be followed there".into()) };
@@ -518,7 +518,7 @@ mod tests {
     #[test]
     fn places_go_into_the_picture_and_back() {
         let p = Project::new("t", 1080, 1920, 30);
-        let a = Asset { id: "a".into(), path: "".into(), name: "".into(), kind: AssetKind::Video, duration: FLICKS, width: 1600, height: 900, has_audio: false };
+        let a = Asset { id: "a".into(), path: "".into(), name: "".into(), kind: AssetKind::Video, duration: FLICKS, width: 1600, height: 900, has_audio: false, repeats: false, credit: String::new() };
         let content = Content::Media { asset: "a".into(), source_in: 0, speed: 1.0, curve: vec![], reversed: false, frozen: false };
         let mut c = crate::edit::clip(content, 0, FLICKS);
         c.props = Props { x: 0.1, y: -0.2, rotation: 25.0, scale: 1.7, flip_h: true, ..Default::default() };

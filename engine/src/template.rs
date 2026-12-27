@@ -52,7 +52,7 @@ pub fn fill(t: &Project, files: &[Asset], name: &str) -> Result<Project, String>
             if a.kind == AssetKind::Image {
                 (*speed, *reversed, *frozen) = (1.0, false, false);
                 curve.clear();
-            } else if !*frozen && before.source_offset(c.duration) > a.duration as f64 {
+            } else if !*frozen && before.source_offset(c.duration) > a.lasts() as f64 {
                 *speed = 1.0;
                 curve.clear();
                 c.duration = c.duration.min(a.duration.div_euclid(frame) * frame).max(frame);
@@ -105,7 +105,7 @@ impl Plan {
             duration: 0,
             width: 1600,
             height: 1600,
-            has_audio: false,
+            has_audio: false, repeats: false, credit: String::new(),
         });
         Content::Media { asset: id, source_in: 0, speed: 1.0, curve: vec![], reversed: false, frozen: false }
     }
@@ -268,7 +268,7 @@ mod tests {
     use super::*;
 
     fn file(kind: AssetKind, seconds: f64) -> Asset {
-        Asset { id: new_id(), path: "/x".into(), name: "x".into(), kind, duration: from_seconds(seconds), width: 640, height: 480, has_audio: true }
+        Asset { id: new_id(), path: "/x".into(), name: "x".into(), kind, duration: from_seconds(seconds), width: 640, height: 480, has_audio: true, repeats: false, credit: String::new() }
     }
 
     #[test]

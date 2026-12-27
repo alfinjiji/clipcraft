@@ -410,7 +410,7 @@ pub fn tidy(p: &mut Project) {
 fn source_length(p: &Project, c: &Clip) -> Option<Time> {
     match &c.content {
         Content::Media { asset, frozen: false, .. } => {
-            p.assets.get(asset).filter(|a| a.kind != AssetKind::Image).map(|a| a.duration)
+            p.assets.get(asset).filter(|a| a.kind != AssetKind::Image).map(Asset::lasts)
         }
         Content::Film { tracks, .. } => tracks.iter().flat_map(|t| &t.clips).map(Clip::end).max(),
         _ => None,
@@ -835,7 +835,7 @@ fn switch_take(p: &mut Project, ti: usize, ci: usize, take: usize) -> Result<Str
     if next.asset == *asset {
         return Ok(c.id.clone());
     }
-    let long = |id: &str| p.assets.get(id).map(|a| a.duration).ok_or("unknown media");
+    let long = |id: &str| p.assets.get(id).map(Asset::lasts).ok_or("unknown media");
     let (old, new) = (long(asset)?, long(&next.asset)?);
     // Where the old one begins and ends in its file, and what that is in the new file.
     let (from, to) = (c.source_time(c.start), c.source_time(c.end()));
@@ -862,7 +862,11 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
     match edit {
         Edit::AddMedia { asset, at, overlay } => {
             let a = p.assets.get(&asset).ok_or("import the file first")?.clone();
-            let d = if a.kind == AssetKind::Image { DEFAULT_STILL } else { a.duration };
+            let d = match a.kind {
+                AssetKind::Image => DEFAULT_STILL,
+                _ if a.repeats => a.duration.max(DEFAULT_STILL),
+                _ => a.duration,
+            };
             let d = floor_frame(p, d).max(p.frame());
             let content = Content::Media { asset, source_in: 0, speed: 1.0, curve: vec![], reversed: false, frozen: false };
             let main = !overlay && a.kind != AssetKind::Audio;
@@ -1452,7 +1456,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             if next == was {
                 return Ok(Some(clip));
             }
-            let length = p.assets.get(&next.asset).ok_or("unknown media")?.duration;
+            let length = p.assets.get(&next.asset).ok_or("unknown media")?.lasts();
             let by = next.shift - was.shift;
             let films = |t: Time| (0..length).contains(&(c.source_time(t) + by));
             if !films(at.clamp(c.start, c.end() - frame)) {
@@ -1554,7 +1558,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             if a.kind == AssetKind::Image {
                 (*speed, *reversed, *frozen) = (1.0, false, false);
                 curve.clear();
-            } else if !*frozen && needs > a.duration as f64 {
+            } else if !*frozen && needs > a.lasts() as f64 {
                 *speed = 1.0;
                 curve.clear();
                 c.duration = c.duration.min(a.duration.div_euclid(frame) * frame).max(frame);
@@ -1658,7 +1662,7 @@ mod tests {
         for (id, kind) in [("v", AssetKind::Video), ("a", AssetKind::Audio), ("i", AssetKind::Image)] {
             e.add_asset(Asset {
                 id: id.into(), path: id.into(), name: id.into(), kind,
-                duration: 10 * FLICKS, width: 640, height: 360, has_audio: kind != AssetKind::Image,
+                duration: 10 * FLICKS, width: 640, height: 360, has_audio: kind != AssetKind::Image, repeats: false, credit: String::new(),
             });
         }
         let c = go(&mut e, json!({"op":"add_media","asset":"v","at":0})).unwrap();
@@ -1722,6 +1726,30 @@ mod tests {
         for (t, up) in [(&was[1], true), (&was[2], false), (&was[0], true)] {
             assert!(go(&mut e, json!({"op":"move_track","track":t,"up":up})).is_err());
         }
+    }
+
+    #[test]
+    fn what_repeats_can_be_any_length() {
+        let (mut e, _) = editor();
+        let gif = Asset { id: "g".into(), duration: FLICKS, repeats: true, has_audio: false, ..e.project.assets["v"].clone() };
+        e.add_asset(gif.clone());
+        let c = go(&mut e, json!({"op":"add_media","asset":"g","at":0,"overlay":true})).unwrap();
+        go(&mut e, json!({"op":"trim","clip":c,"end":9 * FLICKS})).unwrap();
+        let x = e.project.clip(&c).unwrap();
+        assert_eq!(x.duration, 9 * FLICKS);
+        for (t, at) in [(0, 0), (FLICKS / 4, FLICKS / 4), (FLICKS, 0), (17 * FLICKS / 2, FLICKS / 2)] {
+            assert_eq!(x.shown_time(x.start + t, e.project.frame(), &gif), at);
+        }
+        go(&mut e, json!({"op":"reverse","clip":c})).unwrap();
+        let x = e.project.clip(&c).unwrap();
+        assert!((0..=9 * 30).all(|i| (0..FLICKS).contains(&x.shown_time(x.start + i * FLICKS / 30, e.project.frame(), &gif))));
+        go(&mut e, json!({"op":"speed","clip":c,"speed":4.0})).unwrap();
+        e.project.validate().unwrap();
+        // A file that does not repeat takes its place only for as long as it lasts.
+        go(&mut e, json!({"op":"speed","clip":c,"speed":1.0})).unwrap();
+        go(&mut e, json!({"op":"trim","clip":c,"end":30 * FLICKS})).unwrap();
+        go(&mut e, json!({"op":"replace","clip":c,"asset":"v"})).unwrap();
+        assert!(e.project.clip(&c).unwrap().duration <= 10 * FLICKS);
     }
 
     #[test]
@@ -2034,7 +2062,7 @@ mod tests {
     fn takes_play_at_the_same_moment_of_the_film() {
         let (mut e, _) = editor();
         for (id, length) in [("one", 6), ("two", 9), ("three", 3)] {
-            e.add_asset(Asset { id: id.into(), path: "".into(), name: id.into(), kind: AssetKind::Audio, duration: length * FLICKS, width: 0, height: 0, has_audio: true });
+            e.add_asset(Asset { id: id.into(), path: "".into(), name: id.into(), kind: AssetKind::Audio, duration: length * FLICKS, width: 0, height: 0, has_audio: true, repeats: false, credit: String::new() });
         }
         let c = go(&mut e, json!({"op":"add_media","asset":"one","at":10*FLICKS})).unwrap();
         assert!(go(&mut e, json!({"op":"take","clip":c,"take":0})).is_err());
@@ -2453,7 +2481,7 @@ mod tests {
         // Inside it becomes shorter, and so does the film; the next clip follows.
         e.enter(&film).unwrap();
         go(&mut e, json!({"op":"trim","clip":a,"end":6*s})).unwrap();
-        e.add_asset(Asset { id: "new".into(), path: "n".into(), name: "n".into(), kind: AssetKind::Image, duration: 0, width: 10, height: 10, has_audio: false });
+        e.add_asset(Asset { id: "new".into(), path: "n".into(), name: "n".into(), kind: AssetKind::Image, duration: 0, width: 10, height: 10, has_audio: false, repeats: false, credit: String::new() });
         assert_eq!(e.whole().clip(&b).unwrap().start, 6 * s);
         assert!(go(&mut e, json!({"op":"fps","fps":25})).is_err() && go(&mut e, json!({"op":"cover","at":0})).is_err());
         assert!(go(&mut e, json!({"op":"wrap","clips":[a, text]})).is_err(), "films inside films");

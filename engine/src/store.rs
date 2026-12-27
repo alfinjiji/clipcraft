@@ -382,7 +382,7 @@ mod tests {
         let id = new_id();
         let a = Asset {
             id: id.clone(), path: file.to_string_lossy().into(), name: "my clip.mp4".into(), kind: crate::model::AssetKind::Video,
-            duration: 100, width: 10, height: 10, has_audio: false,
+            duration: 100, width: 10, height: 10, has_audio: false, repeats: false, credit: String::new(),
         };
         p.assets.insert(id.clone(), a);
         let one = dir.join("Trip.clipcraft");

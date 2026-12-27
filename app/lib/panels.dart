@@ -9,16 +9,22 @@ import 'package:material_ui/material_ui.dart' hide Clip;
 
 import 'captions.dart';
 import 'platform.dart';
+import 'search.dart';
 import 'session.dart';
 import 'ui.dart';
 
 /// The files the user picked; says so if they could not be fetched.
 Future<List<String>> chooseMedia(
+  BuildContext context,
   Session s, {
   bool soundOnly = false,
   bool picturesOnly = false,
 }) async {
   try {
+    if (!soundOnly) {
+      final chosen = await chooseFromGallery(context, s);
+      if (chosen != null) return chosen;
+    }
     return await pickMedia(soundOnly: soundOnly, picturesOnly: picturesOnly);
   } on FileSystemException catch (e) {
     s.say(e.message);
@@ -347,11 +353,12 @@ class _MediaPanelState extends State<MediaPanel> {
     }
   }
 
-  Future<void> _import() async =>
-      widget.s.import(await chooseMedia(widget.s, soundOnly: widget.soundOnly));
+  Future<void> _import() async => widget.s.import(
+    await chooseMedia(context, widget.s, soundOnly: widget.soundOnly),
+  );
 
   Future<void> _relink(Asset a) async {
-    final paths = await chooseMedia(widget.s);
+    final paths = await chooseMedia(context, widget.s);
     if (paths.isEmpty) return;
     if (widget.s.run('relink', {'asset': a.id, 'path': paths.first}) != null) {
       widget.s.relinked(a.id);
@@ -371,7 +378,14 @@ class _MediaPanelState extends State<MediaPanel> {
           a.name.toLowerCase().contains(query.toLowerCase()),
     );
     if (widget.soundOnly && from != 'own') {
-      return column([_which(), from == 'music' ? _music() : _effects()]);
+      return column([
+        _which(),
+        switch (from) {
+          'songs' => SongSearch(widget.s),
+          'music' => _music(),
+          _ => _effects(),
+        },
+      ]);
     }
     return column([
       if (widget.soundOnly) _which(),
@@ -411,7 +425,7 @@ class _MediaPanelState extends State<MediaPanel> {
         Empty(
           widget.soundOnly
               ? 'Import music, voice or effects. Added sound starts at the playhead.'
-              : 'Import videos, photos and sound. Your files stay where they are and never leave this device.',
+              : 'Import videos, photos and sound. They never leave this device.',
         )
       else ...[
         if (all.length > 6)
@@ -443,7 +457,12 @@ class _MediaPanelState extends State<MediaPanel> {
   }
 
   Widget _which() => Seg(
-    const {'own': 'Yours', 'music': 'Music', 'effects': 'Effects'},
+    const {
+      'own': 'Yours',
+      'songs': 'Songs',
+      'music': 'Composed',
+      'effects': 'Effects',
+    },
     from,
     (v) => setState(() => from = v),
   );
@@ -1282,10 +1301,19 @@ class _StickerPanelState extends State<StickerPanel> {
   @override
   Widget build(BuildContext context) => column([
     Seg(
-      const {'shapes': 'Shapes', 'moving': 'Moving', 'emoji': 'Emoji'},
+      const {
+        'giphy': 'GIPHY',
+        'shapes': 'Shapes',
+        'moving': 'Moving',
+        'emoji': 'Emoji',
+      },
       kind,
       (v) => setState(() => kind = v),
     ),
+    if (kind == 'giphy') GifSearch(widget.s) else ..._own(),
+  ]);
+
+  List<Widget> _own() => [
     Pick(
       'Movement',
       (widget.s.options['loops'] as List).cast(),
@@ -1327,7 +1355,7 @@ class _StickerPanelState extends State<StickerPanel> {
             ),
           ),
       ]),
-  ]);
+  ];
 }
 
 /// Moves the cut before [c]; everything else stays where it is.
@@ -3249,17 +3277,20 @@ class Section extends StatelessWidget {
     dial(s, c, 'shade', 'Shadow', 0, 1, percent, 0),
   ];
 
-  Widget _replace() => Btn(
-    'Replace with another file',
-    icon: 'media',
-    onTap: () async {
-      final paths = await chooseMedia(
-        s,
-        soundOnly: isSound(s, c),
-        picturesOnly: !isSound(s, c),
-      );
-      if (paths.isNotEmpty) s.replace(c, paths.first);
-    },
+  Widget _replace() => Builder(
+    builder: (context) => Btn(
+      'Replace with another file',
+      icon: 'media',
+      onTap: () async {
+        final paths = await chooseMedia(
+          context,
+          s,
+          soundOnly: isSound(s, c),
+          picturesOnly: !isSound(s, c),
+        );
+        if (paths.isNotEmpty) s.replace(c, paths.first);
+      },
+    ),
   );
 
   /// A button for a search, which shows that one is running.
@@ -4350,6 +4381,7 @@ class ProjectPanel extends StatelessWidget {
     const Empty(
       'Fills the empty edges when a clip does not fit the frame. With “Keep only people” it softens what is behind them.',
     ),
+    Credits(s),
     ...previewSettings(s),
     ValueListenableBuilder(
       valueListenable: s.dim,
