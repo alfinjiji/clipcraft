@@ -1945,7 +1945,7 @@ void main() {
     for (final p in s.projects()) {
       s.run('delete_project', {'id': p['id']});
     }
-    for (final name in ['Trip: a/b', 'Trip a b', 'trip  a b']) {
+    for (final name in ['Trip: a/b', 'Beach', 'beach']) {
       s.create(name, 1920, 1080);
       if (name == 'Trip: a/b') await importClips(t);
       s.close();
