@@ -43,6 +43,14 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+        </activity>
+        <activity
+            android:name=".Receive"
+            android:exported="true"
+            android:taskAffinity=""
+            android:excludeFromRecents="true"
+            android:label="ClipCraft"
+            android:theme="@android:style/Theme.NoDisplay">
             <!-- What other apps share. The last kind is for project files, which have none of their own. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>

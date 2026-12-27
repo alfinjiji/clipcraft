@@ -19,7 +19,7 @@ Scope and status: `docs/flutter/PLAN.md`.
 - `app/linux/runner/preview.cc`, `app/android/app/src/main/cpp/preview.cpp`,
   `app/windows/runner/preview.cpp`, `app/macos/Runner/MainFlutterWindow.swift`: show engine
   frames as a Flutter texture. `screen.cc` (Wayland) and `ScreenRecorder.kt` record the screen.
-- `app/lib/keep.dart`: saving all projects, the problem report, coming back; `Folders.kt`, `Updates.kt`, `Problems.kt` do that on Android.
+- `app/lib/keep.dart`: saving all projects, the problem report, coming back; `Folders.kt`, `Updates.kt`, `Problems.kt` do that on Android. `Receive.kt` takes what other apps share.
 - `app/lib/update.dart`: the update button; `online.dart`: searching music, GIFs and stickers. Nothing else goes online.
 - `app/lib/search.dart`: the panels for that, and the sheet of gallery apps (`Galleries.kt`).
 - `engine/android.sh`, `windows.sh` (on Linux), `macos.sh` (on a Mac): build FFmpeg, as

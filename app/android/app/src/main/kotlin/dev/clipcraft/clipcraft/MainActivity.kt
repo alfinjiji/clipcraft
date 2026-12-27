@@ -53,16 +53,11 @@ class MainActivity : FlutterActivity() {
         if (arrived.isNotEmpty()) runner?.invokeMethod("arrived", null)
     }
 
-    /** Other apps can send anything: only what they offer as `content` is taken, never a path. */
+    /** What [Receive] passed on. Other apps can start this screen, too, so it is checked here again. */
     private fun receive(intent: Intent) {
-        @Suppress("DEPRECATION")
-        val all = when (intent.action) {
-            Intent.ACTION_VIEW -> listOf(intent.data)
-            Intent.ACTION_SEND -> listOf(runCatching { intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) }.getOrNull())
-            Intent.ACTION_SEND_MULTIPLE -> runCatching { intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) }.getOrNull().orEmpty()
-            else -> return
-        }
-        arrived = all.filterNotNull().filter { it.scheme == "content" }.take(100)
+        if (intent.action != TAKE) return
+        val all = intent.clipData ?: return
+        arrived = List(all.itemCount.coerceAtMost(100)) { all.getItemAt(it).uri }.filterNotNull().filter { it.scheme == "content" }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -578,17 +573,18 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private companion object {
-        const val FILMED = "filmed"
-        const val PICK = 71
-        const val READ = 72
-        const val FILM = 75
-        const val WRITE = 73
-        const val MICROPHONE = 74
-        const val SCREEN = 76
-        const val NOTES = 77
-        const val EXPORT_NOTES = 78
-        const val SONGS = 79
-        const val FOLDER = 80
+    companion object {
+        const val TAKE = "dev.clipcraft.TAKE"
+        private const val FILMED = "filmed"
+        private const val PICK = 71
+        private const val READ = 72
+        private const val FILM = 75
+        private const val WRITE = 73
+        private const val MICROPHONE = 74
+        private const val SCREEN = 76
+        private const val NOTES = 77
+        private const val EXPORT_NOTES = 78
+        private const val SONGS = 79
+        private const val FOLDER = 80
     }
 }
