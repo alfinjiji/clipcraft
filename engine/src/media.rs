@@ -176,7 +176,7 @@ pub(crate) fn probe_here(path: &str) -> Res<Asset> {
         duration: (ictx.duration().max(0) as i128 * FLICKS as i128 / 1_000_000) as Time,
         width: 0,
         height: 0,
-        has_audio: audio,
+        has_audio: audio, repeats: false, credit: String::new(),
     };
     if let Some(s) = video {
         let still = format.contains("_pipe") || format == "image2" || (s.frames() == 1 && !audio);
@@ -184,6 +184,7 @@ pub(crate) fn probe_here(path: &str) -> Res<Asset> {
         if !still && s.duration() > 0 {
             asset.duration = to_flicks(s.duration(), s.time_base());
         }
+        asset.repeats = !still && !audio && format == "gif";
         let sar = unsafe { (*(*s.as_ptr()).codecpar).sample_aspect_ratio };
         drop(ictx);
         // Decoding one frame proves the file is usable and reveals EXIF rotation.

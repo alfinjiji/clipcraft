@@ -232,7 +232,7 @@ mod tests {
     use super::*;
 
     fn file(id: u32, kind: AssetKind, length: f64) -> Asset {
-        Asset { id: format!("{id:032x}"), path: "x".into(), name: "x".into(), kind, duration: from_seconds(length), width: 1920, height: 1080, has_audio: true }
+        Asset { id: format!("{id:032x}"), path: "x".into(), name: "x".into(), kind, duration: from_seconds(length), width: 1920, height: 1080, has_audio: true, repeats: false, credit: String::new() }
     }
     fn moments(length: f64, good: impl Fn(f64) -> f32) -> Vec<Moment> {
         (0..(length * 2.0) as i64).map(|i| i as f64 / 2.0 + 0.25).map(|t| Moment { t: from_seconds(t), good: good(t), change: if (t - 10.25).abs() < 0.01 { 0.5 } else { 0.02 } }).collect()

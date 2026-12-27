@@ -675,11 +675,11 @@ impl Painter {
                 let a = &p.assets[asset];
                 let (aw, ah) = (a.width.max(1) as f32, a.height.max(1) as f32);
                 let fit = if props.fill { (w / aw).max(h / ah) } else { (w / aw).min(h / ah) };
-                let st = clip.shown_time(t, p.frame(), a.duration);
+                let st = clip.shown_time(t, p.frame(), a);
                 let ss = if *frozen {
                     0
                 } else {
-                    clip.shown_time(t + step, p.frame(), a.duration) - st
+                    clip.shown_time(t + step, p.frame(), a) - st
                 };
                 look.0 = aw / ah;
                 if !props.erase.is_empty() {
@@ -1057,7 +1057,7 @@ impl Painter {
                 let first = |c: &Clip, at: Time| match &c.content {
                     Content::Media { asset, .. } => {
                         let a = &p.assets[asset];
-                        Some((c.id.clone(), a, c.source_time(at).clamp(0, (a.duration - 1).max(0))))
+                        Some((c.id.clone(), a, c.shown_time(at, p.frame(), a)))
                     }
                     _ => None,
                 };

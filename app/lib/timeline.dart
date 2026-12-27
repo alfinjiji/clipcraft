@@ -927,10 +927,10 @@ class _LanesPainter extends CustomPainter {
       final mid = t._timeAt(math.min(x + w / 2, box.right));
       final i = strip.tiles == 1 || a.duration == 0
           ? 0
-          : (c.sourceTime(mid) * strip.tiles ~/ a.duration).clamp(
-              0,
-              strip.tiles - 1,
-            );
+          : ((a.repeats ? c.sourceTime(mid) % a.duration : c.sourceTime(mid)) *
+                    strip.tiles ~/
+                    a.duration)
+                .clamp(0, strip.tiles - 1);
       canvas.drawImageRect(
         strip.image,
         Rect.fromLTWH(i * tw, 0, tw, th),

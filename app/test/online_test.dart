@@ -1,0 +1,211 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:clipcraft/online.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+
+void main() {
+  late HttpServer server;
+  late Directory home;
+  late Online online;
+  late String at;
+  final asked = <Uri>[];
+
+  setUp(() async {
+    asked.clear();
+    home = Directory.systemTemp.createTempSync('clipcraft_online');
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    at = 'http://127.0.0.1:${server.port}';
+    online = Online(
+      openverse: at,
+      giphy: at,
+      jamendo: at,
+      trusts: (u) => u.host == '127.0.0.1',
+      home: () async => home.path,
+    );
+    server.listen((r) async {
+      asked.add(r.uri);
+      final to = r.response;
+      switch (r.uri.path) {
+        case '/v1/audio/':
+          to.write(
+            jsonEncode({
+              'page_count': 3,
+              'results': [
+                {
+                  'title': 'A\u202E\nsong/..',
+                  'creator': null,
+                  'url': '$at/song',
+                  'duration': 61000,
+                  'filetype': 'exe',
+                  'license': 'by-sa',
+                  'license_version': '3.0',
+                  'attribution': 'By me',
+                },
+                {'title': 'Elsewhere', 'url': 'https://evil.example/x'},
+                {'title': 'No address'},
+                'nonsense',
+              ],
+            }),
+          );
+        case '/v3.0/tracks/':
+          Map<String, Object?> song(String name, String terms, bool may) => {
+            'name': name,
+            'duration': 272,
+            'artist_name': 'fankel',
+            'license_ccurl': 'http://creativecommons.org/licenses/$terms/3.0/',
+            'audiodownload': '$at/file',
+            'audiodownload_allowed': may,
+            'shareurl': 'https://www.jamendo.com/track/1',
+          };
+          final good = r.uri.queryParameters['client_id'] == 'abcd1234';
+          to.write(
+            jsonEncode({
+              'headers': {'code': good ? 0 : 5},
+              'results': [
+                song('Good', 'by-nc', true),
+                song('Not to be changed', 'by-nc-nd', true),
+                song('Not to be downloaded', 'by', false),
+              ],
+            }),
+          );
+        case '/v1/stickers/search':
+          to.write(
+            jsonEncode({
+              'data': [
+                {
+                  'title': 'Cat',
+                  'images': {
+                    'fixed_width_small': {'url': '$at/s', 'size': '100'},
+                    'original': {'url': '$at/big', 'size': '99999999'},
+                    'downsized_medium': {'url': '$at/m', 'size': '1000'},
+                  },
+                },
+                {'title': 'Nothing in it', 'images': <String, dynamic>{}},
+                7,
+              ],
+            }),
+          );
+        case '/song':
+          to.redirect(Uri.parse('$at/file'));
+          return;
+        case '/away':
+          to.redirect(Uri.parse('https://evil.example/x'));
+          return;
+        case '/file':
+          to.add(List.filled(100000, 7));
+        case '/busy':
+          to.statusCode = 429;
+        case '/bad':
+          to.write('<html>');
+      }
+      await to.close();
+    });
+  });
+  tearDown(() async {
+    await server.close(force: true);
+    home.deleteSync(recursive: true);
+  });
+
+  Matcher says(String part) => throwsA(
+    isA<OnlineError>().having((e) => e.message, 'message', contains(part)),
+  );
+  Uri to(String path) => Uri.parse('$at$path');
+
+  test('songs are found, and only usable answers count', () async {
+    final (found, more) = await online.songs('calm & rain', 2);
+    final q = asked.single.queryParameters;
+    expect(
+      (q['q'], q['page'], q['license_type']),
+      ('calm & rain', '2', 'modification'),
+    );
+    expect(more, isTrue);
+    final x = found.single;
+    expect((x.title, x.by, x.kind), ('A song/..', '', 'mp3'));
+    expect((x.licence, x.credit), ('CC BY-SA 3.0', 'By me'));
+    expect(x.length, const Duration(seconds: 61));
+    final path = await online.fetch(
+      x.where,
+      name: x.title,
+      kind: x.kind,
+      credit: x.credit,
+    );
+    expect(p.basename(path!), 'A song.mp3');
+    expect(File(path).lengthSync(), 100000);
+    expect(p.dirname(p.dirname(path)), p.join(home.path, 'media'));
+    expect(
+      File(p.join(p.dirname(path), 'credit.txt')).readAsStringSync(),
+      'By me',
+    );
+  });
+
+  test('whoever has a key searches Jamendo', () async {
+    await online.setKey('jamendo', 'abcd1234');
+    final (found, more) = await online.songs('happy', 2);
+    final q = asked.single.queryParameters;
+    expect((q['search'], q['offset'], q['ccnd']), ('happy', '30', 'false'));
+    expect((found.single.title, more), ('Good', false));
+    expect(found.single.licence, 'CC BY-NC 3.0');
+    expect(
+      found.single.credit,
+      '"Good" by fankel, CC BY-NC 3.0, https://www.jamendo.com/track/1',
+    );
+    await online.setKey('jamendo', 'ffff0000');
+    await expectLater(online.songs('happy', 1), says('Is the key right'));
+  });
+
+  test('stickers are found, no larger than allowed', () async {
+    final x = (await online.gifs('cat', 'k', stickers: true)).single;
+    expect((x.title, '${x.small}', '${x.full}'), ('Cat', '$at/s', '$at/m'));
+    expect(asked.single.queryParameters['api_key'], 'k');
+  });
+
+  test('failures say what is wrong and leave nothing behind', () async {
+    Future<String?> get(String path, {bool Function()? wanted}) =>
+        online.fetch(to(path), name: 'x', kind: 'mp3', wanted: wanted);
+    await expectLater(get('/away'), says('unknown site'));
+    await expectLater(get('/busy'), says('Too many'));
+    await expectLater(get('/nothing-in-it'), says('unexpected'));
+    expect(await get('/file', wanted: () => false), isNull);
+    expect(Directory(p.join(home.path, 'media')).listSync(), isEmpty);
+    await expectLater(
+      online.bytes(to('/file'), most: 99999),
+      says('too large'),
+    );
+    online = Online(openverse: '$at/bad?', trusts: (_) => true);
+    await server.close(force: true);
+    await expectLater(online.bytes(to('/file')), says('Could not connect'));
+  });
+
+  test('only the libraries are trusted, and only safely', () {
+    final real = Online();
+    for (final (u, ok) in [
+      ('https://api.openverse.org/v1', true),
+      ('https://media1.giphy.com/a.gif', true),
+      ('https://prod-1.storage.jamendo.com/?t=1', true),
+      ('http://api.openverse.org/', false),
+      ('https://evilgiphy.com/', false),
+      ('https://giphy.com.evil.example/', false),
+      ('https://giphy.com:8443/', false),
+      ('https://me@giphy.com/', false),
+    ]) {
+      expect(real.trusts(Uri.parse(u)), ok, reason: u);
+    }
+  });
+
+  test('the key is kept, checked and forgotten', () async {
+    expect(await online.key('giphy'), isNull);
+    expect(await online.setKey('giphy', 'a&b=c'), isFalse);
+    expect(await online.setKey('giphy', ' abcdefgh12345678 '), isTrue);
+    expect(await online.key('giphy'), 'abcdefgh12345678');
+    await online.setKey('giphy', null);
+    expect(await online.key('giphy'), isNull);
+  });
+
+  test('titles become harmless names', () {
+    expect(Online.fileName('../../etc/passwd'), 'etc passwd');
+    expect(Online.fileName('...'), 'Untitled');
+    expect(Online.fileName('ക' * 200).runes.length, 60);
+  });
+}

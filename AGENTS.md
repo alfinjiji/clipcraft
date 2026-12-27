@@ -19,7 +19,8 @@ Scope and status: `docs/flutter/PLAN.md`.
 - `app/linux/runner/preview.cc`, `app/android/app/src/main/cpp/preview.cpp`,
   `app/windows/runner/preview.cpp`, `app/macos/Runner/MainFlutterWindow.swift`: show engine
   frames as a Flutter texture. `screen.cc` (Wayland) and `ScreenRecorder.kt` record the screen.
-- `app/lib/update.dart`: the update button of the desktop app, the only code that goes online.
+- `app/lib/update.dart`: the update button of the desktop app; `online.dart`: searching music, GIFs and stickers. Nothing else goes online.
+- `app/lib/search.dart`: the panels for that, and the sheet of gallery apps (`Galleries.kt`).
 - `engine/android.sh`, `windows.sh` (on Linux), `macos.sh` (on a Mac): build FFmpeg, as
   `ffmpeg.sh` says, and the engine. `.github/workflows/desktop.yml` tests and packs the last two.
 - `engine/models/`: the models; `fetch.sh` downloads those that are not in git.
@@ -38,7 +39,7 @@ Scope and status: `docs/flutter/PLAN.md`.
 - Kotlin called by name from C++ needs `@Keep`; release builds strip it otherwise.
 - Open media only through `VideoDecoder`, `probe` and `cache_audio`. What `clipcraft-reader` answers is as
   untrusted as the file; what it may do is in `reader::cage`, and grows only for a reason.
-- No network access but the update button's, and only when pressed. No control in the interface before it works.
+- No network access but `update.dart` and `online.dart`, and only when the person asks for it. Only to the sites listed there. No control in the interface before it works.
 - A new filter, effect, transition or shape goes in the list in `model.rs`, then the shader or
   raster code, then regenerate its picture with the `looks` example. Same for a new template.
 - Exports never use light copies. After changing dependencies run `engine/licences.py`.

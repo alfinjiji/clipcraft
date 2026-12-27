@@ -2014,6 +2014,39 @@ fn films_fill_shapes_and_wheels_and_keys_change_colours() {
 }
 
 #[test]
+fn gifs_repeat_and_downloads_name_their_makers() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "p", "width": 640, "height": 360, "fps": 30 }));
+    let folder = app.1.join("data").join("media").join("0123456789abcdef0123456789abcdef");
+    std::fs::create_dir_all(&folder).unwrap();
+    let gif = folder.join("Ball.gif");
+    // Half a second red, half a second blue, see-through on the left.
+    let made = Command::new("ffmpeg").args(["-v", "error", "-y", "-f", "lavfi", "-i", "color=red:s=64x36:d=0.5:r=10", "-f", "lavfi", "-i", "color=blue:s=64x36:d=0.5:r=10",
+        "-filter_complex", "[0][1]concat,format=rgba,geq=r='r(X,Y)':g='g(X,Y)':b='b(X,Y)':a='if(lt(X,32),0,255)',split[a][b];[a]palettegen=reserve_transparent=1[p];[b][p]paletteuse"]).arg(&gif).status().unwrap();
+    assert!(made.success());
+    std::fs::write(folder.join("credit.txt"), "\"Ball\" by Someone, CC BY 4.0\n").unwrap();
+    app.call(json!({ "cmd": "import", "paths": [gif] }));
+    let a = app.wait("imported", 1)[0]["asset"].clone();
+    let clip = app.edit(json!({ "asset": a, "at": 0, "overlay": true }), "add_media")["select"].clone();
+    let p = project(&app.call(json!({ "cmd": "state" })));
+    let asset = &p.assets[a.as_str().unwrap()];
+    assert!(asset.repeats && (asset.duration - FLICKS).abs() < FLICKS / 50, "{asset:?}");
+    assert_eq!(asset.credit, "\"Ball\" by Someone, CC BY 4.0");
+    assert!(p.clip(clip.as_str().unwrap()).unwrap().duration >= 3 * FLICKS);
+    let mut r = Renderer::new().unwrap();
+    let mut pool = FramePool::new((640, 360));
+    for (at, red) in [(0.2, true), (0.7, false), (1.2, true), (2.7, false), (0.3, true)] {
+        let (f, errors) = r.render(&p, (at * FLICKS as f64) as i64, (640, 360), &mut pool, 0).unwrap();
+        assert!(errors.is_empty(), "{errors:?}");
+        let (left, right) = (pixel(&f, 0.2, 0.5), pixel(&f, 0.8, 0.5));
+        assert!(close(left, [0; 3], 6) && (right[0] > 200) == red && (right[2] > 200) != red, "{at}: {left:?} {right:?}");
+    }
+    // A sound that is not in the project can be listened to; what is not a sound says so.
+    app.call(json!({ "cmd": "try_out", "file": gif }));
+    assert!(app.wait("notice", 1)[0]["error"].is_string());
+}
+
+#[test]
 fn a_colour_is_picked_from_the_picture_and_a_project_copied() {
     let app = App::new();
     let s = app.call(json!({ "cmd": "create", "name": "p", "width": 1280, "height": 720, "fps": 30 }));

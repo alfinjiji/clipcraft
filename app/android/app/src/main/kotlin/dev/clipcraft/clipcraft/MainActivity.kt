@@ -3,6 +3,7 @@ package dev.clipcraft.clipcraft
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -80,6 +81,18 @@ class MainActivity : FlutterActivity() {
                         // Whoever takes any kind of file takes only one.
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, "*/*" !in kinds)
                     }) { copyIn(it, result) }
+                    "galleries" -> answer(result) { Galleries.all(this) }
+                    "pick_from" -> {
+                        val (app, screen, action, kind) = (call.arguments as List<*>).map { it as String }
+                        choose(result, PICK, Galleries.ask(app, screen, action, kind)) { copyIn(it, result) }
+                    }
+                    "songs" -> songs(result)
+                    "take_song" -> {
+                        val uri = Uri.parse(call.arguments as String)
+                        // Only what the list of songs named, never a file of the app itself.
+                        if (uri.scheme != "content" || uri.authority != MediaStore.AUTHORITY) result.error("files", "That file could not be opened", null)
+                        else copyIn(listOf(uri), result)
+                    }
                     "film" -> film(result)
                     "screen_start" -> screen(call.arguments == true, result)
                     "screen_running" -> result.success(ScreenRecorder.running)
@@ -151,6 +164,30 @@ class MainActivity : FlutterActivity() {
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE)
     }
 
+    private var listing: MethodChannel.Result? = null
+
+    /** The songs on this phone, or null if the person does not allow that. */
+    private fun songs(result: MethodChannel.Result) {
+        val needed = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE
+        if (checkSelfPermission(needed) == PackageManager.PERMISSION_GRANTED) return answer(result) { songList() }
+        listing?.success(null)
+        listing = result
+        requestPermissions(arrayOf(needed), SONGS)
+    }
+
+    private fun songList(): List<List<Any>> {
+        val all = MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        val of = arrayOf(MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST, MediaStore.Audio.Media.DURATION)
+        val found = mutableListOf<List<Any>>()
+        contentResolver.query(all, of, "${MediaStore.Audio.Media.IS_MUSIC} != 0", null, "${MediaStore.Audio.Media.TITLE} COLLATE NOCASE")?.use {
+            while (it.moveToNext() && found.size < 20_000) {
+                val by = it.getString(2).orEmpty().takeIf { a -> a != MediaStore.UNKNOWN_STRING }.orEmpty()
+                found += listOf(ContentUris.withAppendedId(all, it.getLong(0)).toString(), it.getString(1).orEmpty(), by, it.getLong(3))
+            }
+        }
+        return found
+    }
+
     private var askedToTell = false
 
     /** Asks once whether an export may show how far it is. It goes on whatever the answer. */
@@ -166,6 +203,11 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (requestCode == NOTES) return askForScreen()
         if (requestCode == EXPORT_NOTES) return
+        if (requestCode == SONGS) {
+            val result = listing ?: return
+            listing = null
+            return if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) answer(result) { songList() } else result.success(null)
+        }
         if (requestCode != MICROPHONE) return super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         asking?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         asking = null
@@ -484,5 +526,6 @@ class MainActivity : FlutterActivity() {
         const val SCREEN = 76
         const val NOTES = 77
         const val EXPORT_NOTES = 78
+        const val SONGS = 79
     }
 }

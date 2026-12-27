@@ -1,8 +1,9 @@
 # ClipCraft
 
-A private, offline video editor for Android, Linux, Windows and Mac. No account, no uploads, no watermark:
+A private video editor for Android, Linux, Windows and Mac. No account, no uploads, no watermark:
 everything, including the speech and people recognition, runs on your own device. The app goes online
-only when you press **Check for updates**, and sends nothing about you.
+only when you search for music, GIFs or stickers, or press **Check for updates**. It sends the words you search for, never
+your films or anything about you.
 Flutter interface, Rust engine.
 
 **[Download the latest version](https://github.com/alfinjiji/clipcraft/releases/latest)**, then
@@ -47,10 +48,13 @@ Flutter interface, Rust engine.
 - **Text:** 21 styles, fonts, letter and line spacing, two-colour fills, glow, text on an arc, single words in another colour, text that types itself, comes word by word
   or lights up each word, letters that rise, fall or gather, stickers that move, colour emoji, captions written from speech, SRT and VTT files,
   other words for some in all captions at once, captions translated into 44 languages, reading aloud with the device's own voices.
-- **Music:** 8 tunes composed on the device to the length of your film, free to use anywhere.
+- **Music:** search for songs that are free to use and listen before adding them, or search the songs on your phone. The credits their
+  makers ask for are collected, ready to copy. Also 8 tunes composed on the device to the length of your film.
+- **GIFs and stickers:** search GIPHY for moving stickers and GIFs. They repeat for as long as you like, as do GIFs of your own.
 - **Sound:** only the voices or only the music of a song or film, voice-over with your text moving past to read out, several takes to choose from, clearer speech with one tap, 13 voice changers, music that lowers itself under speech, clips made
   equally loud, a loudness meter that warns of distortion, 27 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed, sound that
   moves between left and right, one track heard alone, listening before adding.
+- **Gallery:** on Android, choose each time which app to pick videos and photos from: the gallery, Google Photos, the phone's photo picker or files.
 - **Record:** on Android, film with the phone's own camera straight into a project. Record the screen,
   with a microphone if you like, on Android, Linux and Windows.
 - **Export:** MP4 in H.264 or HEVC, 720p to 4K, 24 to 60 frames a second, or in HDR (HLG, ten bits)
@@ -68,6 +72,17 @@ Flutter interface, Rust engine.
 
 Captions can be written from speech in Chinese, Dutch, English, French, German, Indonesian, Italian,
 Japanese, Korean, Polish, Portuguese, Russian, Spanish and Turkish. Names and numbers need a check.
+
+### Keys for music, GIFs and stickers
+
+GIPHY needs a free key, once: log in on [developers.giphy.com](https://developers.giphy.com), choose **Create an API Key**, then
+**API**, and paste the key in the app under **Stickers > GIPHY**. It allows about 100 searches an hour.
+
+Music works without a key, through Openverse, but only for about ten searches a day. With a free key you search Jamendo as often as
+you like: sign up on [devportal.jamendo.com](https://devportal.jamendo.com), add an application, and paste its **Client ID** under
+**Audio > Songs > Search more often**. It is for films you do not earn money with.
+
+Film and chart songs are in neither, as only their record companies may give them out. Keys stay on your device.
 
 ### More languages, and translating captions
 

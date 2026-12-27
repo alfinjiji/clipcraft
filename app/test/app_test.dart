@@ -1,5 +1,6 @@
 // Drives the real interface and the real engine together.
 // Build the engine first: cargo build --release --lib (in ../engine).
+import 'dart:async';
 import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 
@@ -7,8 +8,11 @@ import 'package:clipcraft/captions.dart';
 import 'package:clipcraft/engine.dart';
 import 'package:clipcraft/home.dart';
 import 'package:clipcraft/main.dart';
+import 'package:clipcraft/online.dart';
 import 'package:clipcraft/panels.dart';
+import 'package:clipcraft/platform.dart';
 import 'package:clipcraft/preview.dart';
+import 'package:clipcraft/search.dart';
 import 'package:clipcraft/session.dart';
 import 'package:clipcraft/timeline.dart';
 import 'package:clipcraft/ui.dart';
@@ -61,6 +65,67 @@ Future<void> importClips(WidgetTester t) async {
   await until(t, () => s.tracks.first.clips.length == 2);
 }
 
+/// Answers as the sites would, with files made here.
+class _Sites extends Online {
+  _Sites() : super(home: () async => '${dir.path}/data');
+  int searches = 0;
+
+  @override
+  Future<(List<Song>, bool)> songs(String words, int page) async {
+    searches++;
+    if (words == 'offline') throw const OnlineError('Could not connect.');
+    return (
+      [
+        Song(
+          title: 'Calm $page',
+          by: 'Someone',
+          length: const Duration(seconds: 65),
+          where: Uri.parse('https://jamendo.com/$page'),
+          licence: 'CC BY 4.0',
+          credit: '"Calm" by Someone, CC BY 4.0',
+        ),
+      ],
+      page == 1,
+    );
+  }
+
+  @override
+  Future<List<Gif>> gifs(
+    String words,
+    String key, {
+    required bool stickers,
+    int from = 0,
+  }) async => [
+    Gif(
+      'Ball',
+      Uri.parse('https://giphy.com/s'),
+      Uri.parse('https://giphy.com/f'),
+    ),
+  ];
+
+  @override
+  Future<Uint8List> bytes(Uri from, {int most = 0}) async =>
+      File('${dir.path}/ball.gif').readAsBytesSync();
+
+  @override
+  Future<String?> fetch(
+    Uri from, {
+    required String name,
+    required String kind,
+    String? credit,
+    void Function(double)? told,
+    bool Function()? wanted,
+  }) async {
+    final id = from.pathSegments.last.codeUnitAt(0).toRadixString(16);
+    final to = Directory('${dir.path}/data/media/${id.padLeft(32, '0')}')
+      ..createSync(recursive: true);
+    File('${to.path}/credit.txt').writeAsStringSync(credit!);
+    return File('${dir.path}/${kind == 'gif' ? 'ball.gif' : 'one.mp4'}')
+        .copySync('${to.path}/$name.${kind == 'gif' ? 'gif' : 'mp4'}')
+        .path;
+  }
+}
+
 class _NoUpdates extends Updater {
   int downloads = 0;
   @override
@@ -98,6 +163,11 @@ void main() {
       ]);
       expect(r.exitCode, 0, reason: '${r.stderr}');
     }
+    final r = Process.runSync('ffmpeg', [
+      '-v', 'error', '-f', 'lavfi', '-i', //
+      'testsrc=s=64x64:r=10:d=1', '${dir.path}/ball.gif',
+    ]);
+    expect(r.exitCode, 0, reason: '${r.stderr}');
     if (Platform.isWindows) {
       // The app has these beside its program, where Windows looks. The test program is
       // elsewhere, so they are loaded first, each after those it needs.
@@ -674,7 +744,7 @@ void main() {
     expect(main().first.props['filter'], 'noir');
 
     await tapOn(t, find.text('Audio'));
-    await tapOn(t, find.text('Music'));
+    await tapOn(t, find.text('Composed'));
     s.seek(0);
     await tapOn(t, tip('Add Neon'));
     await until(t, () => !s.composing.value);
@@ -1780,6 +1850,92 @@ void main() {
     await tapOn(t, find.text('Side by side'));
     expect(s.tracks.length, 2);
     expect(s.tracks[1].clips.single.start, s.tracks[0].clips.first.start);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: songs and stickers are searched and added', (t) async {
+    final sites = _Sites();
+    s.online = sites;
+    addTearDown(() => s.online = Online());
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    s.selected = null;
+    s.seek(0);
+    await pump(t);
+    await tapOn(t, find.text('Audio'));
+    await tapOn(t, find.text('Songs'));
+    expect(sites.searches, 0);
+    await t.enterText(find.byType(TextField).first, 'offline');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await pump(t);
+    await tapOn(t, tip('Search'));
+    expect(find.text('Could not connect.'), findsOneWidget);
+    await t.enterText(find.byType(TextField).first, 'calm');
+    await tapOn(t, tip('Search'));
+    expect(find.textContaining('Someone · 1:05 · CC BY 4.0'), findsOneWidget);
+    await tapOn(t, find.text('More'));
+    expect(find.text('Calm 2'), findsOneWidget);
+    expect(find.text('More'), findsNothing);
+    var before = s.clips.length;
+    await tapOn(t, tip('Add Calm 1'));
+    await until(t, () => s.clips.length > before);
+    expect(creditsOf(s), ['"Calm" by Someone, CC BY 4.0']);
+    await tapOn(t, tip('Done'));
+
+    s.selected = null;
+    await pump(t);
+    await t.runAsync(() => sites.setKey('giphy', null));
+    await tapOn(t, find.text('Stickers'));
+    await tapOn(t, find.text('GIPHY'));
+    await until(t, () => find.text('Save the key').evaluate().isNotEmpty);
+    await t.enterText(find.byType(TextField).first, 'no key!');
+    await tapOn(t, find.text('Save the key'));
+    expect(find.text('That does not look like a key.'), findsOneWidget);
+    await t.enterText(find.byType(TextField).first, 'abcdefgh12345678');
+    await tapOn(t, find.text('Save the key'));
+    await until(t, () => find.byType(MovingPicture).evaluate().isNotEmpty);
+    expect(find.text('Powered by GIPHY'), findsOneWidget);
+    before = s.clips.length;
+    await tapOn(t, find.byType(MovingPicture));
+    await until(t, () => s.clips.length > before);
+    final gif = s.clip!;
+    expect(s.assetOf(gif)!.repeats, isTrue);
+    expect((s.trackOf(gif).kind, gif.start), ('overlay', 0));
+    expect(gif.duration, greaterThanOrEqualTo(3 * flicks));
+    expect(gif.props['scale'], 0.5);
+    expect(creditsOf(s), hasLength(2));
+    await tapOn(t, tip('Done'));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: which gallery to choose from', (t) async {
+    await start(t, const Size(360, 740));
+    (Gallery?, String)? chosen;
+    Future<void> open() async {
+      final done = showModalBottomSheet<(Gallery?, String)>(
+        context: t.element(find.byType(Home)),
+        isScrollControlled: true,
+        builder: (_) => GallerySheet([
+          Gallery('', '', 'picker', '', Uint8List(0)),
+          Gallery('x.gallery', 'x.Pick', 'pick', 'Gallery', Uint8List(0)),
+        ]),
+      );
+      unawaited(done.then((v) => chosen = v));
+      await pump(t);
+      await pump(t);
+    }
+
+    await open();
+    await tapOn(t, find.text('Videos'));
+    await tapOn(t, find.text('Gallery'));
+    await pump(t);
+    expect((chosen!.$1!.app, chosen!.$2), ('x.gallery', 'video'));
+    await open();
+    expect(find.text('Photo picker of the phone'), findsOneWidget);
+    await tapOn(t, find.text('Files'));
+    await pump(t);
+    expect(chosen, (null, 'both'));
     expect(t.takeException(), isNull);
   });
 

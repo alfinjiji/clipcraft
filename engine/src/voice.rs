@@ -352,7 +352,7 @@ mod tests {
         let mut bank = Bank::default();
         let mut ids = vec![];
         for (id, len, at) in [("music", 12, 0), ("talk", 2, 4)] {
-            e.add_asset(Asset { id: id.into(), path: "".into(), name: id.into(), kind: AssetKind::Audio, duration: len * FLICKS, width: 0, height: 0, has_audio: true });
+            e.add_asset(Asset { id: id.into(), path: "".into(), name: id.into(), kind: AssetKind::Audio, duration: len * FLICKS, width: 0, height: 0, has_audio: true, repeats: false, credit: String::new() });
             bank.pcm.insert(id.into(), Arc::new(Pcm::made(tone(200.0, len as f32))));
             ids.push(e.apply(Edit::AddMedia { asset: id.into(), at: at * FLICKS, overlay: false }, "").unwrap().unwrap());
         }

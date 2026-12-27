@@ -112,6 +112,9 @@ fn span(a: &Asset, c: &Clip) -> (Time, Time) {
     }
     let (x, y) = (c.source_time(c.start), c.source_time(c.end()));
     let last = (a.duration - 1).max(0);
+    if a.repeats {
+        return (0, last);
+    }
     ((x.min(y) - AROUND).clamp(0, last), (x.max(y) + AROUND).clamp(0, last))
 }
 
@@ -303,7 +306,7 @@ impl Studies {
         (0..=c.duration / step)
             .filter_map(|i| {
                 let t = i * step;
-                let m = self.mask(&a.id, c.source_time(c.start + t).clamp(0, (a.duration - 1).max(0)))?;
+                let m = self.mask(&a.id, c.shown_time(c.start + t, p.frame(), a))?;
                 let (mut n, mut x, mut y) = (0u64, 0u64, 0u64);
                 for (i, v) in m.data.chunks_exact(4).enumerate().filter(|(_, v)| v[0] > 127) {
                     (n, x, y) = (n + v[0] as u64, x + (i % SIDE) as u64 * v[0] as u64, y + (i / SIDE) as u64 * v[0] as u64);

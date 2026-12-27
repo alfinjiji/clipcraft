@@ -190,6 +190,55 @@ List<String> _anyCase(List<String> x) => [
   ...x.map((e) => e.toUpperCase()),
 ];
 
+/// An app of the phone to choose videos and photos from.
+class Gallery {
+  const Gallery(this.app, this.screen, this.action, this.name, this.icon);
+  final String app, screen, action, name;
+  final Uint8List icon;
+
+  /// The chooser that is part of newer Androids.
+  bool get isSystem => action == 'picker';
+}
+
+/// The galleries of a phone. Elsewhere there are none, and files are chosen.
+Future<List<Gallery>> galleries() async => [
+  if (Platform.isAndroid)
+    for (final x in await _ask<List<Object?>>('galleries') ?? const [])
+      if (x case [
+        final String app,
+        final String screen,
+        final String action,
+        final String name,
+        final Uint8List icon,
+      ])
+        Gallery(app, screen, action, name, icon),
+];
+
+/// Lets the person choose in [g]. [kind] is `both`, `video` or `image`.
+Future<List<String>> pickFrom(Gallery g, String kind) =>
+    _copied('pick_from', [g.app, g.screen, g.action, kind]);
+
+/// The songs on a phone: where, title, artist and milliseconds. Null if that is not allowed.
+Future<List<(Uri, String, String, int)>?> phoneSongs() async {
+  final all = await _ask<List<Object?>>('songs');
+  return all == null
+      ? null
+      : [
+          for (final x in all)
+            if (x case [
+              final String at,
+              final String title,
+              final String by,
+              final int length,
+            ])
+              (Uri.parse(at), title, by, length),
+        ];
+}
+
+/// Copies a song of the phone into the app.
+Future<String?> takeSong(Uri from) async =>
+    (await _copied('take_song', '$from')).firstOrNull;
+
 /// Phones copy what is chosen into the app, because the original may be moved or deleted.
 Future<List<String>> pickMedia({
   bool soundOnly = false,
