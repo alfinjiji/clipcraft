@@ -72,8 +72,12 @@ else
   # Optimising across crates takes minutes and the tests do not need it.
   CARGO_PROFILE_RELEASE_LTO=off cargo test --release --locked --no-run --lib --test engine --target x86_64-pc-windows-gnu \
     --message-format=json | grep -o '"executable":"[^"]*"' | cut -d'"' -f4 | while read -r exe; do
-    case $exe in */engine-*) cp "$exe" "$to/journeys.exe" ;; *) cp "$exe" "$to/unit.exe" ;; esac
+    case $exe in # The reader is built and listed, too, at any place in the list.
+      */engine-*) cp "$exe" "$to/journeys.exe" ;;
+      */clipcraft_engine-*) cp "$exe" "$to/unit.exe" ;;
+    esac
   done
+  ls "$to"/{unit,journeys}.exe > /dev/null
 fi
 "$triple-strip" --strip-unneeded "$to"/*.dll
 ls -la "$to"
