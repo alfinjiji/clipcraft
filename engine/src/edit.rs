@@ -82,7 +82,8 @@ pub enum Edit {
     /// The moment that stands for the whole film; None leaves it to the app.
     Cover { #[serde(default)] at: Option<Time> },
     /// Takes these stretches of the timeline out of a clip and closes the gaps.
-    CutOut { clip: String, spans: Vec<(Time, Time)> },
+    /// `said` are the words in there, which then go from the captions, too.
+    CutOut { clip: String, spans: Vec<(Time, Time)>, #[serde(default)] said: Vec<Caption> },
     SplitMany { clip: String, times: Vec<Time> },
     /// Another file in the same place, with the same look.
     Replace { clip: String, asset: String },
@@ -588,6 +589,50 @@ fn follow_cuts(p: &mut Project, spans: &[(Time, Time)], end: Time, ripple: bool)
         }
         track.clips.retain(|c| c.duration > 0);
     }
+}
+
+/// Takes words that are cut out from the captions that are shown while they are said.
+fn unsay(p: &mut Project, spans: &[(Time, Time)], said: &[Caption]) {
+    for w in said {
+        let at = w.start.midpoint(w.end);
+        if !spans.iter().any(|s| (s.0..s.1).contains(&at)) {
+            continue;
+        }
+        for track in p.tracks.iter_mut().filter(|t| t.captions && !t.locked) {
+            track.clips.retain_mut(|c| {
+                if !(c.start..c.end()).contains(&at) {
+                    return true;
+                }
+                let part = (at - c.start) as f64 / c.duration as f64;
+                let Content::Text(s) = &mut c.content else { return true };
+                let Some(left) = without_word(&s.text, &w.text, part) else { return true };
+                s.text = left;
+                !s.text.is_empty()
+            });
+        }
+    }
+}
+
+/// `text` without `word`, if it is there: the one closest to `part` of the way through.
+fn without_word(text: &str, word: &str, part: f64) -> Option<String> {
+    let bare = |w: &str| w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let word = bare(word);
+    let all: Vec<&str> = text.split_whitespace().collect();
+    let away = |i: usize| ((i as f64 + 0.5) / all.len() as f64 - part).abs();
+    let i = (0..all.len())
+        .filter(|i| !word.is_empty() && bare(all[*i]) == word)
+        .min_by(|a, b| away(*a).total_cmp(&away(*b)))?;
+    let from = all[i].as_ptr() as usize - text.as_ptr() as usize;
+    let (before, after) = (&text[..from], &text[from + all[i].len()..]);
+    // One gap goes with the word, but no line break.
+    let before = if after.starts_with('\n') { before.trim_end_matches(' ') } else { before };
+    let mut rest = after.trim_start_matches(' ').to_string();
+    // A sentence still begins with a capital letter.
+    let begins = i == 0 || all[i - 1].ends_with(['.', '!', '?']);
+    if begins && all[i].starts_with(char::is_uppercase) && let Some(c) = rest.chars().next() {
+        rest = c.to_uppercase().chain(rest.chars().skip(1)).collect();
+    }
+    Some(format!("{before}{rest}").trim().to_string())
 }
 
 /// Gives the sound of a clip a clip of its own, and answers with that.
@@ -1443,13 +1488,13 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             }
             p.name = name.into();
         }
-        Edit::CutOut { clip, mut spans } => {
+        Edit::CutOut { clip, mut spans, said } => {
             let (ti, ci) = locate(p, &clip)?;
             let (start, end) = (p.tracks[ti].clips[ci].start, p.tracks[ti].clips[ci].end());
             spans.iter_mut().for_each(|s| *s = (p.snap(s.0.clamp(start, end)), p.snap(s.1.clamp(start, end))));
             spans.retain(|s| s.0 < s.1);
             spans.sort_unstable();
-            if spans.len() > 2_000 || spans.windows(2).any(|w| w[1].0 < w[0].1) {
+            if spans.len() > 2_000 || said.len() > 20_000 || spans.windows(2).any(|w| w[1].0 < w[0].1) {
                 return Err("those cuts overlap".into());
             }
             if spans.iter().map(|s| s.1 - s.0).sum::<Time>() >= end - start {
@@ -1471,6 +1516,7 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
                     c.start -= to - from;
                 }
             }
+            unsay(p, &spans, &said);
             follow_cuts(p, &spans, end, ti == 0);
             select = p.tracks[ti].clips.get(ci).map(|c| c.id.clone());
         }
@@ -1732,6 +1778,35 @@ mod tests {
         assert_eq!(track.clips.iter().map(|c| (c.start / s, c.end() / s)).collect::<Vec<_>>(), [(0, 2), (3, 5)]);
         assert!(e.undo());
         assert_eq!(e.project.tracks.iter().find(|t| t.captions).unwrap().clips.len(), 3);
+    }
+
+    #[test]
+    fn words_that_are_cut_out_leave_the_captions() {
+        let (mut e, a) = editor();
+        let s = FLICKS;
+        let items = json!([{"start":0,"end":4*s,"text":"Um, we go, um, home"}, {"start":4*s,"end":5*s,"text":"um"}, {"start":5*s,"end":8*s,"text":"hum um\nthere"}]);
+        go(&mut e, json!({"op":"add_captions","items":items})).unwrap();
+        // The last two are not in what is cut, or not in the captions.
+        let said = json!([{"start":0,"end":s/2,"text":" Um"}, {"start":4*s,"end":5*s,"text":"um"}, {"start":2*s,"end":3*s,"text":"um"}, {"start":0,"end":s/4,"text":"er"}]);
+        go(&mut e, json!({"op":"cut_out","clip":a,"spans":[[0,s/2],[4*s,4*s+s*3/4]],"said":said})).unwrap();
+        let texts = |e: &Editor| -> Vec<String> {
+            let track = e.project.tracks.iter().find(|t| t.captions).unwrap();
+            track.clips.iter().map(|c| if let Content::Text(t) = &c.content { t.text.clone() } else { String::new() }).collect()
+        };
+        assert_eq!(texts(&e), ["We go, um, home", "hum um\nthere"]);
+        assert!(e.undo());
+        assert_eq!(texts(&e).len(), 3);
+        for (text, part, left) in [
+            ("um a um", 0.9, Some("um a")),
+            ("so um\nthere", 0.4, Some("so\nthere")),
+            ("so\num there", 0.4, Some("so\nthere")),
+            ("Yes. Um, écoute", 0.5, Some("Yes. Écoute")),
+            ("umbrella", 0.5, None),
+            ("", 0.5, None),
+        ] {
+            assert_eq!(without_word(text, "Um", part).as_deref(), left, "{text}");
+        }
+        assert_eq!(without_word("a , b", "…", 0.5), None);
     }
 
     #[test]

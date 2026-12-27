@@ -1,6 +1,9 @@
 // All colours are gamma-encoded sRGB; layers are premultiplied.
 // In HDR, 1 is ordinary white and light goes up to about 2.06.
 const DEEP: bool = false; // render.rs turns this on
+// Turned on for pictures that nothing special is done to: phones take several times as long for a
+// shader that could do everything, even if it does not. `Painter` knows what is left out.
+const PLAIN: bool = false;
 
 // How far a colour is beyond white. Colours are changed without that and get it back after.
 fn beyond(c: vec3f) -> f32 {
@@ -142,14 +145,17 @@ fn fetch(uv_in: vec2f) -> vec4f {
   uv = select(uv, 1.0 - uv, u.flip.xy > vec2f(0.5));
   let q = (uv - 0.5) * vec2f(u.canvas.w, 1.0);
   let seen = vec2f(u.look.x * q.x - u.look.y * q.y + u.look.z, u.look.y * q.x + u.look.x * q.y + u.look.w);
-  uv = reshaped(seen) / vec2f(u.canvas.w, 1.0) + 0.5;
+  var meant = seen;
+  if (!PLAIN) { meant = reshaped(seen); }
+  uv = meant / vec2f(u.canvas.w, 1.0) + 0.5;
   var there = 1.0;
-  if (u.key.w > 0.5) { there = smoothstep(0.4, 0.75, person(uv)); }
+  if (!PLAIN && u.key.w > 0.5) { there = smoothstep(0.4, 0.75, person(uv)); }
   let upright = uv;
   let turns = i32(u.rot.z);
   if (turns == 1) { uv = vec2f(uv.y, 1.0 - uv.x); }
   if (turns == 2) { uv = 1.0 - uv; }
   if (turns == 3) { uv = vec2f(1.0 - uv.y, uv.x); }
+  if (PLAIN) { return textureSampleLevel(src, smp, uv, 0.0); }
   var s = moment(uv);
   if (u.behind[2].x > 0.0) { s = without(s, (upright - 0.5) * vec2f(u.canvas.w, 1.0)); }
   if (u.mixer[4].w > 0.5) { s = made_up(s, upright); }
@@ -268,6 +274,7 @@ fn look_at(fx: i32, i: i32, uv: vec2f, aspect: f32, a: f32, t: f32) -> vec2f {
 // `fetch` is large, and the compiler of Windows copies it to every place that calls it, which
 // once took it four times as long, for every preview and every export. So all effects share one call: where to look, then what to make of it.
 fn effect_sample(uv: vec2f) -> vec4f {
+  if (PLAIN) { return fetch(uv); }
   let fx = i32(u.flip.z);
   let a = u.flip.w;
   let t = u.canvas.z;
@@ -541,6 +548,7 @@ fn drawn(p: vec2f, size: f32) -> f32 {
 }
 
 fn mask_alpha(uv: vec2f) -> f32 {
+  if (PLAIN) { return 1.0; }
   let kind = i32(u.mask.x);
   if (kind == 0) { return 1.0; }
   let k = min(u.rect.z, u.rect.w);
@@ -586,8 +594,8 @@ fn mask_alpha(uv: vec2f) -> f32 {
   if (edge <= 0.0) { return vec4f(0.0); }
 
   var s = effect_sample(uv);
-  if (u.more.y > 0.0) { s = smoothed(uv, s); }
-  if (u.more.x > 0.0) {
+  if (!PLAIN && u.more.y > 0.0) { s = smoothed(uv, s); }
+  if (!PLAIN && u.more.x > 0.0) {
     // A fixed part of the picture, so preview and export agree.
     let e = vec2f(min(u.canvas.x, u.canvas.y) / 900.0) / (u.rect.zw * 2.0);
     var near = vec4f(0.0);
@@ -601,7 +609,7 @@ fn mask_alpha(uv: vec2f) -> f32 {
   let light = beyond(c);
   c /= light;
 
-  if (u.adj2.w >= 0.0) {
+  if (!PLAIN && u.adj2.w >= 0.0) {
     let cc = c - dot(c, LUMA);
     let kc = u.key.rgb - dot(u.key.rgb, LUMA);
     let r = u.adj2.w * 0.9;
@@ -610,7 +618,7 @@ fn mask_alpha(uv: vec2f) -> f32 {
     if (u.key.b > max(u.key.r, u.key.g)) { c.b = mix(c.b, min(c.b, max(c.r, c.g)), u.keying.y); }
   }
 
-  let fx = i32(u.flip.z);
+  let fx = select(i32(u.flip.z), 0, PLAIN);
   let amt = u.flip.w;
   let t = u.canvas.z;
   if (fx == 5) { c *= 1.0 - amt * 0.6 * step(0.5, fract(uv.y * 110.0 + t * 1.5)); }
@@ -618,7 +626,7 @@ fn mask_alpha(uv: vec2f) -> f32 {
   if (fx == 7) { c = mix(c, 1.0 - c, min(amt * 2.0, 1.0)); }
   if (fx == 11) { c = mix(c, vec3f(1.0), amt * step(0.82, fract(t * 2.0))); } // under 3 flashes a second
 
-  if (fx == 17) { // old film: brown, scratched and dusty
+  if (!PLAIN && fx == 17) { // old film: brown, scratched and dusty
     let n = floor(t * 12.0);
     let l = dot(c, LUMA);
     c = mix(c, vec3f(l) * vec3f(1.05, 0.93, 0.74) + 0.03, amt);
@@ -632,7 +640,7 @@ fn mask_alpha(uv: vec2f) -> f32 {
     let l = smoothstep(0.05, 0.95, dot(c, LUMA));
     c = mix(c, mix(vec3f(0.16, 0.05, 0.42), vec3f(1.0, 0.78, 0.36), l), amt);
   }
-  if (fx == 19) {
+  if (!PLAIN && fx == 19) {
     let size = mix(0.006, 0.022, amt);
     let q = (uv - 0.5) * vec2f(u.rect.z / u.rect.w, 1.0) / size;
     let r = vec2f(q.x + q.y, q.y - q.x) * 0.7071;
@@ -642,14 +650,14 @@ fn mask_alpha(uv: vec2f) -> f32 {
     c = mix(c, mix(min(c * 1.25 + 0.15, vec3f(1.0)), c * 0.3, ink), min(amt * 2.5, 1.0));
   }
 
-  if (fx == 22) { // light leak: warm light drifts in from the edges
+  if (!PLAIN && fx == 22) { // light leak: warm light drifts in from the edges
     let q = uv + vec2f(sin(t * 0.7) * 0.2, cos(t * 0.5) * 0.15);
     let one = exp(-dot(q - vec2f(0.0, 0.2), q - vec2f(0.0, 0.2)) * 4.0);
     let two = exp(-dot(q - vec2f(1.05, 0.9), q - vec2f(1.05, 0.9)) * 5.0) * (0.7 + 0.3 * sin(t * 1.3));
     let light = (vec3f(1.0, 0.42, 0.12) * one + vec3f(1.0, 0.25, 0.4) * two) * amt * 1.3;
     c = 1.0 - (1.0 - clamp(c, vec3f(0.0), vec3f(1.0))) * (1.0 - clamp(light, vec3f(0.0), vec3f(1.0)));
   }
-  if (fx == 24) { // snow
+  if (!PLAIN && fx == 24) { // snow
     let shape = vec2f(u.rect.z / u.rect.w, 1.0);
     for (var i = 1; i <= 4; i++) {
       let z = f32(i);
@@ -664,22 +672,24 @@ fn mask_alpha(uv: vec2f) -> f32 {
     }
   }
 
-  if (fx > 29) { c = lit(fx, uv, clamp(c, vec3f(0.0), vec3f(1.0)), amt, t); }
+  if (!PLAIN && fx > 29) { c = lit(fx, uv, clamp(c, vec3f(0.0), vec3f(1.0)), amt, t); }
 
-  c = mix(c, clamp(filtered(c, i32(u.adj2.y)), vec3f(0.0), vec3f(1.0)), u.adj2.z);
+  var tinted = c;
+  if (!PLAIN) { tinted = filtered(c, i32(u.adj2.y)); }
+  c = mix(c, clamp(tinted, vec3f(0.0), vec3f(1.0)), u.adj2.z);
   c += u.adj0.x * 0.5;
   c = (c - 0.5) * (1.0 + u.adj0.y * select(0.8, 1.2, u.adj0.y > 0.0)) + 0.5;
   let l = clamp(dot(c, LUMA), 0.0, 1.0);
   c += u.adj1.y * 0.35 * l * l + u.adj1.z * 0.35 * (1.0 - l) * (1.0 - l);
   c = saturate_by(c, 1.0 + u.adj0.z * select(1.0, 1.5, u.adj0.z > 0.0));
-  if (u.more.w > 0.5) { c = curved(c); }
-  if (u.wheels[0].w > 0.5) {
+  if (!PLAIN && u.more.w > 0.5) { c = curved(c); }
+  if (!PLAIN && u.wheels[0].w > 0.5) {
     let v = clamp(dot(c, LUMA), 0.0, 1.0);
     c += u.wheels[0].rgb * (1.0 - v) * (1.0 - v) + u.wheels[1].rgb * 2.0 * v * (1.0 - v) + u.wheels[2].rgb * v * v;
   }
-  if (u.more.z > 0.5) { c = mixed(c); }
+  if (!PLAIN && u.more.z > 0.5) { c = mixed(c); }
   c += vec3f(0.12, 0.0, -0.12) * u.adj0.w + vec3f(0.06, -0.10, 0.06) * u.adj1.x;
-  if (u.mixer[0].w > 0.0) { c = mix(c, looked(c), u.mixer[0].w); }
+  if (!PLAIN && u.mixer[0].w > 0.0) { c = mix(c, looked(c), u.mixer[0].w); }
   c *= 1.0 - u.adj1.w * smoothstep(0.35, 1.0, length((uv - 0.5) * 1.3));
   c += (hash(floor(in.uv * u.canvas.xy) + fract(t * 7.13) * 911.0) - 0.5) * u.adj2.x * 0.4;
 
@@ -999,9 +1009,9 @@ fn blend(b0: vec3f, s: vec3f) -> vec3f {
   let film = textureSampleLevel(base, smp, in.uv, 0.0);
   let under = film.rgb / max(film.a, 0.0001);
   var top = vec4f(0.0);
-  if (m.a.x < -0.5) { top = textureSampleLevel(src, smp, in.uv, 0.0); } else { top = transition(in.uv); }
+  if (PLAIN || m.a.x < -0.5) { top = textureSampleLevel(src, smp, in.uv, 0.0); } else { top = transition(in.uv); }
   let full = top.a + film.a * (1.0 - top.a);
-  if (i32(m.a.z) == 0) { return vec4f(top.rgb + film.rgb * (1.0 - top.a), full); }
+  if (PLAIN || i32(m.a.z) == 0) { return vec4f(top.rgb + film.rgb * (1.0 - top.a), full); }
   if (i32(m.a.z) == 14) { return film * top.a; }
   if (i32(m.a.z) == 15) { return film * (1.0 - top.a); }
   let s = top.rgb / max(top.a, 0.0001);

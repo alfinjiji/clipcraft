@@ -272,6 +272,126 @@ void main() {
     expect(s.clip!.propAt('scale', flicks ~/ 2), closeTo(1.5, 0.01));
   });
 
+  testWidgets('phone: Back undoes one step at a time', (t) async {
+    await start(t, const Size(411, 890));
+    s.create('Steps', 1920, 1080);
+    await pump(t);
+    await importClips(t);
+    Future<void> back() async {
+      await t.binding.handlePopRoute();
+      await pump(t);
+    }
+
+    await tapOn(t, tip('Full screen'));
+    expect(tip('Leave full screen'), findsOneWidget);
+    await back();
+    expect(tip('Leave full screen'), findsNothing);
+    s.selected = s.tracks.first.clips.first.id;
+    await pump(t);
+    await tapOn(t, find.text('Speed'));
+    expect(find.text('Steady'), findsOneWidget);
+    await back();
+    expect(find.text('Steady'), findsNothing);
+    expect(s.selected, isNotNull);
+    await back();
+    expect(s.selected, isNull);
+    expect(s.isOpen, isTrue);
+    await back();
+    expect(s.isOpen, isFalse);
+  });
+
+  testWidgets('phone: tracks can be hidden, silenced and locked', (t) async {
+    await start(t, const Size(411, 890));
+    s.create('Rows', 1920, 1080);
+    await pump(t);
+    await importClips(t);
+    s.edit('add_text', {'at': 0});
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Tracks'));
+    await tapOn(t, tip('Mute track'));
+    expect(s.tracks.first.muted, isTrue);
+    await tapOn(t, tip('Lock track'));
+    expect(s.tracks.last.locked, isTrue);
+    await tapOn(t, tip('Undo lock track'));
+    expect(s.tracks.last.locked, isFalse);
+  });
+
+  testWidgets('the timeline goes where the playhead jumps', (t) async {
+    await start(t, const Size(1440, 900));
+    s.create('Far', 1920, 1080);
+    await pump(t);
+    await importClips(t);
+    final view = t.widget<Timeline>(find.byType(Timeline)).view;
+    view.update(() => view.perSecond = 900);
+    s.seek(s.duration);
+    await pump(t);
+    expect(view.x, greaterThan(900));
+    await tapOn(t, tip('Full screen'));
+    await tapOn(t, tip('To the start'));
+    await tapOn(t, tip('Leave full screen'));
+    await pump(t);
+    expect(view.x, 0);
+  });
+
+  testWidgets('a new track scrolls into view', (t) async {
+    await start(t, const Size(411, 890));
+    s.create('Many', 1920, 1080);
+    await pump(t);
+    await importClips(t);
+    final view = t.widget<Timeline>(find.byType(Timeline)).view;
+    for (var i = 0; i < 6; i++) {
+      s.edit('add_text', {'at': 0});
+      await pump(t);
+    }
+    // The newest texts are on top, the clip of the film below all of them.
+    expect(view.y, 0);
+    final film = s.tracks.firstWhere((t) => t.kind == 'main').clips.first;
+    s.selected = film.id;
+    await pump(t);
+    expect(view.y, greaterThan(0));
+    // Also when it was selected while a sheet covered the timeline.
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Captions'));
+    s.edit('add_text', {'at': 0});
+    await pump(t);
+    await tapOn(t, tip('Done'));
+    await pump(t);
+    expect(t.widget<Timeline>(find.byType(Timeline)).view.y, 0);
+  });
+
+  testWidgets('the list of captions is not one of titles', (t) async {
+    await start(t, const Size(411, 890));
+    s.create('Titles', 1920, 1080);
+    await pump(t);
+    s.edit('add_text', {'at': 0});
+    s.edit('add_captions', {
+      'items': [
+        {'start': flicks, 'end': 2 * flicks, 'text': 'Hello there'},
+      ],
+    });
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Captions'));
+    expect(find.text('Hello there'), findsOneWidget);
+    expect(find.text('Your text'), findsNothing);
+  });
+
+  testWidgets('choices go on in another row instead of being cut off', (
+    t,
+  ) async {
+    await start(t, const Size(411, 890));
+    s.create('Formats', 1920, 1080);
+    await pump(t);
+    await importClips(t);
+    await tapOn(t, find.text('Export'));
+    final long = t.getRect(find.text('Sound without loss'));
+    expect(long.top, greaterThan(t.getRect(find.text('HEVC')).bottom));
+    expect(long.width, greaterThan(90));
+    await tapOn(t, tip('Close'));
+  });
+
   testWidgets('phone: speed curve, clean sound and beats from the sheets', (
     t,
   ) async {
@@ -835,11 +955,11 @@ void main() {
     if ((s.options['more_speech'] as List).contains('ml')) {
       spoken.value = 'ml';
       await pump(t);
-      expect(find.text('Add clipcraft-captions-ml.bin'), findsOne);
+      expect(find.textContaining('clipcraft-captions-ml.bin'), findsOne);
       s.addLanguage('${dir.path}/one.mp4');
       await until(t, () => !s.adding.value);
       expect(s.adding.value, isFalse);
-      expect(find.text('Add clipcraft-captions-ml.bin'), findsOne);
+      expect(find.textContaining('clipcraft-captions-ml.bin'), findsOne);
       spoken.value = '';
       await pump(t);
       expect(find.textContaining('Write captions'), findsOne);
@@ -886,7 +1006,7 @@ void main() {
     });
     await pump(t);
     expect(find.text('Translate'), findsOne);
-    expect(find.text('Add clipcraft-translation.bin'), findsOne);
+    expect(find.textContaining('clipcraft-translation.bin'), findsOne);
     expect(find.text('Translate these captions'), findsNothing);
 
     s.selected = null;

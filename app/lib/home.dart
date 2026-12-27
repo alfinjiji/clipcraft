@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
 import 'export.dart';
 import 'keys.dart';
 import 'panels.dart';
+import 'platform.dart' show touch;
 import 'session.dart';
 import 'ui.dart';
 import 'update.dart';
@@ -216,6 +218,10 @@ class _HomeState extends State<Home> {
                             height: phone ? 200 : 230,
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
+                              // On a phone they come in from its edge.
+                              clipBehavior: phone
+                                  ? ui.Clip.none
+                                  : ui.Clip.hardEdge,
                               itemCount: templates.length,
                               separatorBuilder: (_, _) =>
                                   const SizedBox(width: 12),
@@ -316,61 +322,50 @@ class _HomeState extends State<Home> {
           ],
         ),
         const SizedBox(height: 16),
-        Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 180),
-              child: Btn(
-                'Choose files',
-                icon: 'folder',
-                primary: true,
-                height: 44,
-                onTap: _create,
-              ),
+        _choices(phone, [
+          _least(
+            180,
+            phone,
+            Btn(
+              'Choose files',
+              icon: 'folder',
+              primary: true,
+              height: 44,
+              onTap: _create,
             ),
-            ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 140),
-              child: Btn(
-                'Start empty',
-                height: 44,
-                onTap: () => _create(pick: false),
-              ),
-            ),
-            ListenableBuilder(
-              listenable: Listenable.merge([
-                widget.s.packing,
-                widget.s.drafting,
-              ]),
-              builder: (_, _) {
-                final busy = widget.s.packing.value;
-                final own = widget.s.drafting.value;
-                return ConstrainedBox(
-                  constraints: const BoxConstraints(minWidth: 220),
-                  child: Btn(
-                    own
-                        ? 'Cutting… ${percent(busy ?? 0)}. Stop'
-                        : 'Make a first cut for me',
-                    icon: own ? 'x' : 'effect',
-                    height: 44,
-                    onTap: own
-                        ? () => widget.s.run('stop_packing')
-                        : busy != null
-                        ? null
-                        : _draft,
-                  ),
-                );
-              },
-            ),
-            ListenableBuilder(
-              listenable: Listenable.merge([
-                widget.s.packing,
-                widget.s.drafting,
-              ]),
-              builder: (_, _) => ConstrainedBox(
-                constraints: const BoxConstraints(minWidth: 220),
-                child: switch (widget.s.packing.value) {
+          ),
+          _least(
+            140,
+            phone,
+            Btn('Start empty', height: 44, onTap: () => _create(pick: false)),
+          ),
+          ListenableBuilder(
+            listenable: Listenable.merge([widget.s.packing, widget.s.drafting]),
+            builder: (_, _) {
+              final busy = widget.s.packing.value;
+              final own = widget.s.drafting.value;
+              return _least(
+                220,
+                phone,
+                Btn(
+                  own
+                      ? 'Cutting… ${percent(busy ?? 0)}. Stop'
+                      : 'Make a first cut for me',
+                  icon: own ? 'x' : 'effect',
+                  height: 44,
+                  onTap: own
+                      ? () => widget.s.run('stop_packing')
+                      : busy != null
+                      ? null
+                      : _draft,
+                ),
+              );
+            },
+          ),
+          ListenableBuilder(
+            listenable: Listenable.merge([widget.s.packing, widget.s.drafting]),
+            builder: (_, _) =>
+                _least(220, phone, switch (widget.s.packing.value) {
                   final double done when !widget.s.drafting.value => Btn(
                     'Opening… ${percent(done)}. Stop',
                     icon: 'x',
@@ -379,18 +374,32 @@ class _HomeState extends State<Home> {
                   ),
                   final busy => Btn(
                     'Open a project file',
-                    icon: 'down',
+                    icon: 'open',
                     height: 44,
                     onTap: busy == null ? widget.s.unpack : null,
                   ),
-                },
-              ),
-            ),
-          ],
-        ),
+                }),
+          ),
+        ]),
       ],
     ),
   );
+
+  /// One below the other over the whole width of a phone, elsewhere side by side.
+  static Widget _choices(bool phone, List<Widget> all) => phone
+      ? Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 10,
+          children: all,
+        )
+      : Wrap(spacing: 10, runSpacing: 10, children: all);
+
+  static Widget _least(double width, bool phone, Widget child) => phone
+      ? child
+      : ConstrainedBox(
+          constraints: BoxConstraints(minWidth: width),
+          child: child,
+        );
 
   Widget _ratio(String name, (int, int) size) {
     final on = name == ratio;
@@ -496,7 +505,13 @@ class _HomeState extends State<Home> {
           color: C.ink.withValues(alpha: 0.7),
           borderRadius: BorderRadius.circular(8),
         ),
-        child: IconBtn(icon, label, size: 32, iconSize: 16, onTap: onTap),
+        child: IconBtn(
+          icon,
+          label,
+          size: touch ? 40 : 32,
+          iconSize: 16,
+          onTap: onTap,
+        ),
       );
 
   Widget _project(Map<String, dynamic> p) {
@@ -725,9 +740,7 @@ class _SettingsState extends State<Settings> {
           ...previewSettings(widget.s),
           const Label('Storage'),
           Text(
-            tr(
-              'Media copied into ClipCraft: ${_size(used['media'])}\nPreviews and light copies: ${_size(used['cache'])}',
-            ),
+            '${tr('Media copied into ClipCraft: ${_size(used['media'])}')}\n${tr('Previews and light copies: ${_size(used['cache'])}')}',
             style: const TextStyle(fontSize: 13, height: 1.6),
           ),
           Btn(

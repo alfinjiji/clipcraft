@@ -6,6 +6,7 @@ use crate::media::{FramePool, RATE, SAMPLE, Sounds};
 use crate::model::*;
 use crate::study::Studies;
 use crate::render::{Frame, Renderer, fit_size};
+use crate::strain;
 use ffmpeg_next as ff;
 use ff::ffi;
 use serde::Deserialize;
@@ -272,6 +273,9 @@ fn sound_only(p: &Project, sounds: &Sounds, s: &Settings, progress: &Progress, t
     Ok("aac".into())
 }
 
+/// How many pictures may be on their way out of the graphics memory while others are painted.
+const AHEAD: usize = 2;
+
 fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progress: &Arc<Progress>, tmp: &Path) -> Res<String> {
     match s.codec.as_str() {
         "picture" => return picture(p, studies, s, tmp),
@@ -303,23 +307,38 @@ fn run(p: &Arc<Project>, sounds: &Sounds, studies: &Studies, s: &Settings, progr
         })
         .map_err(err("cannot start the encoder"))?;
     let mut failure = None;
-    for i in 0..frames {
+    // The graphics chip finishes one picture while the next is decoded and painted.
+    let mut leaving = std::collections::VecDeque::new();
+    for i in 0..=frames {
         if progress.cancel.load(SeqCst) {
             failure = Some(CANCELLED.to_string());
             break;
         }
-        match renderer.render(p, from + i * step, size, &mut pool, step) {
-            // A skipped layer would silently change the film, so any error is fatal here.
-            Ok((_, e)) if !e.is_empty() => failure = Some(e[0].clone()),
-            Ok((f, _)) => {
+        let mut one = || -> Res<bool> {
+            if i < frames {
+                let errors = renderer.paint(p, from + i * step, size, &mut pool, step)?;
+                // A skipped layer would silently change the film, so any error is fatal here.
+                if let Some(e) = errors.into_iter().next() {
+                    return Err(e);
+                }
+                leaving.push_back(renderer.send_out()?);
+            }
+            let ahead = if i < frames && strain::memory() < 2 { AHEAD } else { 0 };
+            while leaving.len() > ahead {
+                let f = renderer.receive(leaving.pop_front().unwrap())?;
                 if tx.send(f).is_err() {
-                    break;
+                    return Ok(false);
                 }
             }
-            Err(e) => failure = Some(e),
-        }
-        if failure.is_some() {
-            break;
+            Ok(true)
+        };
+        match one() {
+            Ok(true) => {}
+            Ok(false) => break,
+            Err(e) => {
+                failure = Some(e);
+                break;
+            }
         }
     }
     drop(tx);

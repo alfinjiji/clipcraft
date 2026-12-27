@@ -21,7 +21,13 @@ unsafe fn text<'a>(p: *const c_char) -> &'a str {
 /// Both arguments must be valid NUL-terminated strings.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn cc_init(data: *const c_char, cache: *const c_char) -> *mut c_char {
-    if ENGINE.get().is_some() {
+    if let Some(e) = ENGINE.get() {
+        // Phones may end the interface and start another one in the same process. Nobody waits
+        // any more for what the one before had asked for.
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            e.quit();
+            e.call(r#"{"cmd":"close"}"#);
+        }));
         return std::ptr::null_mut();
     }
     let (d, c) = unsafe { (text(data), text(cache)) };

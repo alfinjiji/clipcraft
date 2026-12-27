@@ -16,6 +16,16 @@ const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// For HDR: more than 1 is brighter than white.
 const DEEP: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
+/// A picture on its way out of the graphics memory.
+pub struct Leaving {
+    buf: wgpu::Buffer,
+    /// Bytes from one line to the next.
+    row: u32,
+    size: (u32, u32),
+    work: Option<wgpu::SubmissionIndex>,
+    rx: std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>,
+}
+
 pub struct Frame {
     pub width: u32,
     pub height: u32,
@@ -64,6 +74,17 @@ struct LayerUniform {
     rows: [[f32; 4]; 2],
     wheels: [[f32; 4]; 3],
     keying: [f32; 4],
+}
+
+impl LayerUniform {
+    /// Whether nothing is asked for that the shader leaves out when `PLAIN`.
+    fn is_plain(&self) -> bool {
+        let effect = self.flip[2] != 0.0 || self.adj2[1] != 0.0 || self.adj2[3] >= 0.0 || self.mask[0] != 0.0;
+        let people = self.key[3] != 0.0 || self.behind[2][0] > 0.0 || self.rows[0][3] > 0.5 || bytemuck::cast_slice::<_, f32>(&self.bands).iter().any(|v| *v != 0.0);
+        // Strength of a look, warps, the way to the next frame and make-up.
+        let more = self.more.iter().any(|v| *v != 0.0) || [0, 1, 2, 4].iter().any(|i| self.mixer[*i][3] != 0.0);
+        !(effect || people || more || self.wheels[0][3] > 0.5)
+    }
 }
 
 /// What one track shows at an instant.
@@ -313,6 +334,11 @@ pub struct Painter {
     layout4: wgpu::BindGroupLayout,
     layout_layer: wgpu::BindGroupLayout,
     layer: wgpu::RenderPipeline,
+    /// `layer` and `comp` for pictures that nothing special is done to: the same, but much quicker
+    /// on phones.
+    plain: [wgpu::RenderPipeline; 2],
+    /// Never uses those. Only for tests, which compare the two.
+    pub thorough: bool,
     /// Everything but the people, to be blurred.
     behind: wgpu::RenderPipeline,
     blur: wgpu::RenderPipeline,
@@ -332,7 +358,8 @@ pub struct Painter {
     inner: Vec<wgpu::TextureView>,
     /// What is blurred behind people, and room to do it in; made when wanted.
     soft: Vec<wgpu::TextureView>,
-    out: Option<(wgpu::Buffer, u32)>,
+    /// Room for finished pictures on their way out, used again and again.
+    spare: Vec<wgpu::Buffer>,
     output: Vec<wgpu::Texture>,
     size: (u32, u32),
     tick: u64,
@@ -413,7 +440,10 @@ struct Opened {
 }
 
 fn open(backends: wgpu::Backends) -> Res<Opened> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, ..wgpu::InstanceDescriptor::new_without_display_handle() });
+    // Without names for things, which only debug builds have: while one renderer gives them and
+    // another looks for graphics cards, some versions of Linux' Vulkan loader crash.
+    let flags = wgpu::InstanceFlags::default().difference(wgpu::InstanceFlags::DEBUG);
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor { backends, flags, ..wgpu::InstanceDescriptor::new_without_display_handle() });
     let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         ..Default::default()
@@ -453,10 +483,13 @@ impl Renderer {
         let Opened { instance, adapter, device, queue, max_side } = open(wgpu::Backends::all())
             .or_else(|e| if cfg!(target_os = "android") { open(wgpu::Backends::GL).map_err(|_| e) } else { Err(e) })?;
         let info = adapter.get_info();
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: None,
-            source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").replace("const DEEP: bool = false", &format!("const DEEP: bool = {deep}")).into()),
-        });
+        let shader = |plain: bool| {
+            let text = include_str!("shader.wgsl")
+                .replace("const DEEP: bool = false", &format!("const DEEP: bool = {deep}"))
+                .replace("const PLAIN: bool = false", &format!("const PLAIN: bool = {plain}"));
+            device.create_shader_module(wgpu::ShaderModuleDescriptor { label: None, source: wgpu::ShaderSource::Wgsl(text.into()) })
+        };
+        let (module, plain) = (shader(false), shader(true));
         let tex = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -494,7 +527,7 @@ impl Renderer {
         let layout2 = bgl(&[tex(2)]);
         let layout4 = bgl(&[tex(2), tex(3), tex(4)]);
         let layout_layer = bgl(&[tex(2), tex(5), tex(6), tex(7), tex(8), tex(9), tex(10), tex(11), tex(12), tex(13)]);
-        let pipe_to = |entry: &str, l: &wgpu::BindGroupLayout, format: wgpu::TextureFormat| {
+        let pipe_to = |module: &wgpu::ShaderModule, entry: &str, l: &wgpu::BindGroupLayout, format: wgpu::TextureFormat| {
             let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: None,
                 bind_group_layouts: &[Some(l)],
@@ -504,7 +537,7 @@ impl Renderer {
                 label: Some(entry),
                 layout: Some(&pl),
                 vertex: wgpu::VertexState {
-                    module: &module,
+                    module,
                     entry_point: Some("vs"),
                     compilation_options: Default::default(),
                     buffers: &[],
@@ -513,7 +546,7 @@ impl Renderer {
                 depth_stencil: None,
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
-                    module: &module,
+                    module,
                     entry_point: Some(entry),
                     compilation_options: Default::default(),
                     targets: &[Some(format.into())],
@@ -522,7 +555,7 @@ impl Renderer {
                 cache: None,
             })
         };
-        let pipe = |entry: &str, l: &wgpu::BindGroupLayout| pipe_to(entry, l, format);
+        let pipe = |entry: &str, l: &wgpu::BindGroupLayout| pipe_to(&module, entry, l, format);
         static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
@@ -530,10 +563,12 @@ impl Renderer {
             ..Default::default()
         });
         Ok(Renderer(ManuallyDrop::new(Painter {
-            show: pipe_to("fs_show", &layout2, FORMAT),
+            show: pipe_to(&module, "fs_show", &layout2, FORMAT),
             number: NUMBER.fetch_add(1, std::sync::atomic::Ordering::SeqCst),
             done: 0,
             layer: pipe("fs_layer", &layout_layer),
+            plain: [pipe_to(&plain, "fs_layer", &layout_layer, format), pipe_to(&plain, "fs_comp", &layout4, format)],
+            thorough: false,
             behind: pipe("fs_behind", &layout_layer),
             blur: pipe("fs_blur", &layout2),
             comp: pipe("fs_comp", &layout4),
@@ -553,7 +588,7 @@ impl Renderer {
             soft: vec![],
             extra: vec![],
             clear: false,
-            out: None,
+            spare: vec![],
             size: (0, 0),
             tick: 0,
             max_side,
@@ -582,14 +617,7 @@ impl Painter {
             self.soft.clear();
             self.extra.clear();
             self.targets = self.output.iter().map(|t| t.create_view(&Default::default())).collect();
-            let row = (w * if self.last.is_some() { 8 } else { 4 }).next_multiple_of(256);
-            let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: None,
-                size: row as u64 * h as u64,
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
-            self.out = Some((buf, row));
+            self.spare.clear();
             self.size = (w, h);
         }
         Ok(())
@@ -850,6 +878,7 @@ impl Painter {
                 [was, to]
             },
         };
+        let plain = !self.thorough && u.is_plain();
         let gone = match &d.gone {
             Some(g) => Some([
                 self.upload(&format!("{} plate", d.clip.id), &g.plate)?,
@@ -858,6 +887,7 @@ impl Painter {
             ]),
             None => None,
         };
+        let layer = if plain { &self.plain[0] } else { &self.layer };
         let [plate, painted, tints] = gone.unwrap_or_else(|| [view.clone(), view.clone(), view.clone()]);
         let mut tex = vec![(2, &view), (5, &people), (6, &table), (7, &later), (8, &flow), (9, makeup.as_ref().unwrap_or(&view)), (10, &plate), (11, &painted), (12, &tints), (13, &view)];
         if u.key[3] > 1.5 {
@@ -874,7 +904,7 @@ impl Painter {
         let dressed = (p.outline > 0.0 || p.shade > 0.0) && !under && !d.behind;
         let way = if p.motion_blur > 0.0 && !under && !d.behind { self.way(p, d.clip, t, frame, (bw, bh)) } else { None };
         if !dressed && way.is_none() {
-            self.pass(enc, &self.layer, target, bytemuck::bytes_of(&u), &tex);
+            self.pass(enc, layer, target, bytemuck::bytes_of(&u), &tex);
             if blur > 0.3 && !under {
                 soften(self, enc, target, 4, target);
             }
@@ -891,7 +921,7 @@ impl Painter {
             self.pass_to(enc, &self.blur, by, bytemuck::bytes_of(&[k / w, 0.0, 0.0, 0.0]), &[(2, from)]);
             self.pass_to(enc, &self.blur, into, bytemuck::bytes_of(&[0.0, k / h, 0.0, 0.0]), &[(2, by)]);
         };
-        self.pass_to(enc, &self.layer, now, bytemuck::bytes_of(&u), &tex);
+        self.pass_to(enc, layer, now, bytemuck::bytes_of(&u), &tex);
         if blur > 0.3 {
             blurred(enc, now, scratch, now, blur);
         }
@@ -1071,7 +1101,8 @@ impl Painter {
                 errors.push(e);
             }
             let u = [kind, progress, blend, self.size.0 as f32 / self.size.1 as f32];
-            self.pass(enc, &self.comp, 1 - acc, bytemuck::bytes_of(&u), &[(2, &self.targets[2]), (3, &self.targets[acc]), (4, &self.targets[3])]);
+            let comp = if !self.thorough && transition.is_none() && blend == 0.0 { &self.plain[1] } else { &self.comp };
+            self.pass(enc, comp, 1 - acc, bytemuck::bytes_of(&u), &[(2, &self.targets[2]), (3, &self.targets[acc]), (4, &self.targets[3])]);
             acc = 1 - acc;
         }
         acc
@@ -1178,27 +1209,51 @@ impl Painter {
 
     /// The painted picture, in ordinary memory.
     pub fn read(&mut self) -> Res<Frame> {
+        let leaving = self.send_out()?;
+        self.receive(leaving)
+    }
+
+    /// Lets the painted picture leave the graphics memory without waiting for it, so that the
+    /// next can be painted meanwhile. `receive` waits.
+    pub fn send_out(&mut self) -> Res<Leaving> {
         let _turn = Turn::take(self.software);
-        let (size, acc) = (self.size, self.done);
+        let (w, h) = self.size;
+        let picture = self.output.get(self.done).ok_or("nothing was drawn")?;
+        let row = (w * if self.last.is_some() { 8 } else { 4 }).next_multiple_of(256);
+        let buf = self.spare.pop().unwrap_or_else(|| {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: row as u64 * h as u64,
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            })
+        });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        let (buf, row) = self.out.as_ref().ok_or("nothing was drawn")?;
         enc.copy_texture_to_buffer(
-            self.output[acc].as_image_copy(),
+            picture.as_image_copy(),
             wgpu::TexelCopyBufferInfo {
-                buffer: buf,
-                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(*row), rows_per_image: None },
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: None },
             },
-            self.output[acc].size(),
+            picture.size(),
         );
-        self.queue.submit([enc.finish()]);
+        let work = self.queue.submit([enc.finish()]);
         let (tx, rx) = std::sync::mpsc::channel();
         buf.map_async(wgpu::MapMode::Read, .., move |r| drop(tx.send(r)));
-        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| format!("graphics driver error: {e}"))?;
+        Ok(Leaving { buf, row, size: self.size, work, rx })
+    }
+
+    /// Waits for a picture that was sent out.
+    pub fn receive(&mut self, Leaving { buf, row, size, work, rx }: Leaving) -> Res<Frame> {
+        let _turn = Turn::take(self.software);
+        self.device
+            .poll(wgpu::PollType::Wait { submission_index: work, timeout: None })
+            .map_err(|e| format!("graphics driver error: {e}"))?;
         rx.recv().map_err(|e| e.to_string())?.map_err(|e| format!("graphics driver error: {e}"))?;
         let mut data = Vec::with_capacity((size.0 * size.1 * if self.screen { 4 } else { 8 }) as usize);
         {
             let view = buf.get_mapped_range(..).map_err(|e| format!("graphics driver error: {e}"))?;
-            for line in view.chunks(*row as usize) {
+            for line in view.chunks(row as usize) {
                 if self.last.is_some() && self.screen {
                     data.extend(line[..size.0 as usize * 8].chunks_exact(2).map(|b| (whole(u16::from_le_bytes([b[0], b[1]])) >> 8) as u8));
                 } else if self.last.is_some() {
@@ -1209,6 +1264,9 @@ impl Painter {
             }
         }
         buf.unmap();
+        if size == self.size {
+            self.spare.push(buf);
+        }
         Ok(Frame { width: size.0, height: size.1, data })
     }
 }

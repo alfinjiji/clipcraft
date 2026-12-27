@@ -257,6 +257,46 @@ fn colours_survive_decode_render_and_export() {
     assert!(close(pixel(&f, 0.5, 0.5), GREEN, 6), "{:?}", pixel(&f, 0.5, 0.5));
 }
 
+/// The quick shaders are chosen for clips that need nothing special. Nobody may see a difference.
+#[test]
+fn plain_pictures_are_drawn_the_same_quickly() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "p", "width": 640, "height": 360, "fps": 25 }));
+    let a = app.import(&["bars.mp4", "ramp.mp4"]);
+    app.edit(json!({ "asset": a[0], "at": 0 }), "add_media");
+    app.edit(json!({ "at": 0 }), "add_text");
+    let s = app.edit(json!({ "asset": a[1], "at": 0, "overlay": true }), "add_media");
+    let plain: Project = serde_json::from_value(s["project"].clone()).unwrap();
+    let mut changed = plain.clone();
+    for (i, c) in changed.tracks.iter_mut().flat_map(|t| &mut t.clips).enumerate() {
+        let p = &mut c.props;
+        (p.scale, p.x, p.rotation, p.opacity, p.flip_h) = (0.7, 0.05 * i as f32, 20.0, 0.8, true);
+        (p.brightness, p.contrast, p.saturation, p.temperature) = (0.1, 0.3, -0.4, 0.5);
+        (p.highlights, p.shadows, p.vignette, p.grain, p.round) = (0.3, -0.2, 0.6, 0.5, 0.4);
+        p.crop = [0.1, 0.0, 0.05, 0.2];
+    }
+    let mut special = plain.clone();
+    let p = &mut special.tracks.iter_mut().flat_map(|t| &mut t.clips).find(|c| matches!(&c.content, Content::Media { asset, .. } if a[1] == *asset)).unwrap().props;
+    (p.effect, p.effect_amount, p.filter, p.mask) = ("glow".into(), 0.8, "ember".into(), "circle".into());
+    let mut r = Renderer::new().unwrap();
+    let mut pool = FramePool::new((640, 360));
+    let mut seen = vec![];
+    for p in [&plain, &changed, &special] {
+        let mut draw = |thorough| {
+            r.thorough = thorough;
+            let (f, e) = r.render(p, FLICKS / 2, (640, 360), &mut pool, 0).unwrap();
+            assert!(e.is_empty(), "{e:?}");
+            f.data
+        };
+        let (quick, full) = (draw(false), draw(true));
+        let most = quick.iter().zip(&full).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+        // Compilers may round the last bit another way.
+        assert!(most <= 1, "off by {most}");
+        seen.push(quick);
+    }
+    assert!(seen[0] != seen[1] && seen[0] != seen[2]);
+}
+
 /// Runs only with a sound device: `CC_SOUND=1 cargo test`. The microphone must hear a tone.
 #[test]
 fn voice_over_is_recorded_in_step_with_playback() {

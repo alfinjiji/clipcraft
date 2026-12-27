@@ -144,6 +144,16 @@ A part|एक हिस्सा|ഒരു ഭാഗം
 Two markers on the timeline choose the part for you.|टाइमलाइन पर दो मार्कर हिस्सा चुन देते हैं।|ടൈംലൈനിലെ രണ്ട് മാർക്കറുകൾ ഭാഗം തിരഞ്ഞെടുക്കും.
 From # to #, # s|# से # तक, # से.|# മുതൽ # വരെ, # സെ.
 Export progress|एक्सपोर्ट की प्रगति|എക്സ്പോർട്ട് പുരോഗതി
+You can use other apps meanwhile|इस बीच दूसरे ऐप इस्तेमाल कर सकते हैं|ഇതിനിടെ മറ്റ് ആപ്പുകൾ ഉപയോഗിക്കാം
+Exporting|एक्सपोर्ट हो रहा है|എക്സ്പോർട്ട് ചെയ്യുന്നു
+Open|खोलें|തുറക്കുക
+Share|शेयर करें|പങ്കിടുക
+No app on this phone can open it|इस फ़ोन का कोई ऐप इसे नहीं खोल सकता|ഈ ഫോണിലെ ഒരു ആപ്പിനും ഇത് തുറക്കാനാവില്ല
+Changes the main clip. For another, tap that one first.|मुख्य क्लिप बदलती है। दूसरी क्लिप के लिए पहले उस पर टैप करें।|പ്രധാന ക്ലിപ്പാണ് മാറുന്നത്. മറ്റൊന്നിന് ആദ്യം അതിൽ തൊടുക.
+Saved on this phone:|इस फ़ोन में सेव हुआ:|ഈ ഫോണിൽ സേവ് ചെയ്തു:
+Copying files… #%|फ़ाइलें कॉपी हो रही हैं… #%|ഫയലുകൾ പകർത്തുന്നു… #%
+Tracks|ट्रैक|ട്രാക്കുകൾ
+# clip|# क्लिप|# ക്ലിപ്പ്
 Keep ClipCraft open until this finishes|पूरा होने तक ClipCraft खुला रखें|ഇത് തീരുന്നതുവരെ ClipCraft തുറന്നിടുക
 Cancel export|एक्सपोर्ट रद्द करें|എക്സ്പോർട്ട് റദ്ദാക്കുക
 Your file is ready|आपकी फ़ाइल तैयार है|നിങ്ങളുടെ ഫയൽ തയ്യാർ
@@ -742,4 +752,58 @@ In a grid|ग्रिड में|ഗ്രിഡിൽ
 In corners|कोनों में|മൂലകളിൽ
 Sound without loss|बिना नुकसान की आवाज़|നഷ്ടമില്ലാത്ത ശബ്ദം
 Only the sound, as a WAV in # bits. Large files, for other sound and video editors.|केवल आवाज़, # बिट WAV में। बड़ी फ़ाइलें, दूसरे ऑडियो और वीडियो एडिटर के लिए।|ശബ്ദം മാത്രം, # ബിറ്റ് WAV ആയി. വലിയ ഫയലുകൾ, മറ്റ് ശബ്ദ, വീഡിയോ എഡിറ്ററുകൾക്കായി.
+Movement|हलचल|ചലനം
+Make-up|मेकअप|മേക്കപ്പ്
+Magentas|मैजेंटा रंग|മജന്തകൾ
+Overshoot|आगे जाकर लौटना|കടന്നുപോയി മടങ്ങുക
+Wind up|पीछे हटकर शुरू|പിന്നോട്ടാഞ്ഞ് തുടങ്ങുക
+Sudden|अचानक|പെട്ടെന്ന്
+Soft landing|धीरे से रुकना|മൃദുവായി നിൽക്കുക
+Movement curve|हलचल का वक्र|ചലനത്തിന്റെ വളവ്
+Colour split|रंग अलग|നിറം വേർപെടൽ
+Scan lines|स्कैन लाइनें|സ്കാൻ വരകൾ
+Posterise|पोस्टर जैसा|പോസ്റ്റർ പോലെ
+Rush|तेज़ झोंका|കുതിപ്പ്
+Newsprint|अख़बारी छपाई|പത്രത്താൾ
+Bulgarian|बुल्गारियाई|ബൾഗേറിയൻ
+Catalan|कैटलन|കാറ്റലൻ
+Croatian|क्रोएशियाई|ക്രൊയേഷ്യൻ
+Czech|चेक|ചെക്ക്
+Danish|डेनिश|ഡാനിഷ്
+Dutch|डच|ഡച്ച്
+Estonian|एस्टोनियाई|എസ്റ്റോണിയൻ
+Finnish|फ़िनिश|ഫിന്നിഷ്
+Greek|यूनानी|ഗ്രീക്ക്
+Hebrew|हिब्रू|ഹീബ്രു
+Hungarian|हंगेरियाई|ഹംഗേറിയൻ
+Indonesian|इंडोनेशियाई|ഇന്തോനേഷ്യൻ
+Latvian|लातवियाई|ലാത്വിയൻ
+Lithuanian|लिथुआनियाई|ലിത്വാനിയൻ
+Malay|मलय|മലായ്
+Norwegian|नॉर्वेजियाई|നോർവീജിയൻ
+Persian|फ़ारसी|പേർഷ്യൻ
+Polish|पोलिश|പോളിഷ്
+Romanian|रोमानियाई|റൊമാനിയൻ
+Serbian|सर्बियाई|സെർബിയൻ
+Slovak|स्लोवाक|സ്ലോവാക്
+Slovenian|स्लोवेनियाई|സ്ലോവേനിയൻ
+Swahili|स्वाहिली|സ്വാഹിലി
+Swedish|स्वीडिश|സ്വീഡിഷ്
+Thai|थाई|തായ്
+Turkish|तुर्की|ടർക്കിഷ്
+Ukrainian|यूक्रेनी|ഉക്രേനിയൻ
+Vietnamese|वियतनामी|വിയറ്റ്നാമീസ്
+Add the extra file|अतिरिक्त फ़ाइल जोड़ें|അധിക ഫയൽ ചേർക്കുക
+This language needs one extra file|इस भाषा के लिए एक अतिरिक्त फ़ाइल चाहिए|ഈ ഭാഷയ്ക്ക് ഒരു അധിക ഫയൽ വേണം
+Download it once from “Language files” on the release page of ClipCraft, then add it here.|इसे ClipCraft के रिलीज़ पेज पर “Language files” से एक बार डाउनलोड करें, फिर यहाँ जोड़ें।|ClipCraft-ന്റെ റിലീസ് പേജിലെ “Language files”-ൽ നിന്ന് ഒരിക്കൽ ഡൗൺലോഡ് ചെയ്ത് ഇവിടെ ചേർക്കുക.
+Taking it apart brings its clips back to the timeline. Looks and movement of the whole are lost.|अलग करने पर इसकी क्लिप टाइमलाइन पर लौट आती हैं। पूरे समूह के लुक और हलचल हट जाते हैं।|വേർപെടുത്തിയാൽ ക്ലിപ്പുകൾ ടൈംലൈനിലേക്ക് മടങ്ങും. മൊത്തത്തിലുള്ള ലുക്കും ചലനവും നഷ്ടമാകും.
+Media copied into ClipCraft: # MB|ClipCraft में कॉपी किया मीडिया: # MB|ClipCraft-ലേക്ക് പകർത്തിയ മീഡിയ: # MB
+Media copied into ClipCraft: # GB|ClipCraft में कॉपी किया मीडिया: # GB|ClipCraft-ലേക്ക് പകർത്തിയ മീഡിയ: # GB
+Previews and light copies: # MB|प्रीव्यू और हल्की कॉपियाँ: # MB|പ്രിവ്യൂകളും ലഘു പകർപ്പുകളും: # MB
+Previews and light copies: # GB|प्रीव्यू और हल्की कॉपियाँ: # GB|പ്രിവ്യൂകളും ലഘു പകർപ്പുകളും: # GB
+The clips already end on the beat, or are too short for it|क्लिप पहले से बीट पर ख़त्म होती हैं, या उसके लिए बहुत छोटी हैं|ക്ലിപ്പുകൾ ഇപ്പോൾത്തന്നെ ബീറ്റിൽ അവസാനിക്കുന്നു, അല്ലെങ്കിൽ അതിന് തീരെ ചെറുതാണ്
+The cameras play together. Choose one in “Cameras”|कैमरे साथ चल रहे हैं। “कैमरे” में एक चुनें|ക്യാമറകൾ ഒരുമിച്ച് പ്ലേ ചെയ്യുന്നു. “ക്യാമറകൾ” എന്നതിൽ ഒന്ന് തിരഞ്ഞെടുക്കുക
+Pauses cut out: #, # s in all|हटाए गए विराम: #, कुल # से.|നീക്കിയ ഇടവേളകൾ: #, ആകെ # സെ.
+Split at every new shot. Shots: #|हर नए शॉट पर बाँटा गया। शॉट: #|ഓരോ പുതിയ ഷോട്ടിലും മുറിച്ചു. ഷോട്ടുകൾ: #
+Volume evened out. Clips: #|आवाज़ बराबर की गई। क्लिप: #|ശബ്ദനില തുല്യമാക്കി. ക്ലിപ്പുകൾ: #
 ''';

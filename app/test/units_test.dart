@@ -1,6 +1,10 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:clipcraft/captions.dart';
 import 'package:clipcraft/export.dart';
 import 'package:clipcraft/icons.dart';
+import 'package:clipcraft/platform.dart';
 import 'package:clipcraft/session.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -25,6 +29,22 @@ void main() {
       flicks,
     );
     expect(parseCaptions(''), isEmpty);
+  });
+
+  test('text files need not be UTF-8', () {
+    const text = '1\n00:00:01,000 --> 00:00:02,000\nCafé';
+    Uint8List wide(bool little) => Uint8List.fromList([
+      ...little ? [0xFF, 0xFE] : [0xFE, 0xFF],
+      for (final c in text.codeUnits)
+        ...little ? [c & 255, c >> 8] : [c >> 8, c & 255],
+    ]);
+    expect(textOf(utf8.encode(text)), text);
+    expect(textOf(latin1.encode(text)), text);
+    expect(textOf(wide(true)), text);
+    expect(textOf(wide(false)), text);
+    // Cut short or empty, it is still text.
+    expect(textOf(Uint8List.fromList([0xFF, 0xFE, 65])), '');
+    expect(textOf(Uint8List(0)), '');
   });
 
   test('ramps and beats map between clip and source both ways', () {

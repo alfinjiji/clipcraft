@@ -95,12 +95,37 @@ class _TimelineState extends State<Timeline> {
   void initState() {
     super.initState();
     s.playhead.addListener(_follow);
+    s.addListener(_reveal);
+    // Both may have changed while something else was on screen.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _follow();
+      _reveal();
+    });
   }
 
   @override
   void dispose() {
     s.playhead.removeListener(_follow);
+    s.removeListener(_reveal);
     super.dispose();
+  }
+
+  String? _shown;
+
+  /// Scrolls up or down to the track of what was just selected, such as a new clip.
+  void _reveal() {
+    if (s.selected == _shown || _drag != _Drag.none) return;
+    _shown = s.selected;
+    if (_shown == null || _height == 0) return;
+    for (final r in _layout(s.tracks)) {
+      if (!r.track.clips.any((c) => c.id == _shown)) continue;
+      final low = r.top + r.height + 8 - _height, high = r.top - _ruler - 4;
+      if (v.y < low || v.y > high) {
+        v.update(() => v.y = v.y > high ? high : math.min(low, high));
+      }
+      return;
+    }
   }
 
   void _follow() {
@@ -108,7 +133,8 @@ class _TimelineState extends State<Timeline> {
     final px = secondsOf(s.playhead.value) * v.perSecond;
     if (phone) {
       if (_drag != _Drag.move) v.update(() => v.x = px);
-    } else if (s.playing.value && (px - v.x > _width * 0.9 || px < v.x)) {
+    } else if (_drag == _Drag.none &&
+        (px - v.x > _width * (s.playing.value ? 0.9 : 1) - _left || px < v.x)) {
       v.update(() => v.x = math.max(0, px - _width * 0.1));
     }
   }
@@ -480,15 +506,6 @@ class _Headers extends StatelessWidget {
   );
 
   Widget _header(Track t) {
-    Widget flag(String icon, String label, String name, bool on) => IconBtn(
-      icon,
-      on ? 'Undo $label' : title(label),
-      size: 22,
-      iconSize: 14,
-      color: on ? C.accent : C.quiet,
-      onTap: () => s.edit('track_flags', {'track': t.id, name: !on}),
-    );
-    final sound = t.kind == 'audio';
     return Container(
       decoration: BoxDecoration(
         color: C.panel,
@@ -504,14 +521,82 @@ class _Headers extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (!sound) flag('eye', 'hide track', 'hidden', t.hidden),
-          if (sound || t.kind == 'main')
-            flag('vol', 'mute track', 'muted', t.muted),
-          if (t.kind != 'main') flag('lock', 'lock track', 'locked', t.locked),
+          ...trackFlags(s, t, size: 22, iconSize: 14),
         ],
       ),
     );
   }
+}
+
+/// Hides, silences and locks a track, as far as its kind can be.
+List<Widget> trackFlags(
+  Session s,
+  Track t, {
+  required double size,
+  required double iconSize,
+}) {
+  Widget flag(String icon, String label, String name, bool on) => IconBtn(
+    icon,
+    on ? 'Undo $label' : title(label),
+    size: size,
+    iconSize: iconSize,
+    color: on ? C.accent : C.quiet,
+    onTap: () => s.edit('track_flags', {'track': t.id, name: !on}),
+  );
+  final sound = t.kind == 'audio';
+  return [
+    if (!sound) flag('eye', 'hide track', 'hidden', t.hidden),
+    if (sound || t.kind == 'main') flag('vol', 'mute track', 'muted', t.muted),
+    if (t.kind != 'main') flag('lock', 'lock track', 'locked', t.locked),
+  ];
+}
+
+/// The tracks from top to bottom, for phones, whose timeline has no room for their names.
+class TracksPanel extends StatelessWidget {
+  const TracksPanel(this.s, {super.key});
+  final Session s;
+
+  static String _what(Track t) =>
+      t.clips.length == 1 ? '1 clip' : '${t.clips.length} clips';
+
+  @override
+  Widget build(BuildContext context) => Column(
+    children: [
+      for (final t in [
+        ...s.tracks.where((t) => t.kind != 'audio').toList().reversed,
+        ...s.tracks.where((t) => t.kind == 'audio'),
+      ])
+        Container(
+          margin: const EdgeInsets.only(bottom: 8),
+          padding: const EdgeInsets.only(left: 14, right: 4),
+          height: 52,
+          decoration: BoxDecoration(
+            color: C.raised,
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      tr(title(t.kind)),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    Text(tr(_what(t)), maxLines: 1, style: small),
+                  ],
+                ),
+              ),
+              ...trackFlags(s, t, size: 44, iconSize: 18),
+            ],
+          ),
+        ),
+    ],
+  );
 }
 
 /// What a layer does to the film, in a few words.

@@ -485,7 +485,7 @@ class _MediaPanelState extends State<MediaPanel> {
   Widget _tile(Asset a) {
     final s = widget.s;
     final gone = s.missing.contains(a.id);
-    return Tile(
+    final tile = Tile(
       label: a.name,
       onTap: () => gone ? _relink(a) : s.addMedia(a),
       child: Stack(
@@ -508,26 +508,32 @@ class _MediaPanelState extends State<MediaPanel> {
             bottom: 6,
             child: badge(a.kind == 'image' ? 'Photo' : short(a.duration)),
           ),
-          if (!gone && a.kind != 'audio')
-            Positioned(
-              right: 2,
-              top: 2,
-              child: Container(
-                decoration: BoxDecoration(
-                  color: C.ink.withValues(alpha: 0.7),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: IconBtn(
-                  'copy',
-                  'Add ${a.name} as overlay',
-                  size: 26,
-                  iconSize: 14,
-                  onTap: () => s.addMedia(a, overlay: true),
-                ),
-              ),
-            ),
         ],
       ),
+    );
+    if (gone || a.kind == 'audio') return tile;
+    // Beside the tile, not in it: a tile is one thing for screen readers.
+    return Stack(
+      children: [
+        tile,
+        Positioned(
+          right: 2,
+          top: 2,
+          child: Container(
+            decoration: BoxDecoration(
+              color: C.ink.withValues(alpha: 0.7),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            child: IconBtn(
+              'over',
+              'Add ${a.name} as overlay',
+              size: touch ? 38 : 26,
+              iconSize: touch ? 18 : 14,
+              onTap: () => s.addMedia(a, overlay: true),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1075,7 +1081,7 @@ class CaptionsPanel extends StatelessWidget {
   List get _lacking => s.options['more_speech'] as List;
 
   Widget _addLanguage(String code) =>
-      _add(_fileFor(code)!, '${languages[code]} needs one extra file');
+      _add(_fileFor(code)!, 'This language needs one extra file');
 
   /// The file that a language needs, or that it was added with.
   Map? _fileFor(String code) => (s.options['files'] as List)
@@ -1093,12 +1099,12 @@ class CaptionsPanel extends StatelessWidget {
     valueListenable: s.adding,
     builder: (_, busy, _) => column([
       Btn(
-        busy ? 'Checking the file…' : 'Add ${file['file']}',
+        busy ? 'Checking the file…' : 'Add the extra file',
         icon: 'plus',
         onTap: busy ? null : _pickLanguage,
       ),
       Empty(
-        '$why of ${_mb(file)}. Download ${file['file']} once from "Language files" on the release page of ClipCraft, then add it here.',
+        '${tr(why)} (${_mb(file)}).\n${tr('Download it once from “Language files” on the release page of ClipCraft, then add it here.')}\n${file['file']}',
       ),
     ]),
   );
@@ -1150,16 +1156,17 @@ class CaptionsPanel extends StatelessWidget {
     }
   }
 
-  /// Captions are the text clips low in the frame that share a track.
+  /// The captions: those chosen, or the track with most of them. Projects from before tracks said
+  /// what they hold may have them on any track of texts.
   Track? get track {
     final c = s.clip;
     if (c?.text != null) return s.trackOf(c!);
-    return s.tracks
-        .where((t) => t.kind == 'text')
-        .fold<Track?>(
-          null,
-          (a, b) => a == null || b.clips.length > a.clips.length ? b : a,
-        );
+    final texts = s.tracks.where((t) => t.kind == 'text');
+    final marked = texts.where((t) => t.captions);
+    return (marked.isEmpty ? texts : marked).fold<Track?>(
+      null,
+      (a, b) => a == null || b.clips.length > a.clips.length ? b : a,
+    );
   }
 
   Future<void> _import() async {
@@ -1463,11 +1470,29 @@ class LayerButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => s.clip?.isLayer ?? false
       ? Text(tr('Changes everything beneath the layer'), style: small)
-      : Btn(
-          'Add a layer over the film',
-          icon: 'layer',
-          onTap: s.isEmpty ? null : () => s.addLayer({}),
-        );
+      : column([
+          if (_hidden)
+            Text(
+              tr('Changes the main clip. For another, tap that one first.'),
+              style: small,
+            ),
+          Btn(
+            'Add a layer over the film',
+            icon: 'layer',
+            onTap: s.isEmpty ? null : () => s.addLayer({}),
+          ),
+        ]);
+
+  /// Whether nothing is chosen, and something may cover the clip that is changed.
+  bool get _hidden =>
+      s.clip == null &&
+      s.tracks.any(
+        (t) =>
+            t.kind == 'overlay' &&
+            t.clips.any(
+              (c) => c.start <= s.playhead.value && c.end > s.playhead.value,
+            ),
+      );
 }
 
 /// Looks the user brought along as `.cube` files.
@@ -1592,7 +1617,19 @@ class _WordCutterState extends State<WordCutter> {
 
   void _cut() {
     final spans = WordCutter.spans(widget.words, gone);
-    if (widget.s.edit('cut_out', {'clip': widget.c.id, 'spans': spans})) {
+    final said = [
+      for (final i in gone)
+        {
+          'start': widget.words[i].start,
+          'end': widget.words[i].end,
+          'text': widget.words[i].text,
+        },
+    ];
+    if (widget.s.edit('cut_out', {
+      'clip': widget.c.id,
+      'spans': spans,
+      'said': said,
+    })) {
       Navigator.pop(context);
     }
   }
@@ -3182,7 +3219,7 @@ class Section extends StatelessWidget {
         Expanded(
           child: Btn(
             'Flip across',
-            icon: 'trans',
+            icon: 'fliph',
             onTap: () => _patch({'flip_h': !(c.props['flip_h'] as bool)}),
           ),
         ),
@@ -3190,7 +3227,7 @@ class Section extends StatelessWidget {
         Expanded(
           child: Btn(
             'Flip down',
-            icon: 'trans',
+            icon: 'flipv',
             onTap: () => _patch({'flip_v': !(c.props['flip_v'] as bool)}),
           ),
         ),
@@ -3869,14 +3906,17 @@ class Section extends StatelessWidget {
     ] else ...[
       Dial(
         'Speed',
-        value: c.speed,
-        min: 0.1,
-        max: 4,
-        reset: 1,
-        show: (v) => '${v.toStringAsFixed(2)}×',
+        // As much room for slower as for faster, with the usual speed near the middle.
+        value: math.log(c.speed) / math.ln2,
+        min: math.log(0.1) / math.ln2,
+        max: 3,
+        reset: 0,
+        show: (v) => '${math.pow(2, v).toStringAsFixed(2)}×',
         group: s.group,
-        onChanged: (v, g) =>
-            s.edit('speed', {'clip': c.id, 'speed': (v * 20).round() / 20}, g),
+        onChanged: (v, g) => s.edit('speed', {
+          'clip': c.id,
+          'speed': (math.pow(2, v) * 20).round() / 20,
+        }, g),
       ),
       Seg(
         {
