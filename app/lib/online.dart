@@ -34,6 +34,16 @@ class Song {
 
   /// Null for the phone's own.
   final String? licence, credit;
+
+  Map<String, Object?> get kept => {
+    'title': title,
+    'by': by,
+    'ms': length.inMilliseconds,
+    'where': '$where',
+    'kind': kind,
+    'licence': licence,
+    'credit': credit,
+  };
 }
 
 /// A picture that moves, from GIPHY.
@@ -41,7 +51,16 @@ class Gif {
   const Gif(this.title, this.small, this.full);
   final String title;
   final Uri small, full;
+
+  Map<String, Object?> get kept => {
+    'title': title,
+    'small': '$small',
+    'full': '$full',
+  };
 }
+
+/// Songs, stickers and GIFs the person wants to find again.
+typedef Favourites = ({List<Song> songs, List<Gif> gifs});
 
 /// Searches free music (Openverse, or Jamendo with a key) and GIFs (GIPHY), and downloads what is chosen. Together with
 /// `update.dart` this is all that connects to anything, and only when the person asks for it.
@@ -357,6 +376,73 @@ class Online {
     if (!_key.hasMatch(to.trim())) return false;
     await f.writeAsString(to.trim(), flush: true);
     return true;
+  }
+
+  static const _mostKept = 500;
+
+  /// What was kept on this device. Nothing is downloaded for it.
+  Future<Favourites> favourites() async {
+    Object? all;
+    try {
+      final f = File(p.join(await _home(), 'favourites.json'));
+      if (await f.length() < 4 << 20) all = jsonDecode(await f.readAsString());
+    } on FileSystemException {
+      // None yet.
+    } on FormatException {
+      // Damaged; the next one kept begins anew.
+    }
+    if (all is! Map) return (songs: <Song>[], gifs: <Gif>[]);
+    Uri? uri(Object? x, {bool own = false}) {
+      final u = Uri.tryParse('$x');
+      if (u == null) return null;
+      return trusts(u) || own && u.scheme == 'content' ? u : null;
+    }
+
+    List<Object?> list(Object? x) =>
+        x is List ? x.take(_mostKept).toList() : const [];
+    return (
+      songs: [
+        for (final x in list(all['songs']))
+          if (x is Map)
+            if (uri(x['where'], own: true) case final Uri at)
+              Song(
+                title: _line('${x['title'] ?? ''}', 120),
+                by: _line('${x['by'] ?? ''}', 80),
+                length: Duration(
+                  milliseconds: x['ms'] is int ? x['ms'] as int : 0,
+                ),
+                where: at,
+                kind: RegExp(r'^[a-z0-9]{2,4}$').hasMatch('${x['kind']}')
+                    ? '${x['kind']}'
+                    : 'mp3',
+                licence: x['licence'] is String ? x['licence'] as String : null,
+                credit: x['credit'] is String ? x['credit'] as String : null,
+              ),
+      ],
+      gifs: [
+        for (final x in list(all['gifs']))
+          if (x is Map)
+            if ((uri(x['small']), uri(x['full'])) case (
+              final Uri small,
+              final Uri full,
+            ))
+              Gif(_line('${x['title'] ?? ''}', 60), small, full),
+      ],
+    );
+  }
+
+  /// Keeps those; the newest are first.
+  Future<void> keepFavourites(Favourites to) async {
+    final f = File(p.join(await _home(), 'favourites.json'));
+    final part = File('${f.path}.part');
+    await part.writeAsString(
+      jsonEncode({
+        'songs': [for (final x in to.songs.take(_mostKept)) x.kept],
+        'gifs': [for (final x in to.gifs.take(_mostKept)) x.kept],
+      }),
+      flush: true,
+    );
+    await part.rename(f.path);
   }
 
   /// Downloads into a folder of its own, from which the engine clears what no project uses.

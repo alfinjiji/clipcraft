@@ -32,9 +32,37 @@ import kotlin.concurrent.thread
 
 class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        Problems.watch(applicationContext)
         Native.prepare(this)
+        returning = savedInstanceState != null
+        // What was shared arrives once, not again when the app comes back.
+        if (!returning && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) receive(intent)
         lost = savedInstanceState?.getString(FILMED)?.let(Uri::parse)
         super.onCreate(savedInstanceState)
+    }
+
+    /** Whether the system had ended the app behind another one, and the person now comes back to it. */
+    private var returning = false
+
+    /** What another app shared or asked to open. */
+    private var arrived = emptyList<Uri>()
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        receive(intent)
+        if (arrived.isNotEmpty()) runner?.invokeMethod("arrived", null)
+    }
+
+    /** Other apps can send anything: only what they offer as `content` is taken, never a path. */
+    private fun receive(intent: Intent) {
+        @Suppress("DEPRECATION")
+        val all = when (intent.action) {
+            Intent.ACTION_VIEW -> listOf(intent.data)
+            Intent.ACTION_SEND -> listOf(runCatching { intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) }.getOrNull())
+            Intent.ACTION_SEND_MULTIPLE -> runCatching { intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM) }.getOrNull().orEmpty()
+            else -> return
+        }
+        arrived = all.filterNotNull().filter { it.scheme == "content" }.take(100)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -66,6 +94,40 @@ class MainActivity : FlutterActivity() {
                         val (title, percent) = call.arguments as List<*>
                         if (percent != null) mayTell()
                         ExportNotice.show(this, title as String, percent as Int?)
+                        result.success(null)
+                    }
+                    "returning" -> {
+                        result.success(returning)
+                        returning = false
+                    }
+                    "take_arrived" -> {
+                        val all = arrived
+                        arrived = emptyList()
+                        if (all.isEmpty()) result.success(null) else copyIn(all, result)
+                    }
+                    "folder" -> choose(result, FOLDER, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)) { result.success(Folders.top(it.first()).toString()) }
+                    "new_folder" -> {
+                        val (inside, name) = (call.arguments as List<*>).map { it as String }
+                        answer(result) { Folders.make(this, Uri.parse(inside), name).toString() }
+                    }
+                    "put" -> {
+                        val (inside, file) = (call.arguments as List<*>).map { it as String }
+                        answer(result) { Folders.put(this, Uri.parse(inside), File(file)) }
+                    }
+                    "saved" -> answer(result) { Folders.list(this, Uri.parse(call.arguments as String)) }
+                    "take_saved" -> copyIn(listOf(Uri.parse(call.arguments as String)), result)
+                    "install" -> answer(result) {
+                        Updates.install(applicationContext, File(call.arguments as String)) { runner?.invokeMethod("not_installed", it) }
+                    }
+                    "may_install" -> result.success(packageManager.canRequestPackageInstalls())
+                    "allow_installing" -> {
+                        runCatching { startActivity(Updates.allow(this)) }
+                        result.success(null)
+                    }
+                    "problems" -> answer(result) { Problems.report(this) }
+                    "share_text" -> {
+                        val wish = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, call.arguments as String)
+                        startActivity(Intent.createChooser(wish, null))
                         result.success(null)
                     }
                     "stop_copying" -> {
@@ -311,7 +373,7 @@ class MainActivity : FlutterActivity() {
                 if (error == null) result.success(true) else result.error("screen", error, null)
             }
         }
-        if (requestCode !in listOf(PICK, READ, WRITE)) {
+        if (requestCode !in listOf(PICK, READ, WRITE, FOLDER)) {
             @Suppress("DEPRECATION")
             return super.onActivityResult(requestCode, resultCode, data)
         }
@@ -327,7 +389,7 @@ class MainActivity : FlutterActivity() {
         thread {
             val done = runCatching(work)
             runOnUiThread {
-                done.fold({ result.success(it) }, { result.error("files", it.message ?: "The file could not be used", null) })
+                done.fold({ result.success(it.takeIf { x -> x != Unit }) }, { result.error("files", it.message ?: "The file could not be used", null) })
             }
         }
     }
@@ -527,5 +589,6 @@ class MainActivity : FlutterActivity() {
         const val NOTES = 77
         const val EXPORT_NOTES = 78
         const val SONGS = 79
+        const val FOLDER = 80
     }
 }

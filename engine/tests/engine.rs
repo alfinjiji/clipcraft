@@ -1667,6 +1667,15 @@ fn a_project_moves_to_another_computer_in_one_file() {
     // A file that is something else.
     there.call(json!({ "cmd": "unpack", "path": media().join("tone.mp3") }));
     assert!(there.wait("made", 1)[0]["error"].as_str().unwrap().contains("not a ClipCraft"));
+    // Closed projects, one by one; never beside an open one, whose last changes are not saved yet.
+    let all = here.1.join("Again.clipcraft");
+    let one = json!({ "cmd": "pack", "path": all, "project": s["project"]["id"] });
+    assert!(here.raw(one.clone())["error"].as_str().unwrap().contains("close"));
+    here.call(json!({ "cmd": "close" }));
+    here.call(one);
+    assert!(here.wait("packed", 1)[0].get("error").is_none());
+    assert_eq!(std::fs::read(&all).unwrap().len(), std::fs::read(&file).unwrap().len());
+    assert!(here.raw(json!({ "cmd": "pack", "path": all, "project": "../x" }))["error"].is_string());
 }
 
 #[test]

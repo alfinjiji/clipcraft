@@ -7,6 +7,7 @@ import 'dart:io';
 import 'package:clipcraft/captions.dart';
 import 'package:clipcraft/engine.dart';
 import 'package:clipcraft/home.dart';
+import 'package:clipcraft/keep.dart';
 import 'package:clipcraft/main.dart';
 import 'package:clipcraft/online.dart';
 import 'package:clipcraft/panels.dart';
@@ -1906,6 +1907,157 @@ void main() {
     expect(gif.props['scale'], 0.5);
     expect(creditsOf(s), hasLength(2));
     await tapOn(t, tip('Done'));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: favourites are found again', (t) async {
+    final sites = _Sites();
+    s.online = sites;
+    addTearDown(() => s.online = Online());
+    await t.runAsync(() => sites.setKey('giphy', 'abcdefgh12345678'));
+    await start(t, const Size(360, 740));
+    s.create('Kept', 1920, 1080);
+    await pump(t);
+    await tapOn(t, find.text('Audio'));
+    await tapOn(t, find.text('Songs'));
+    await t.enterText(find.byType(TextField).first, 'calm');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await pump(t);
+    await tapOn(t, tip('Keep Calm 1'));
+    await tapOn(t, find.text('Favourites'));
+    expect(find.text('Calm 1'), findsOneWidget);
+    await tapOn(t, tip('Forget Calm 1'));
+    expect(find.text('Calm 1'), findsNothing);
+    expect(find.textContaining('Tap the heart of a song'), findsOneWidget);
+    await tapOn(t, tip('Done'));
+    await tapOn(t, find.text('Stickers'));
+    await tapOn(t, find.text('GIPHY'));
+    await until(t, () => tip('Keep it').evaluate().isNotEmpty);
+    await tapOn(t, tip('Keep it'));
+    await tapOn(t, find.text('Favourites'));
+    expect(tip('Forget it'), findsOneWidget);
+    await until(t, () => File('${dir.path}/data/favourites.json').existsSync());
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: all projects are saved and brought back', (t) async {
+    await start(t, const Size(360, 740));
+    for (final p in s.projects()) {
+      s.run('delete_project', {'id': p['id']});
+    }
+    for (final name in ['Trip: a/b', 'Trip a b', 'trip  a b']) {
+      s.create(name, 1920, 1080);
+      if (name == 'Trip: a/b') await importClips(t);
+      s.close();
+    }
+    await pump(t);
+    final folder = Directory('${dir.path}/safe')..createSync();
+    Future<void> open() async {
+      unawaited(
+        showDialog<void>(
+          context: t.element(find.byType(Home)),
+          builder: (_) => KeepDialog(s, choose: () async => folder.path),
+        ),
+      );
+      await pump(t);
+    }
+
+    await open();
+    await t.tap(find.text('Save all projects'));
+    await until(t, () => find.text('Projects saved: 3').evaluate().isNotEmpty);
+    final made = folder.listSync().single as Directory;
+    expect(made.listSync(), hasLength(3));
+    await tapOn(t, find.text('Close'));
+
+    // Those that are here are not chosen; one that is gone is.
+    final trip = s.projects().firstWhere((p) => p['name'] == 'Trip: a/b');
+    s.run('delete_project', {'id': trip['id']});
+    File('${made.path}/broken.clipcraft').writeAsStringSync('nothing');
+    await open();
+    await t.tap(find.text('Bring back from a folder'));
+    await until(t, () => find.text('Bring back').evaluate().isNotEmpty);
+    await tapOn(t, find.text('Bring back'));
+    await until(
+      t,
+      () => find.textContaining('Not done:').evaluate().isNotEmpty,
+    );
+    expect(find.textContaining('broken: '), findsOneWidget);
+    expect(s.isOpen, isFalse);
+    final back = s.projects().where((p) => p['name'] == 'Trip: a/b');
+    expect(back, hasLength(1));
+    await tapOn(t, find.text('Close'));
+    expect(s.open(back.single['id']), isTrue);
+    expect(s.tracks.first.clips, hasLength(2));
+    expect(s.missing, isEmpty);
+    await pump(t);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+    'what other apps share, and coming back after the phone closed it',
+    (t) async {
+      await start(t, const Size(360, 740));
+      final pages = t.state<NavigatorState>(find.byType(Navigator).first);
+      await t.runAsync(() => receive(s, ['${dir.path}/one.mp4'], pages));
+      await until(t, () => s.clips.length == 1);
+      expect(s.name, 'one');
+      final id = s.project!['id'];
+      // Into the open project.
+      unawaited(receive(s, ['${dir.path}/two.mp4'], pages));
+      await until(t, () => find.text('To this project').evaluate().isNotEmpty);
+      await tapOn(t, find.text('To this project'));
+      await until(t, () => s.clips.length == 2);
+      s.seek(flicks);
+      final place = Place(dir.path)..keep(s);
+      // A project file opens by itself, whatever it is called.
+      final file = '${dir.path}/shared.bin';
+      s.run('pack', {'path': file});
+      s.packing.value = 0;
+      await until(t, () => s.packing.value == null);
+      await t.runAsync(() => receive(s, [file], pages));
+      await until(t, () => s.isOpen);
+      expect(s.project!['id'], isNot(id));
+      expect(s.clips, hasLength(2));
+
+      s.close();
+      place.goBack(s);
+      expect((s.project!['id'], s.playhead.value), (id, flicks));
+      s.close();
+      place.goBack(s);
+      expect(s.isOpen, isFalse, reason: 'it is tried only once');
+      File('${dir.path}/place.json').writeAsStringSync('{');
+      place.goBack(s);
+      await pump(t);
+      expect(t.takeException(), isNull);
+    },
+  );
+
+  testWidgets('phone: a report of problems, and how large a file gets', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    final notes = Problems(dir.path)..note('A strange thing happened');
+    showDialog<void>(
+      context: t.element(find.byType(Home)),
+      builder: (_) => ProblemDialog(s, problems: notes),
+    );
+    await until(
+      t,
+      () => find.textContaining('A strange thing').evaluate().isNotEmpty,
+    );
+    await tapOn(t, find.text('Clear'));
+    await until(
+      t,
+      () => find.textContaining('A strange thing').evaluate().isEmpty,
+    );
+    await tapOn(t, find.text('Close'));
+    s.create('Size', 1920, 1080);
+    await importClips(t);
+    await tapOn(t, find.text('Export'));
+    await tapOn(t, find.text('Sound without loss'));
+    // Four seconds of 2.3 megabits.
+    expect(find.text('About 2 MB'), findsOneWidget);
+    await tapOn(t, tip('Close'));
     expect(t.takeException(), isNull);
   });
 

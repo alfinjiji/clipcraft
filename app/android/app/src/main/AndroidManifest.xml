@@ -1,8 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Asked for the first time a voice-over is recorded. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
-    <!-- Only for searching music, GIFs and stickers. -->
+    <!-- Only for searching music, GIFs and stickers, and for new versions, when the person asks. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Only to hand a new version to the system, which asks before it installs it. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <!-- Only once the songs on the phone are searched. Android 12 and older know the second. -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
@@ -41,6 +43,21 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- What other apps share. The last kind is for project files, which have none of their own. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <action android:name="android.intent.action.SEND_MULTIPLE"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="video/*"/>
+                <data android:mimeType="image/*"/>
+                <data android:mimeType="audio/*"/>
+                <data android:mimeType="application/octet-stream"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:scheme="content" android:mimeType="application/octet-stream"/>
+            </intent-filter>
         </activity>
         <service
             android:name=".ScreenRecorder"
@@ -51,6 +68,9 @@
             android:exported="false"
             android:stopWithTask="true"
             android:foregroundServiceType="mediaProcessing|dataSync" />
+        <receiver
+            android:name=".Updates$Answer"
+            android:exported="false" />
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

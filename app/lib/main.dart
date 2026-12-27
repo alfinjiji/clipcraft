@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 import 'editor.dart';
 import 'engine.dart';
 import 'home.dart';
+import 'keep.dart';
 import 'platform.dart';
 import 'session.dart';
 import 'ui.dart';
@@ -20,9 +21,12 @@ Future<void> main(List<String> files) async {
   WidgetsFlutterBinding.ensureInitialized();
   LicenseRegistry.addLicense(_licences);
   Session? session;
+  Place? place;
   String? problem;
   try {
     final (data, cache) = await folders();
+    Problems(data).watch();
+    place = Place(data);
     final engine = NativeEngine(data, cache);
     // After the engine has ended an export that lost its interface.
     await clearUnfinished();
@@ -31,8 +35,10 @@ Future<void> main(List<String> files) async {
     void awake() => keepAwake(
       s.playing.value ||
           s.recording.value != null ||
+          s.moving.value != null ||
           s.exportPhase.value == ExportPhase.running,
     );
+    s.moving.addListener(awake);
     s.playing.addListener(awake);
     s.playing.addListener(() => showPlaying(s.playing.value));
     onQuiet = () {
@@ -55,7 +61,14 @@ Future<void> main(List<String> files) async {
   } on Object catch (e) {
     problem = '$e';
   }
-  runApp(App(session, problem: problem));
+  if (session != null) {
+    if (await isReturning()) {
+      place!.goBack(session);
+    } else {
+      place!.forget();
+    }
+  }
+  runApp(App(session, problem: problem, place: place));
   final paths = [
     for (final f in files)
       if (File(f).existsSync()) File(f).absolute.path,
@@ -66,6 +79,45 @@ Future<void> main(List<String> files) async {
       session.import(paths, addToTimeline: true);
     }
   }
+}
+
+/// Opens files that came from another app: a project file by itself, anything else in the open
+/// project or a new one, as the person says.
+Future<void> receive(Session s, List<String> all, NavigatorState? pages) async {
+  if (await isProjectFile(all.first)) {
+    pages?.popUntil((r) => r.isFirst);
+    if (s.isOpen) s.close();
+    return s.unpack(all.first);
+  }
+  var here = false;
+  if (s.isOpen && pages != null && pages.mounted) {
+    pages.popUntil((r) => r.isFirst);
+    final answer = await showDialog<bool>(
+      context: pages.context,
+      builder: (context) => AlertDialog(
+        title: Text(tr('Add what you shared'), style: heading),
+        actionsOverflowButtonSpacing: 8,
+        content: Text(s.name),
+        actions: [
+          Btn('Cancel', onTap: () => Navigator.pop(context)),
+          Btn('New project', onTap: () => Navigator.pop(context, false)),
+          Btn(
+            'To this project',
+            primary: true,
+            onTap: () => Navigator.pop(context, true),
+          ),
+        ],
+      ),
+    );
+    if (answer == null) return;
+    here = answer && s.isOpen;
+  }
+  if (!here) {
+    pages?.popUntil((r) => r.isFirst);
+    if (s.isOpen) s.close();
+    if (!s.create(p.basenameWithoutExtension(all.first), 1920, 1080)) return;
+  }
+  s.import(all, addToTimeline: true);
 }
 
 /// Licences of the engine's parts, written by `engine/licences.py`.
@@ -81,7 +133,8 @@ Stream<LicenseEntry> _licences() async* {
 }
 
 class App extends StatefulWidget {
-  const App(this.session, {super.key, this.problem});
+  const App(this.session, {super.key, this.problem, this.place});
+  final Place? place;
   final Session? session;
   final String? problem;
   @override
@@ -89,6 +142,9 @@ class App extends StatefulWidget {
 }
 
 class _AppState extends State<App> {
+  /// Another in each language, as everything is built anew then.
+  final _all = <String, GlobalKey<NavigatorState>>{};
+  GlobalKey<NavigatorState> get _pages => _all[language.value] ??= GlobalKey();
   final _snacks = GlobalKey<ScaffoldMessengerState>();
   StreamSubscription<String>? _sub;
   late final AppLifecycleListener _life;
@@ -118,6 +174,14 @@ class _AppState extends State<App> {
         );
     });
     widget.session?.addListener(_switch);
+    _open = widget.session?.project?['id'] as String?;
+    if (widget.session case final s?) {
+      onArrived = _receive;
+      for (final x in [s.exportPhase, s.making, s.moving, s.packing]) {
+        x.addListener(_receiveLater);
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) => _receive());
+    }
     _life = AppLifecycleListener(
       onPause: _leave,
       onExitRequested: () async {
@@ -129,8 +193,34 @@ class _AppState extends State<App> {
     );
   }
 
+  /// Whether something that was shared waits until other work is finished.
+  bool _later = false;
+
+  void _receiveLater() {
+    if (_later && !widget.session!.isBusy) _receive();
+  }
+
+  /// Takes what another app shared: into the open project, or into a new one.
+  Future<void> _receive() async {
+    final s = widget.session!;
+    _later = s.isBusy;
+    if (_later) {
+      return s.say('What you shared is added when the other work is finished');
+    }
+    final List<String> all;
+    try {
+      all = await takeArrived();
+    } on FileSystemException catch (e) {
+      return s.say(e.message);
+    }
+    if (all.isNotEmpty && mounted) {
+      await receive(s, all, _pages.currentState);
+    }
+  }
+
   void _leave() {
     final s = widget.session;
+    if (s != null) widget.place?.keep(s);
     s?.stopRecording();
     if (s != null && s.playing.value) s.togglePlay();
   }
@@ -138,6 +228,12 @@ class _AppState extends State<App> {
   @override
   void dispose() {
     widget.session?.removeListener(_switch);
+    if (widget.session case final s?) {
+      onArrived = () {};
+      for (final x in [s.exportPhase, s.making, s.moving, s.packing]) {
+        x.removeListener(_receiveLater);
+      }
+    }
     _sub?.cancel();
     _life.dispose();
     super.dispose();
@@ -155,6 +251,7 @@ class _AppState extends State<App> {
     debugShowCheckedModeBanner: false,
     theme: theme(),
     scaffoldMessengerKey: _snacks,
+    navigatorKey: _pages,
     builder: (_, page) => Stack(children: [page!, const _Copying()]),
     home: widget.session == null
         ? Scaffold(

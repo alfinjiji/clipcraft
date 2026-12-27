@@ -203,6 +203,43 @@ void main() {
     expect(await online.key('giphy'), isNull);
   });
 
+  test(
+    'favourites are kept, and a changed file cannot lead elsewhere',
+    () async {
+      final real = Online(home: () async => home.path);
+      Song song(String at) => Song(
+        title: 'Calm',
+        by: 'Someone',
+        length: const Duration(seconds: 65),
+        where: Uri.parse(at),
+        credit: 'x',
+      );
+      final small = Uri.parse('https://media.giphy.com/s');
+      expect((await real.favourites()).songs, isEmpty);
+      await real.keepFavourites((
+        songs: [
+          song('https://prod-1.storage.jamendo.com/a'),
+          song('content://media/external/audio/media/3'),
+          song('https://evil.example/a'),
+          song('file:///etc/passwd'),
+        ],
+        gifs: [Gif('a', small, small), Gif('b', small, Uri.parse('http://x/'))],
+      ));
+      final back = await real.favourites();
+      expect(
+        [for (final x in back.songs) x.where.scheme],
+        ['https', 'content'],
+      );
+      expect(back.songs.first.length.inSeconds, 65);
+      expect(back.gifs.single.title, 'a');
+      final file = File('${home.path}/favourites.json');
+      for (final bad in ['', '[]', '{"songs":[1,{}],"gifs":{}}', '{']) {
+        file.writeAsStringSync(bad);
+        expect((await real.favourites()).songs, isEmpty);
+      }
+    },
+  );
+
   test('titles become harmless names', () {
     expect(Online.fileName('../../etc/passwd'), 'etc passwd');
     expect(Online.fileName('...'), 'Untitled');

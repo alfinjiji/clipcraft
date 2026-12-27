@@ -17,8 +17,11 @@ import 'ui.dart';
 /// Given by the release build.
 const version = String.fromEnvironment('VERSION', defaultValue: 'development');
 
-/// Phones install new versions themselves, from the file on the release page.
-final canUpdate = Platform.isLinux || Platform.isWindows || Platform.isMacOS;
+final canUpdate =
+    Platform.isLinux ||
+    Platform.isWindows ||
+    Platform.isMacOS ||
+    Platform.isAndroid;
 
 /// A newer version, and the file that installs it here.
 typedef Release = ({
@@ -37,14 +40,14 @@ class UpdateError implements Exception {
   String toString() => message;
 }
 
-/// Looks for new versions on the project's release page. This is the only part of the app that
-/// connects to anything, and it does so only when asked to. Nothing about the user is sent.
+/// Looks for new versions on the project's release page, and only when asked to. Nothing about the user is sent.
 class Updater {
   Updater({this.api = _api, this.trusts = _trusts, String? suffix})
     : suffix =
           suffix ??
           switch (Platform.operatingSystem) {
             'windows' => '_windows_setup.exe',
+            'android' => '.apk',
             'macos' => '_macos_arm64.dmg',
             _ => '_amd64.deb',
           };
@@ -170,7 +173,7 @@ class Updater {
         sha256: hash,
       );
     }
-    throw UpdateError('Version $v is out, but not yet for this computer.');
+    throw UpdateError('Version $v is out, but not yet for this device.');
   });
 
   /// What changed, without the rest of the release notes.
@@ -274,6 +277,12 @@ enum _Step {
   installing,
   handed,
   installed,
+
+  /// A phone does not let this app install anything yet.
+  forbidden,
+
+  /// A phone cannot put it in the place of this one, which has another signature.
+  foreign,
 }
 
 /// Looks for a new version, and downloads and installs it if the user wants to.
@@ -295,12 +304,20 @@ class _UpdateDialogState extends State<UpdateDialog> {
   @override
   void initState() {
     super.initState();
+    onNotInstalled = (why) {
+      if (!mounted) return;
+      setState(() {
+        _step = _Step.found;
+        _problem = 'It was not installed. ${why ?? ''}'.trim();
+      });
+    };
     _look();
   }
 
   @override
   void dispose() {
     _updater.stop();
+    onNotInstalled = (_) {};
     super.dispose();
   }
 
@@ -324,6 +341,8 @@ class _UpdateDialogState extends State<UpdateDialog> {
   });
 
   Future<void> _get() => _try(() async {
+    // Asked first: some phones start the app anew when that is allowed.
+    if (Platform.isAndroid && !await mayInstall()) return _go(_Step.forbidden);
     _part = 0;
     _go(_Step.downloading);
     final folder = Directory(p.join((await folders()).$2, 'update'));
@@ -331,12 +350,20 @@ class _UpdateDialogState extends State<UpdateDialog> {
       if (mounted && (v - _part > 0.005 || v == 1)) setState(() => _part = v);
     });
     if (!mounted) return;
+    if (Platform.isAndroid) return _hand(file);
     _go(_Step.installing);
     final done = await install(file);
     _go(done ? _Step.installed : _Step.handed);
     // The Windows installer replaces files that are in use now, and starts the app again.
     if (Platform.isWindows) await _leave();
   });
+
+  /// Gives the file to the phone's own installer.
+  Future<void> _hand(File file) async {
+    _go(_Step.installing);
+    final foreign = await installApp(file.path) == 'other_key';
+    _go(foreign ? _Step.foreign : _Step.handed);
+  }
 
   Future<void> _leave() async {
     widget.s.engine.quit();
@@ -364,6 +391,7 @@ class _UpdateDialogState extends State<UpdateDialog> {
     final exporting = widget.s.exportPhase.value == ExportPhase.running;
     return AlertDialog(
       title: Text(tr('Updates'), style: heading),
+      actionsOverflowButtonSpacing: 8,
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -385,7 +413,12 @@ class _UpdateDialogState extends State<UpdateDialog> {
                       _Step.handed =>
                         Platform.isMacOS
                             ? 'Close ClipCraft and drag the new one from the window that opened onto Applications.'
+                            : Platform.isAndroid
+                            ? 'The phone asks whether to install it. ClipCraft closes for that; your projects stay.'
                             : 'The installer has started.',
+                      _Step.forbidden => 'The phone does not let ClipCraft install new versions yet. Allow it in the settings, then come back and try again.',
+                      _Step.foreign =>
+                        'The phone cannot put version ${_new!.version} in the place of this one, because they were signed with different keys. It is in your downloads. Save all projects first (on the start page), then remove ClipCraft, open clipcraft_${_new!.version}.apk from the downloads, and bring the projects back.',
                       _Step.installed =>
                         'Version ${_new!.version} is installed. Start ClipCraft again to use it.',
                     },
@@ -420,6 +453,10 @@ class _UpdateDialogState extends State<UpdateDialog> {
             primary: true,
             onTap: exporting ? null : _get,
           ),
+        if (_step == _Step.forbidden && _problem == null) ...[
+          const Btn('Open the settings', onTap: allowInstalling),
+          Btn('Try again', primary: true, onTap: _get),
+        ],
         if (_step == _Step.installed)
           Btn('Start again', primary: true, onTap: _again),
         if (_step != _Step.installing || _problem != null)

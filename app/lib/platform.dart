@@ -35,6 +35,12 @@ Future<void> showPlaying(bool on) async {
 /// Called when a film should stop playing: for a call, or because headphones were pulled out.
 void Function() onQuiet = () {};
 
+/// Called when another app shares something, or opens a project file with this one.
+void Function() onArrived = () {};
+
+/// Called when the system did not install a new version, with what it said about that.
+void Function(String?) onNotInstalled = (_) {};
+
 /// Hears from the phone when it gets hot, from 0 to 2, or wants memory back.
 void onStrain(void Function({int? heat, bool memory}) then) {
   if (!Platform.isAndroid) return;
@@ -46,6 +52,10 @@ void onStrain(void Function({int? heat, bool memory}) then) {
         then(heat: null, memory: true);
       case 'quiet':
         onQuiet();
+      case 'arrived':
+        onArrived();
+      case 'not_installed':
+        onNotInstalled(call.arguments as String?);
       case 'copying':
         copying.value = call.arguments as int;
     }
@@ -85,9 +95,11 @@ Future<(String, String)> folders() async {
 }
 
 /// Exports pass through the app's own storage on phones. Removes what an app that was
-/// closed halfway left behind; call before anything can be exported.
+/// closed halfway left behind, and a new version that was installed; call before anything can be exported.
 Future<void> clearUnfinished() async {
   if (!Platform.isAndroid) return;
+  final update = Directory(p.join((await folders()).$2, 'update'));
+  if (await update.exists()) await update.delete(recursive: true);
   final dir = Directory(await videosFolder());
   await for (final f in dir.list()) {
     await f.delete(recursive: true);
@@ -133,6 +145,82 @@ Future<bool> allowMicrophone() async =>
 
 /// Opens the phone's camera. Answers with the video, or null if none was made.
 Future<List<String>> film() => _copied('film');
+
+/// Copies of what another app shared with this one, or nothing.
+Future<List<String>> takeArrived() async =>
+    Platform.isAndroid ? await _copied('take_arrived') : const [];
+
+/// Whether the phone had closed the app behind another one, and it is opened again now.
+Future<bool> isReturning() async =>
+    Platform.isAndroid && (await _ask<bool>('returning') ?? false);
+
+/// A folder the person chooses, or null.
+Future<String?> pickFolder() async =>
+    Platform.isAndroid ? await _ask<String>('folder') : getDirectoryPath();
+
+/// Makes a folder in one that was chosen.
+Future<String> newFolder(String inside, String name) async {
+  if (Platform.isAndroid) {
+    return (await _ask<String>('new_folder', [inside, name]))!;
+  }
+  return (await Directory(p.join(inside, name)).create()).path;
+}
+
+/// Moves a file into such a folder.
+Future<void> putInto(String folder, String file) async {
+  if (Platform.isAndroid) return _ask<void>('put', [folder, file]);
+  if (p.dirname(file) != folder) {
+    await File(file).copy(p.join(folder, p.basename(file)));
+  }
+}
+
+/// The project files in a chosen folder, or in the newest save inside it: where and name.
+Future<List<(String, String)>> savedIn(String folder) async {
+  if (Platform.isAndroid) {
+    return [
+      for (final x in await _ask<List<Object?>>('saved', folder) ?? const [])
+        if (x case [final String at, final String name]) (at, name),
+    ];
+  }
+  List<(String, String)> files(String at) => [
+    for (final f in Directory(at).listSync().whereType<File>())
+      if (f.path.endsWith('.clipcraft'))
+        (f.path, p.basenameWithoutExtension(f.path)),
+  ]..sort((a, b) => a.$2.compareTo(b.$2));
+  final here = files(folder);
+  if (here.isNotEmpty) return here;
+  final saves = [
+    for (final d in Directory(folder).listSync().whereType<Directory>())
+      if (p.basename(d.path).startsWith('ClipCraft ')) d.path,
+  ]..sort();
+  for (final d in saves.reversed.take(20)) {
+    if (files(d) case final some when some.isNotEmpty) return some;
+  }
+  return const [];
+}
+
+/// A saved project file as one that can be read. A phone copies it into the app.
+Future<String?> takeSaved(String at) async =>
+    Platform.isAndroid ? (await _copied('take_saved', at)).firstOrNull : at;
+
+/// Whether the phone lets this app install new versions.
+Future<bool> mayInstall() async => await _ask<bool>('may_install') ?? true;
+
+/// Hands a new version to the phone. Answers `started`, or `other_key` if it cannot replace
+/// this one and lies in the downloads instead.
+Future<String> installApp(String path) async =>
+    await _ask<String>('install', path) ?? 'started';
+
+/// Opens the phone's setting for that.
+Future<void> allowInstalling() => _ask<void>('allow_installing');
+
+/// The device, and how the app ended lately, as far as the system tells.
+Future<String> endings() async => Platform.isAndroid
+    ? await _ask<String>('problems') ?? ''
+    : '${Platform.operatingSystem} ${Platform.operatingSystemVersion}\n';
+
+/// Offers the apps that can send a text.
+Future<void> shareText(String text) => _ask<void>('share_text', text);
 
 /// Files the phone copied into the app.
 Future<List<String>> _copied(String how, [Object? arguments]) async {
@@ -431,11 +519,16 @@ Future<bool> saveText(String name, String text) async {
   return true;
 }
 
+/// A name with nothing in it that a file may not have.
+String plainName(String name) {
+  final s = name.replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), ' ').trim();
+  return s.isEmpty ? 'Video' : s;
+}
+
 /// Where to write a project file: the chosen place, or on a phone one of the app's own, from
 /// which [deliver] takes it.
 Future<String?> packTarget(String name) async {
-  final file =
-      '${name.replaceAll(RegExp(r'[\x00-\x1f<>:"/\\|?*]'), ' ').trim()}.clipcraft';
+  final file = '${plainName(name)}.clipcraft';
   if (Platform.isAndroid) return p.join(await videosFolder(), file);
   final to = (await getSaveLocation(suggestedName: file))?.path;
   return to == null || to.endsWith('.clipcraft') ? to : '$to.clipcraft';

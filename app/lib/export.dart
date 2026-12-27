@@ -317,6 +317,11 @@ class _ExportViewState extends State<ExportView> {
           ),
         ),
       if (codec != 'picture') ..._which(row),
+      if (_rate case final double rate)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 14),
+          child: Text(tr('About ${_weight(rate)}'), style: small),
+        ),
       Btn(
         switch (codec) {
           'gif' => 'Export GIF',
@@ -333,8 +338,35 @@ class _ExportViewState extends State<ExportView> {
     ];
   }
 
-  double get _length =>
-      part == null ? secondsOf(widget.s.duration) : part!.end - part!.start;
+  double get _length => widget.several.isNotEmpty
+      ? [
+          for (final p in widget.several)
+            if (chosen.contains(p['id'])) secondsOf(p['duration']),
+        ].fold(0, (a, b) => a + b)
+      : part == null
+      ? secondsOf(widget.s.duration)
+      : part!.end - part!.start;
+
+  /// Megabits a second of the picture, where the size is known beforehand. Phones keep to a
+  /// rate; the encoder of a computer uses as much as each picture needs.
+  double? get _rate {
+    if (_length <= 0) return null;
+    if (codec == 'sound') return 0;
+    // 48000 times a second, two channels of 24 bits, instead of the 0.19 of AAC.
+    if (codec == 'wave') return 2.304 - 0.19;
+    if (!touch || !_moves || codec == 'clear' || quality == 'own') return null;
+    // As in `export.rs`, on a canvas of 16:9 unless the open one says otherwise.
+    final (w, h) = widget.several.isEmpty
+        ? (widget.s.width, widget.s.height)
+        : (16, 9);
+    final area = size * size * (w > h ? w / h : h / w);
+    final each = switch (quality) {
+      'small' => 0.05,
+      'best' => 0.2,
+      _ => 0.1,
+    };
+    return area * fps * each / 1e6;
+  }
 
   String _weight(double megabits) {
     final mb = (megabits + 0.19) * _length / 8;

@@ -6,6 +6,7 @@ import 'dart:ui' show Offset;
 
 import 'package:collection/collection.dart' show lowerBound;
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as path;
 
 import 'captions.dart';
 import 'engine.dart';
@@ -365,6 +366,20 @@ class Session extends ChangeNotifier {
 
   /// How far writing or reading a project file is, 0..1, while it runs.
   final packing = ValueNotifier<double?>(null);
+
+  /// While all projects are saved into a folder or brought back: which one, of how many, and
+  /// its name.
+  final moving = ValueNotifier<(int, int, String)?>(null);
+
+  /// Who waits for the project file that is being written or read.
+  Completer<Map<String, dynamic>>? _waiting;
+
+  /// Whether something runs that a new project would get in the way of.
+  bool get isBusy =>
+      exportPhase.value == ExportPhase.running ||
+      making.value ||
+      moving.value != null ||
+      packing.value != null;
 
   /// Lines that show what phones and apps cover.
   final guides = ValueNotifier<bool>(false);
@@ -1327,9 +1342,103 @@ class Session extends ChangeNotifier {
     }
   }
 
-  Future<void> unpack() async {
+  /// Reads or writes a project file and waits for it. Answers with what went wrong, `''` if
+  /// it was stopped, or null.
+  Future<String?> _packed(String cmd, Map<String, dynamic> args) async {
+    final done = _waiting = Completer();
     try {
-      final from = await pickAny();
+      engine.call(cmd, args);
+      packing.value = 0;
+      final e = await done.future;
+      if (e['cancelled'] == true) return '';
+      return e['error'] as String?;
+    } on EngineError catch (e) {
+      return e.message;
+    } finally {
+      _waiting = null;
+    }
+  }
+
+  /// Saves projects into a new folder inside [folder], one file for each. One that fails does
+  /// not stop the others. Answers with how many were saved, and what was not.
+  Future<(int, List<String>)> saveAll(
+    List<Map<String, dynamic>> all,
+    String folder,
+    DateTime now,
+  ) => _each(
+    [for (final p in all) (p['id'] as String, p['name'] as String)],
+    () async {
+      String two(int v) => '$v'.padLeft(2, '0');
+      final day = '${now.year}-${two(now.month)}-${two(now.day)}';
+      // The newest is the last in alphabetical order.
+      final time = '${two(now.hour)}.${two(now.minute)}.${two(now.second)}';
+      return newFolder(folder, 'ClipCraft $day $time');
+    },
+    (id, name, into, taken) async {
+      var own = plainName(name);
+      for (var i = 2; !taken.add(own.toLowerCase()); i++) {
+        own = '${plainName(name)} $i';
+      }
+      final to = path.join(
+        Platform.isAndroid ? await videosFolder() : into,
+        '$own.clipcraft',
+      );
+      final problem = await _packed('pack', {'path': to, 'project': id});
+      if (problem != null) return problem;
+      try {
+        await putInto(into, to);
+      } finally {
+        if (Platform.isAndroid) await File(to).delete();
+      }
+      return null;
+    },
+  );
+
+  /// Brings back projects from files in such a folder.
+  Future<(int, List<String>)> bringBack(List<(String, String)> files) =>
+      _each(files, () async => '', (at, name, _, _) async {
+        final from = await takeSaved(at);
+        return from == null ? '' : _packed('unpack', {'path': from});
+      });
+
+  Future<(int, List<String>)> _each(
+    List<(String, String)> all,
+    Future<String> Function() begin,
+    Future<String?> Function(String, String, String, Set<String>) work,
+  ) async {
+    final taken = <String>{}, missed = <String>[];
+    var done = 0;
+    if (all.isEmpty) return (0, missed);
+    moving.value = (1, all.length, all.first.$2);
+    try {
+      final into = await begin();
+      for (final (i, (id, name)) in all.indexed) {
+        moving.value = (i + 1, all.length, name);
+        String? problem;
+        try {
+          problem = await work(id, name, into, taken);
+        } on FileSystemException catch (e) {
+          problem = e.message;
+        }
+        if (problem == '') {
+          missed.add('Stopped at $name');
+          break;
+        }
+        problem == null
+            ? done++
+            : missed.add('$name: ${tr(_sentence(problem))}');
+      }
+    } on FileSystemException catch (e) {
+      missed.add(tr(e.message));
+    } finally {
+      moving.value = null;
+    }
+    return (done, missed);
+  }
+
+  Future<void> unpack([String? file]) async {
+    try {
+      final from = file ?? await pickAny();
       if (from == null) return;
       if (run('unpack', {'path': from}, true) != null) {
         packing.value = 0;
@@ -1761,6 +1870,8 @@ class Session extends ChangeNotifier {
         ];
         if (words.isEmpty) return say('No speech was heard');
         heardWords(c, words);
+      case 'packed' || 'made' when _waiting != null:
+        _waiting!.complete(e);
       case 'packed':
         if (e['cancelled'] == true) return;
         if (e['error'] case final String m) return say(_sentence(m));

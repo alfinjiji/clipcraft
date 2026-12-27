@@ -25,7 +25,7 @@ platform documentation, and general editing conventions (timeline, trim handles,
 | Text | 21 styles, fonts, letter and line spacing, two-colour fills, single words in another colour, finding and replacing in captions, glow, arcs, outline, shadow, backing, typewriter, word by word, highlighted words, letters that rise, drop, appear or gather, SRT and VTT import, SRT export, 12 shape stickers, 16 that move, stickers and repeating GIFs from GIPHY, emoji, captions from speech in 14 languages, in 21 more and translated between 44 with files the user adds, reading aloud | |
 | Sound | Tracks, one heard alone, volume and left-right keyframes, fades, detach, waveforms, voice-over with a text to read out, beat markers, noise removal, a three-part equaliser, 13 voice changers, clearer speech, several takes, a loudness meter, lowering under other sound, equal loudness, natural pitch, 27 sound effects, 8 composed tunes of any length, searching free songs online and the songs on a phone, with credits, listening before adding, taking voices and music apart | |
 | Output | MP4 in H.264 or HEVC with AAC, 720p to 4K, 24 to 60 fps; HDR (HEVC, 10 bits, HLG) where the encoder allows; GIF, M4A and WAV sound, PNG picture; on computers also MOV with ProRes 4444 and no background; everything or a part, own bit rate, a chosen cover, several projects in a row | |
-| Projects | Choosing from any gallery app of the phone, filming with the phone's camera app, recording the screen on Android, Linux and Windows, atomic saves with a backup, one file that holds a project and its media, reopen, relink, copying a project, recently deleted for 30 days, settings and storage, menus in three languages, changeable keys, updating from inside the desktop app | Recording the screen on a Mac |
+| Projects | Choosing from any gallery app of the phone, filming with the phone's camera app, recording the screen on Android, Linux and Windows, atomic saves with a backup, one file that holds a project and its media, saving all projects into a folder and back, taking what other Android apps share, coming back to the same place, a report of problems, reopen, relink, copying a project, recently deleted for 30 days, settings and storage, menus in three languages, changeable keys, updating from inside the app, except on an Android signed with another key | Recording the screen on a Mac |
 | Platforms | Linux; Android 10 and newer, run so far only in an emulator; Windows 10 and newer and Macs with Apple chips, run so far only on test machines | iOS: needs a paid Apple developer account to install. Web: needs another engine, as browsers cannot run this one |
 
 The design shows some of the unbuilt items. The app must not show a control before it works.
@@ -97,6 +97,11 @@ In place:
   - Searching music, GIFs and stickers (`online.dart`): HTTPS to Openverse, Jamendo and GIPHY and the places their files are kept,
     checked again at every redirect. Only the words searched for and the person's own key are sent. Answers are
     untrusted and their sizes limited; what is downloaded is read like any other media file.
+- The Android app hands a new version to the system only after its bytes and its signer were checked; the system asks
+  the person. The answer goes to a receiver that other apps cannot reach.
+- Other apps can share files with the Android app only as `content`, never as a path. Each is copied and then read like any
+  other file. Project files are known by their first bytes, not their name.
+- Problems are noted in a file on the device. Nothing sends it; the person reads it and passes it on.
 - The Android app may read the songs on the phone only once the person looks for them there. Videos and photos need no permission:
   the gallery hands over what was chosen.
 - FFmpeg may open local files only, and playlist formats that point at other files are refused.
