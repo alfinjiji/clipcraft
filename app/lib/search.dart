@@ -507,8 +507,9 @@ class _SongSearchState extends State<SongSearch> {
       child: Row(
         children: [
           if (wanted == x.where)
+            // As large as the button, so that the list stays in place.
             SizedBox.square(
-              dimension: touch ? 44 : 32,
+              dimension: 36,
               child: Center(
                 child: SizedBox.square(
                   dimension: 18,

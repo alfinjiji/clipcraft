@@ -959,8 +959,11 @@ void main() {
     s.selected = s.tracks.first.clips.first.id;
     s.toggle(s.tracks.first.clips.last.id);
     await pump(t);
+    // As on a phone, where it hides the tools of the one clip that comes out.
+    s.picking.value = true;
     await tapOn(t, find.text('Use as several cameras'));
     await until(t, () => !s.findingKeys.value);
+    expect(s.picking.value, isFalse);
     final all = s.tracks.first.clips;
     expect(all.length, 1);
     expect(all.first.cameras.length, 2);

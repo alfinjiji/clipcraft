@@ -693,6 +693,7 @@ class Session extends ChangeNotifier {
 
   bool _apply(dynamic s) {
     if (s == null) return false;
+    final were = several;
     final next = (s['project'] as Map).cast<String, dynamic>();
     if (project != null) _fill(next, project!);
     project = next;
@@ -714,8 +715,9 @@ class Session extends ChangeNotifier {
     if (find(_selected) == null) {
       _selected = _others.firstOrNull;
       _others.remove(_selected);
-      if (_selected == null) picking.value = false;
     }
+    // Selecting several is over once an edit leaves one of them, or none.
+    if (_selected == null || (were && !several)) picking.value = false;
     if (drawing.value != null && find(drawing.value) == null) {
       drawing.value = null;
     }
