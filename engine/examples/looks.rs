@@ -16,7 +16,7 @@ fn main() -> Result<(), String> {
     for path in [first, second] {
         let a = probe(path)?;
         ed.add_asset(a.clone());
-        ed.apply(Edit::AddMedia { asset: a.id, at: ed.project.duration(), overlay: false }, "")?;
+        ed.apply(Edit::AddMedia { asset: a.id, at: ed.project.duration(), overlay: false, sound: false }, "")?;
     }
     let mut r = Renderer::new()?;
     let mut pool = FramePool::new((320, 180));

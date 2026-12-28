@@ -21,6 +21,8 @@ void main() {
       openverse: at,
       giphy: at,
       jamendo: at,
+      commons: at,
+      youtube: at,
       trusts: (u) => u.host == '127.0.0.1',
       home: () async => home.path,
     );
@@ -47,6 +49,41 @@ void main() {
                 {'title': 'No address'},
                 'nonsense',
               ],
+            }),
+          );
+        case '/v1/audio/01234567-89ab-cdef-0123-456789abcdef/':
+          to.write(
+            jsonEncode({
+              'title': 'By link',
+              'url': '$at/song',
+              'license': 'by',
+              'license_version': '4.0',
+              'attribution': 'By me',
+            }),
+          );
+        case '/oembed':
+          to.write(jsonEncode({'title': 'Band - Blue Rain (Official Video)'}));
+        case '/w/api.php':
+          to.write(
+            jsonEncode({
+              'query': {
+                'pages': [
+                  {
+                    'title': 'File:Old tune.ogg',
+                    'imageinfo': [
+                      {
+                        'url': '$at/song',
+                        'mime': 'application/ogg',
+                        'duration': 12.5,
+                        'extmetadata': {
+                          'Artist': {'value': '<a href="x">Ann &amp; Bo</a>'},
+                          'LicenseShortName': {'value': 'CC BY 3.0'},
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
             }),
           );
         case '/v3.0/tracks/':
@@ -261,6 +298,53 @@ void main() {
       }
     },
   );
+
+  test('links lead to free songs, and never to the sound of others', () async {
+    final one = await online.link(
+      'https://openverse.org/audio/01234567-89ab-cdef-0123-456789abcdef?q=x',
+    );
+    expect((one.similar, one.songs.single.title), (false, 'By link'));
+    final old = await online.link(
+      'commons.wikimedia.org/wiki/File:Old_tune.ogg',
+    );
+    expect(
+      (old.songs.single.title, old.songs.single.by, old.songs.single.kind),
+      ('Old tune', 'Ann & Bo', 'ogg'),
+    );
+    expect(old.songs.single.credit, contains('CC BY 3.0'));
+
+    asked.clear();
+    final like = await online.link('https://youtu.be/abcdefghijk?si=1');
+    expect(like.similar, isTrue);
+    expect(like.songs, isNotEmpty);
+    expect(asked.map((u) => u.path), ['/oembed', '/v1/audio/']);
+    expect(asked.last.queryParameters['q'], 'Blue Rain');
+    // The site is no place to download from.
+    expect(Online().trusts(Uri.parse('https://www.youtube.com/x')), isFalse);
+
+    for (final bad in [
+      'https://evil.example/song.mp3',
+      'https://youtube.com/playlist?list=x',
+      'https://openverse.org/about',
+      'https://notyoutube.com/watch?v=abcdefghijk',
+    ]) {
+      await expectLater(online.link(bad), throwsA(isA<OnlineError>()));
+    }
+    expect(Online.isLink('calm piano'), isFalse);
+    expect(Online.isLink('AC/DC'), isFalse);
+  });
+
+  test('a mood is searched for once in a while', () async {
+    final first = await online.mood('happy', 1);
+    final n = asked.length;
+    final again = await online.mood('happy', 1);
+    expect(asked, hasLength(n));
+    expect(again.$1.map((x) => x.title), first.$1.map((x) => x.title));
+    expect(again.$2, first.$2);
+    File(p.join(home.path, 'moods.json')).writeAsStringSync('{"happy": 3');
+    expect((await online.mood('happy', 1)).$1, isNotEmpty);
+    expect(asked.length, greaterThan(n));
+  });
 
   test('titles become harmless names', () {
     expect(Online.fileName('../../etc/passwd'), 'etc passwd');

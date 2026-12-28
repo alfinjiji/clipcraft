@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import 'editor.dart';
 import 'engine.dart';
+import 'guide.dart';
 import 'home.dart';
 import 'keep.dart';
 import 'platform.dart';
@@ -27,6 +28,7 @@ Future<void> main(List<String> files) async {
     final (data, cache) = await folders();
     Problems(data).watch();
     place = Place(data);
+    guide.load(data);
     final engine = NativeEngine(data, cache);
     // After the engine has ended an export that lost its interface.
     await clearUnfinished();

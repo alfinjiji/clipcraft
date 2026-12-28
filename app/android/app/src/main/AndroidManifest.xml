@@ -5,7 +5,11 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- Only to hand a new version to the system, which asks before it installs it. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
-    <!-- Only once the songs on the phone are searched. Android 12 and older know the second. -->
+    <!-- Only once the person opens the grid of videos and photos. The last lets them allow only some. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/>
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"/>
+    <!-- Only once the songs on the phone are searched. Android 12 and older know the second, for pictures, too. -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
     <!-- Only while the screen is recorded, which Android asks about each time. -->

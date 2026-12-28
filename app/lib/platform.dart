@@ -306,6 +306,66 @@ Future<List<Gallery>> galleries() async => [
 Future<List<String>> pickFrom(Gallery g, String kind) =>
     _copied('pick_from', [g.app, g.screen, g.action, kind]);
 
+/// A video or photo in the phone's library.
+class Picture {
+  const Picture(
+    this.at,
+    this.album,
+    this.name, {
+    required this.isFilm,
+    this.length = 0,
+  });
+  final String at, album, name;
+
+  /// Whether it is a video, and its milliseconds.
+  final bool isFilm;
+  final int length;
+}
+
+/// How much of the phone's videos and photos the app may see.
+enum Access { all, some, none }
+
+/// The videos and photos on a phone.
+class PhonePictures {
+  const PhonePictures();
+
+  /// With [ask], the phone asks the person first if need be.
+  Future<Access> access({bool ask = false}) async =>
+      switch (await _ask<String>('pictures_access', ask)) {
+        'all' => Access.all,
+        'some' => Access.some,
+        _ => Access.none,
+      };
+
+  /// All of them, the newest first.
+  Future<List<Picture>> list() async => [
+    for (final x in await _ask<List<Object?>>('pictures') ?? const [])
+      if (x case [
+        final String at,
+        final bool film,
+        final int length,
+        final String album,
+        final String name,
+      ])
+        Picture(at, album, name, isFilm: film, length: length),
+  ];
+
+  /// A small picture of one, or null if it has none.
+  Future<Uint8List?> small(String at, int side) =>
+      _ask<Uint8List>('picture_small', [at, side]);
+
+  /// Copies them into the app, in this order.
+  Future<List<String>> take(List<String> all) => _copied('take_pictures', all);
+
+  /// Opens the phone's settings of this app, where a refusal can be taken back.
+  Future<void> openSettings() => _ask<void>('app_settings');
+}
+
+/// Null where files are chosen in a window of the system instead.
+PhonePictures? phonePictures = Platform.isAndroid
+    ? const PhonePictures()
+    : null;
+
 /// The songs on a phone: where, title, artist and milliseconds. Null if that is not allowed.
 Future<List<(Uri, String, String, int)>?> phoneSongs() async {
   final all = await _ask<List<Object?>>('songs');
@@ -357,13 +417,18 @@ Future<List<String>> pickMedia({
   return [for (final f in files) f.path];
 }
 
-/// Reads [text] aloud into a sound file, on this device. [language] is a two-letter code.
-Future<String> speak(String text, String? language) async {
+/// A name for a folder in `media` that no other has.
+String randomId() {
   final random = Random.secure();
-  final id = [
+  return [
     for (var i = 0; i < 16; i++)
       random.nextInt(256).toRadixString(16).padLeft(2, '0'),
   ].join();
+}
+
+/// Reads [text] aloud into a sound file, on this device. [language] is a two-letter code.
+Future<String> speak(String text, String? language) async {
+  final id = randomId();
   // `media` is where the engine clears out files no project uses.
   final dir = Directory(p.join((await folders()).$1, 'media', id));
   await dir.create(recursive: true);

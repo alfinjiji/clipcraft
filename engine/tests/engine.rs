@@ -583,6 +583,31 @@ fn project(state: &Value) -> Project {
 }
 
 #[test]
+fn stickers_are_cut_out_of_pictures() {
+    let app = App::new();
+    let to = app.1.join("cut.png");
+    let cut = |file: &str, person: bool| {
+        let _ = std::fs::remove_file(&to);
+        app.call(json!({ "cmd": "cut_out", "path": media().join(file), "to": to, "person": person }));
+        app.wait("cutout", 1).remove(0)
+    };
+    let e = cut("person.mp4", true);
+    assert!(e.get("error").is_none(), "{e}");
+    let p = tiny_skia::Pixmap::load_png(&to).unwrap();
+    // Nothing of the empty field on the right is left, the face is whole and the corner is clear.
+    assert!(p.width() < 330, "{}", p.width());
+    assert_eq!(p.pixel(0, 0).unwrap().alpha(), 0);
+    assert!(p.pixel(p.width() / 2, p.height() / 3).unwrap().alpha() > 250);
+    // All of it, with nothing taken away.
+    assert!(cut("still.png", false).get("error").is_none());
+    let p = tiny_skia::Pixmap::load_png(&to).unwrap();
+    assert!((p.width(), p.height()) == (900, 600) && p.pixels().iter().all(|x| x.alpha() == 255));
+    assert!(cut("green.mp4", true)["error"].as_str().unwrap().contains("no person"));
+    assert!(!to.exists());
+    assert!(cut("tone.mp3", false).get("error").is_some());
+}
+
+#[test]
 fn people_are_cut_out_and_followed() {
     let app = App::new();
     app.call(json!({ "cmd": "create", "name": "p", "width": 720, "height": 1280, "fps": 30 }));

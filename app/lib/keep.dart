@@ -106,54 +106,14 @@ class _KeepDialogState extends State<KeepDialog> {
       final all = found ?? const [];
       return PopScope(
         canPop: now == null,
-        child: AlertDialog(
-          title: Text(tr('Save or bring back projects'), style: heading),
-          actionsOverflowButtonSpacing: 8,
-          content: SizedBox(
-            width: 420,
-            child: SingleChildScrollView(
-              child: column([
-                if (now case (final n, final of, final name)) ...[
-                  Text(tr('$n of $of'), style: heading),
-                  Text(name, overflow: TextOverflow.ellipsis),
-                  LinearProgressIndicator(value: part),
-                ] else if (all.isEmpty) ...[
-                  const Empty(
-                    'Puts every project with its videos, photos and sounds into a folder you choose, for example before you remove ClipCraft or change to another phone. From there they can be brought back.',
-                  ),
-                  Btn(
-                    'Save all projects',
-                    icon: 'folder',
-                    onTap: projects.isEmpty ? null : _save,
-                  ),
-                  Btn(
-                    'Bring back from a folder',
-                    icon: 'open',
-                    onTap: looking ? null : _look,
-                  ),
-                ] else ...[
-                  const Empty(
-                    'Projects with a name that is already here are left out unless you choose them.',
-                  ),
-                  for (final (at, name) in all)
-                    toggle(
-                      name,
-                      chosen.contains(at),
-                      (v) => setState(
-                        () => v ? chosen.add(at) : chosen.remove(at),
-                      ),
-                    ),
-                ],
-                if (now == null && result.isNotEmpty)
-                  Text(tr(result), style: const TextStyle(fontSize: 14)),
-                if (now == null && missed.isNotEmpty)
-                  Text(
-                    '${tr('Not done:')}\n${missed.join('\n')}',
-                    style: const TextStyle(fontSize: 13, height: 1.5),
-                  ),
-              ]),
-            ),
-          ),
+        child: SheetFrame(
+          title: 'Back up and restore',
+          about: now != null
+              ? null
+              : all.isEmpty
+              ? 'A backup is a folder with all your projects and their videos, photos and sounds. Make one before you remove ClipCraft or change to another phone.'
+              : 'Choose what to bring back. Projects with a name that is already here are left out at first.',
+          closes: now == null,
           actions: [
             if (now != null)
               Btn(
@@ -163,16 +123,69 @@ class _KeepDialogState extends State<KeepDialog> {
                   widget.s.run('stop_packing');
                 },
               )
-            else ...[
-              if (all.isNotEmpty)
-                Btn(
-                  'Bring back',
-                  primary: true,
-                  onTap: chosen.isEmpty ? null : _bring,
-                ),
-              Btn('Close', onTap: () => Navigator.pop(context)),
+            else if (all.isNotEmpty) ...[
+              Btn('Back', onTap: () => setState(() => found = null)),
+              Btn(
+                'Bring back',
+                primary: true,
+                onTap: chosen.isEmpty ? null : _bring,
+              ),
             ],
           ],
+          child: column([
+            if (now case (final n, final of, final name)) ...[
+              Text(tr('$n of $of'), style: heading),
+              Text(name, overflow: TextOverflow.ellipsis),
+              LinearProgressIndicator(
+                value: part,
+                minHeight: 6,
+                borderRadius: BorderRadius.circular(3),
+                backgroundColor: C.line,
+              ),
+            ] else if (all.isEmpty)
+              RowGroup(color: C.ink, [
+                ListRow(
+                  icon: 'safe',
+                  title: 'Save all projects',
+                  about: switch (projects.length) {
+                    0 => 'There is nothing to save yet',
+                    1 => '1 project, into a folder you choose',
+                    final n => '$n projects, into a folder you choose',
+                  },
+                  onTap: projects.isEmpty ? null : _save,
+                ),
+                ListRow(
+                  icon: 'back_up',
+                  title: 'Bring back from a folder',
+                  about: 'Choose the folder of an earlier backup',
+                  onTap: looking ? null : _look,
+                ),
+              ])
+            else
+              RowGroup(color: C.ink, [
+                for (final (at, name) in all)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 4,
+                    ),
+                    child: toggle(
+                      name,
+                      chosen.contains(at),
+                      (v) => setState(
+                        () => v ? chosen.add(at) : chosen.remove(at),
+                      ),
+                    ),
+                  ),
+              ]),
+            if (now == null && result.isNotEmpty)
+              Text(tr(result), style: const TextStyle(fontSize: 14)),
+            if (now == null && missed.isNotEmpty)
+              Text(
+                '${tr('Not done:')}\n${missed.join('\n')}',
+                style: const TextStyle(fontSize: 13, height: 1.5),
+              ),
+          ]),
         ),
       );
     },

@@ -96,6 +96,9 @@ enum Command {
     /// here; answers with a `made` event.
     Draft { name: String, width: u32, height: u32, fps: u32, paths: Vec<String>, #[serde(default)] tune: Option<String>, #[serde(default)] music: Option<String>, length: Time },
     StopFinding,
+    /// Makes a small PNG of a picture's file, for a sticker: all of it, or only the person in it.
+    /// Answers with a `cutout` event.
+    CutOut { path: String, to: PathBuf, person: bool },
     /// Plays a sound file of the project or any other, a sound effect or music, on its own.
     TryOut { #[serde(default)] file: Option<PathBuf>, #[serde(default)] asset: Option<String>, #[serde(default)] sound: Option<String>, #[serde(default)] music: Option<String> },
     StopTrial,
@@ -1071,6 +1074,19 @@ impl Engine {
                 });
                 Value::Null
             }
+            Command::CutOut { path, to, person } => {
+                let me = self.clone();
+                let here = self.working.clone();
+                in_background(move || {
+                    let _here = here;
+                    let r = crate::study::cut_out(&path, person).and_then(|png| std::fs::write(&to, png).map_err(|e| format!("cannot write the sticker: {e}")));
+                    me.event(match r {
+                        Ok(()) => json!({ "type": "cutout", "path": to }),
+                        Err(e) => json!({ "type": "cutout", "path": to, "error": e }),
+                    });
+                });
+                Value::Null
+            }
             Command::StopFinding => {
                 if let Some(f) = &inner.finding {
                     f.store(true, SeqCst);
@@ -1170,7 +1186,7 @@ impl Engine {
                         a
                     }
                 };
-                let select = ed.apply(Edit::AddMedia { asset: a.id, at, overlay: false }, "")?;
+                let select = ed.apply(Edit::AddMedia { asset: a.id, at, overlay: false, sound: false }, "")?;
                 self.changed(ed);
                 Self::state(ed, select)
             }
@@ -1451,7 +1467,7 @@ impl Engine {
                     // If the first was deleted meanwhile, this one stands alone.
                     let edit = match again.filter(|id| ed.project.clip(id).is_some()) {
                         Some(clip) => Edit::AddTake { clip, asset: a.id.clone(), at },
-                        None => Edit::AddMedia { asset: a.id.clone(), at, overlay: false },
+                        None => Edit::AddMedia { asset: a.id.clone(), at, overlay: false, sound: false },
                     };
                     let select = ed.apply(edit, "")?;
                     self.changed(ed);

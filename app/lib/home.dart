@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import 'export.dart';
+import 'guide.dart';
 import 'keep.dart';
 import 'keys.dart';
 import 'panels.dart';
@@ -23,6 +24,21 @@ class Home extends StatefulWidget {
 class _HomeState extends State<Home> {
   late List<Map<String, dynamic>> projects = widget.s.projects();
   String ratio = '16:9', query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    // Once, for whoever has just installed it.
+    if (guide.isNew) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && projects.isEmpty) {
+          showGuide(context);
+        } else {
+          guide.welcomed();
+        }
+      });
+    }
+  }
 
   String _nextName() {
     final taken = {for (final p in projects) p['name']};
@@ -60,6 +76,10 @@ class _HomeState extends State<Home> {
     );
   }
 
+  /// How many deleted projects can be restored.
+  late int gone = _gone();
+  int _gone() => ((widget.s.run('deleted') as List?) ?? const []).length;
+
   late List<Map<String, dynamic>> templates = _templates();
   List<Map<String, dynamic>> _templates() =>
       ((widget.s.run('templates') as List?) ?? const []).cast();
@@ -69,6 +89,7 @@ class _HomeState extends State<Home> {
     setState(() {
       projects = widget.s.projects();
       templates = _templates();
+      gone = _gone();
     });
   }
 
@@ -152,7 +173,7 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> _dialog(Widget child) async {
-    await showDialog<void>(context: context, builder: (_) => child);
+    await showSheet<void>(context, child);
     _refresh();
   }
 
@@ -195,8 +216,17 @@ class _HomeState extends State<Home> {
                           ),
                         ),
                         IconBtn(
+                          'help',
+                          'How to make a video',
+                          size: 44,
+                          iconSize: 20,
+                          onTap: () => showGuide(context),
+                        ),
+                        IconBtn(
                           'gear',
                           'Settings',
+                          size: 44,
+                          iconSize: 20,
                           onTap: () => _dialog(Settings(widget.s)),
                         ),
                       ],
@@ -204,113 +234,16 @@ class _HomeState extends State<Home> {
                     const SizedBox(height: 28),
                     _start(phone),
                     const SizedBox(height: 36),
-                    ValueListenableBuilder(
-                      valueListenable: widget.s.making,
-                      builder: (_, busy, _) => Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            tr(
-                              busy &&
-                                      (widget.s.packing.value == null ||
-                                          widget.s.drafting.value)
-                                  ? 'Making your video…'
-                                  : 'Templates',
-                            ),
-                            style: heading.copyWith(fontSize: 20),
-                          ),
-                          const SizedBox(height: 16),
-                          SizedBox(
-                            // Room for a name in two lines, however large.
-                            height:
-                                (phone ? 170 : 200) +
-                                6 +
-                                MediaQuery.textScalerOf(context).scale(12) *
-                                    3.4,
-                            child: ListView.separated(
-                              scrollDirection: Axis.horizontal,
-                              // On a phone they come in from its edge.
-                              clipBehavior: phone
-                                  ? ui.Clip.none
-                                  : ui.Clip.hardEdge,
-                              itemCount: templates.length,
-                              separatorBuilder: (_, _) =>
-                                  const SizedBox(width: 12),
-                              itemBuilder: (_, i) =>
-                                  _template(templates[i], phone ? 170 : 200),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            tr('Projects'),
-                            style: heading.copyWith(fontSize: 20),
-                          ),
-                        ),
-                        if (projects.length > 6 || query.isNotEmpty)
-                          SizedBox(
-                            width: phone ? 160 : 240,
-                            child: Field(
-                              query,
-                              (_) {},
-                              label: 'Search projects',
-                              hint: 'Search projects',
-                              onChanged: (v) => setState(() => query = v),
-                            ),
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 16),
-                    if (projects.isEmpty)
-                      const Empty(
-                        'Your projects appear here. Everything is kept on this device.',
-                      )
-                    else if (shown.isEmpty)
-                      const Empty('Nothing matches.')
-                    else
-                      TileGrid(width: phone ? 170 : 270, [
-                        for (final p in shown) _project(p),
-                      ]),
-                    const SizedBox(height: 24),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          if (filled.length > 1)
-                            Btn(
-                              'Export several',
-                              icon: 'many',
-                              onTap: () => showExport(
-                                context,
-                                widget.s,
-                                phone,
-                                several: filled,
-                              ),
-                            ),
-                          Btn(
-                            'Save or bring back projects',
-                            icon: 'folder',
-                            onTap: () => widget.s.isBusy
-                                ? widget.s.say(
-                                    'Wait until the other work is finished',
-                                  )
-                                : _dialog(KeepDialog(widget.s)),
-                          ),
-                          Btn(
-                            'Recently deleted',
-                            icon: 'trash',
-                            onTap: () => _dialog(Deleted(widget.s)),
-                          ),
-                        ],
-                      ),
-                    ),
+                    // Whoever has projects came back for them; the others look for a way to begin.
+                    if (projects.isNotEmpty) ...[
+                      _projects(phone, shown, filled),
+                      const SizedBox(height: 32),
+                      _templateRow(phone),
+                    ] else ...[
+                      _templateRow(phone),
+                      const SizedBox(height: 20),
+                      _projects(phone, shown, filled),
+                    ],
                   ],
                 ),
               ),
@@ -319,6 +252,111 @@ class _HomeState extends State<Home> {
         },
       ),
     ),
+  );
+
+  Widget _templateRow(bool phone) => ValueListenableBuilder(
+    valueListenable: widget.s.making,
+    builder: (_, busy, _) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          tr(
+            busy && (widget.s.packing.value == null || widget.s.drafting.value)
+                ? 'Making your video…'
+                : 'Templates',
+          ),
+          style: heading.copyWith(fontSize: 20),
+        ),
+        const SizedBox(height: 16),
+        SizedBox(
+          // Room for a name in two lines, however large.
+          height:
+              (phone ? 170 : 200) +
+              6 +
+              MediaQuery.textScalerOf(context).scale(12) * 3.4,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            // On a phone they come in from its edge.
+            clipBehavior: phone ? ui.Clip.none : ui.Clip.hardEdge,
+            itemCount: templates.length,
+            separatorBuilder: (_, _) => const SizedBox(width: 12),
+            itemBuilder: (_, i) => _template(templates[i], phone ? 170 : 200),
+          ),
+        ),
+      ],
+    ),
+  );
+
+  Widget _projects(
+    bool phone,
+    List<Map<String, dynamic>> shown,
+    List<Map<String, dynamic>> filled,
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          Expanded(
+            child: Text(tr('Projects'), style: heading.copyWith(fontSize: 20)),
+          ),
+          if (projects.length > 6 || query.isNotEmpty)
+            SizedBox(
+              width: phone ? 160 : 240,
+              child: Field(
+                query,
+                (_) {},
+                label: 'Search projects',
+                hint: 'Search projects',
+                onChanged: (v) => setState(() => query = v),
+              ),
+            ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      if (projects.isEmpty)
+        const RowGroup([
+          EmptyState(
+            'media',
+            'No projects yet',
+            'Everything you make is saved here by itself, and only on this device.',
+          ),
+        ])
+      else if (shown.isEmpty)
+        const Empty('Nothing matches.')
+      else
+        TileGrid(width: phone ? 170 : 270, [
+          for (final p in shown) _project(p),
+        ]),
+      const SizedBox(height: 16),
+      RowGroup([
+        if (filled.length > 1)
+          ListRow(
+            icon: 'many',
+            title: 'Export several',
+            about: 'Make videos of more than one project at once',
+            onTap: () => showExport(context, widget.s, phone, several: filled),
+          ),
+        ListRow(
+          icon: 'safe',
+          title: 'Back up and restore',
+          about: 'Keep a copy of your projects, or bring them back',
+          onTap: () => widget.s.isBusy
+              ? widget.s.say('Wait until the other work is finished')
+              : _dialog(KeepDialog(widget.s)),
+        ),
+        ListRow(
+          icon: 'trash',
+          title: 'Recently deleted',
+          about: gone == 0
+              ? 'Deleted projects stay here for 30 days'
+              : gone == 1
+              ? '1 project can be restored'
+              : '$gone projects can be restored',
+          color: C.quiet,
+          onTap: () => _dialog(Deleted(widget.s)),
+        ),
+      ]),
+    ],
   );
 
   Widget _start(bool phone) => Container(
@@ -560,7 +598,9 @@ class _HomeState extends State<Home> {
               Positioned(
                 left: 8,
                 bottom: 8,
-                child: badge(short(p['duration'])),
+                child: badge(
+                  '${short(p['duration'])} · ${tr(ago(p['modified'] as int))}',
+                ),
               ),
             ],
           ),
@@ -679,48 +719,127 @@ class _DeletedState extends State<Deleted> {
     });
   }
 
+  /// How long it stays; the engine noted when it was deleted.
+  static String _left(int since) {
+    final passed = DateTime.now().difference(
+      DateTime.fromMillisecondsSinceEpoch(since * 1000),
+    );
+    final days = (30 - passed.inDays).clamp(1, 30);
+    return days == 1 ? '1 day left' : '$days days left';
+  }
+
+  void _eraseAll() {
+    for (final p in gone) {
+      widget.s.run('erase', {'id': p['id']});
+    }
+    setState(() {
+      gone = _load();
+      sure = null;
+    });
+  }
+
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('Recently deleted'), style: heading),
-    content: SizedBox(
-      width: 420,
-      child: gone.isEmpty
-          ? const Empty('Deleted projects stay here for 30 days.')
-          : ListView(
-              shrinkWrap: true,
-              children: [
-                for (final p in gone)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 10),
-                    child: Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        SizedBox(
-                          width: 150,
-                          child: Text(
-                            p['name'],
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        Btn('Restore', onTap: () => _do('restore', p['id'])),
-                        Btn(
-                          sure == p['id']
-                              ? 'Really delete?'
-                              : 'Delete for good',
-                          onTap: () => sure == p['id']
-                              ? _do('erase', p['id'])
-                              : setState(() => sure = p['id']),
-                        ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-    ),
-    actions: [Btn('Close', onTap: () => Navigator.pop(context))],
+  Widget build(BuildContext context) => SheetFrame(
+    title: 'Recently deleted',
+    about: gone.isEmpty
+        ? null
+        : 'Projects stay here for 30 days. After that they are gone for good.',
+    actions: [
+      if (gone.length > 1)
+        sure == 'all'
+            ? Btn('Really delete all ${gone.length}?', onTap: _eraseAll)
+            : Btn(
+                'Delete all for good',
+                icon: 'trash',
+                onTap: () => setState(() => sure = 'all'),
+              ),
+    ],
+    child: gone.isEmpty
+        ? const EmptyState(
+            'trash',
+            'Nothing here',
+            'Deleted projects stay here for 30 days.',
+          )
+        : RowGroup(color: C.ink, [for (final p in gone) _row(p)]),
   );
+
+  Widget _row(Map<String, dynamic> p) {
+    final cover = p['cover'] as String?, asked = sure == p['id'];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: Container(
+                  width: 72,
+                  height: 46,
+                  color: C.raised,
+                  child: cover == null
+                      ? const Center(
+                          child: Ico('media', size: 18, color: C.quiet),
+                        )
+                      : Image.file(
+                          File(cover),
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => const SizedBox(),
+                        ),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      p['name'],
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      '${short(p['duration'] as int)} · ${tr(_left(p['modified'] as int))}',
+                      style: small,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Row(
+            spacing: 8,
+            children: [
+              Expanded(
+                child: Btn(
+                  asked ? 'Really delete?' : 'Delete for good',
+                  side: 8,
+                  onTap: () => asked
+                      ? _do('erase', p['id'])
+                      : setState(() => sure = p['id']),
+                ),
+              ),
+              Expanded(
+                child: Btn(
+                  'Restore',
+                  primary: true,
+                  side: 8,
+                  onTap: () => _do('restore', p['id']),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class Settings extends StatefulWidget {

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui show Clip;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Clip;
@@ -12,7 +13,10 @@ import 'ui.dart';
 
 /// Asks which of the phone's galleries to open, and answers with what was chosen there.
 /// Null if another way to choose files is wanted.
-Future<List<String>?> chooseFromGallery(BuildContext context, Session s) async {
+Future<List<String>?> chooseFromApps(
+  BuildContext context, {
+  String kind = 'both',
+}) async {
   final all = await galleries();
   if (all.isEmpty || !context.mounted) return null;
   final chosen = await showModalBottomSheet<(Gallery?, String)>(
@@ -20,7 +24,7 @@ Future<List<String>?> chooseFromGallery(BuildContext context, Session s) async {
     backgroundColor: C.panel,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (_) => GallerySheet(all),
+    builder: (_) => GallerySheet(all, kind: kind),
   );
   return switch (chosen) {
     null => const [],
@@ -30,14 +34,15 @@ Future<List<String>?> chooseFromGallery(BuildContext context, Session s) async {
 }
 
 class GallerySheet extends StatefulWidget {
-  const GallerySheet(this.all, {super.key});
+  const GallerySheet(this.all, {super.key, this.kind = 'both'});
   final List<Gallery> all;
+  final String kind;
   @override
   State<GallerySheet> createState() => _GallerySheetState();
 }
 
 class _GallerySheetState extends State<GallerySheet> {
-  String kind = 'both';
+  late String kind = widget.kind;
 
   @override
   Widget build(BuildContext context) => SafeArea(
@@ -80,6 +85,9 @@ class _GallerySheetState extends State<GallerySheet> {
             const Empty(
               'Some galleries show only photos here. Choose “Videos” above to see the videos in them.',
             ),
+          const Empty(
+            'Some of these apps let you choose only one file at a time. ClipCraft’s own grid always takes several.',
+          ),
         ]),
       ),
     ),
@@ -132,10 +140,8 @@ class _SearchLine extends StatelessWidget {
       Expanded(
         child: Field(
           words,
-          (v) {
-            onChanged(v);
-            onSearch();
-          },
+          onChanged,
+          onEnter: onSearch,
           label: label,
           hint: label,
           onChanged: onChanged,
@@ -155,7 +161,7 @@ class _SearchLine extends StatelessWidget {
   );
 }
 
-const _busySign = SizedBox.square(
+const busySign = SizedBox.square(
   dimension: 18,
   child: CircularProgressIndicator(strokeWidth: 2, color: C.accent),
 );
@@ -236,6 +242,15 @@ class _SongSearchState extends State<SongSearch> {
   /// Whether Jamendo is searched, and whether its key is being asked for.
   bool jamendo = false, keying = false;
 
+  /// What the songs shown are searched for by, if not by the words: `mood` or `link`.
+  String by = 'words';
+
+  /// What is said above the songs that are shown.
+  String named = '';
+
+  /// The video on YouTube they are like.
+  String? like;
+
   Favourites kept = (songs: <Song>[], gifs: <Gif>[]);
 
   /// What is being fetched to listen to or to add, and how much is there.
@@ -269,8 +284,8 @@ class _SongSearchState extends State<SongSearch> {
     super.dispose();
   }
 
-  Future<void> _search({bool next = false}) async {
-    final what = next ? shown : words.trim();
+  Future<void> _search({bool next = false, String? mood}) async {
+    final what = next ? shown : mood ?? words.trim();
     if (where != 'online' || what.isEmpty || busy && what == shown) return;
     final turn = ++_turn;
     setState(() {
@@ -278,13 +293,34 @@ class _SongSearchState extends State<SongSearch> {
       error = '';
       shown = what;
       if (!next) {
+        by = mood != null
+            ? 'mood'
+            : Online.isLink(what)
+            ? 'link'
+            : 'words';
+        named = switch (by) {
+          'mood' => moods.keys.firstWhere((m) => moods[m] == mood),
+          'link' => 'From your link',
+          _ => 'Songs found',
+        };
+        like = null;
         online = [];
         page = 0;
         more = false;
       }
     });
     try {
-      final (found, rest) = await s.online.songs(what, page + 1);
+      final List<Song> found;
+      var rest = false;
+      if (by == 'link') {
+        final r = await s.online.link(what);
+        found = r.songs;
+        if (r.similar && mounted && turn == _turn) like = r.name;
+      } else {
+        (found, rest) = await (by == 'mood'
+            ? s.online.mood(what, page + 1)
+            : s.online.songs(what, page + 1));
+      }
       if (!mounted || turn != _turn) return;
       setState(() {
         online = [...online, ...found];
@@ -300,6 +336,15 @@ class _SongSearchState extends State<SongSearch> {
       });
     }
   }
+
+  /// Back to the moods.
+  void _clear() => setState(() {
+    _turn++;
+    words = shown = error = '';
+    like = null;
+    online = [];
+    more = busy = false;
+  });
 
   Future<void> _phone() async {
     setState(() {
@@ -413,52 +458,85 @@ class _SongSearchState extends State<SongSearch> {
       'kept' => kept.songs,
       _ => own.take(150).toList(),
     };
+    final start = where == 'online' && shown.isEmpty;
     return column([
-      if (Platform.isAndroid || kept.songs.isNotEmpty || where == 'kept')
-        Seg(
-          {
-            'online': 'Free songs online',
-            if (Platform.isAndroid) 'phone': 'On this phone',
-            'kept': 'Favourites',
-          },
-          where,
-          (v) => v == 'phone'
-              ? _phone()
-              : setState(() {
-                  where = v;
-                  error = '';
-                  // An answer that is still on its way belongs to the other list.
-                  _turn++;
-                  busy = false;
-                }),
-        ),
+      Seg(
+        {
+          'online': 'Free songs',
+          if (Platform.isAndroid) 'phone': 'On this phone',
+          'kept': 'Favourites',
+        },
+        where,
+        (v) => v == 'phone'
+            ? _phone()
+            : setState(() {
+                where = v;
+                error = '';
+                // An answer that is still on its way belongs to the other list.
+                _turn++;
+                busy = false;
+              }),
+      ),
       if (where != 'kept')
         _SearchLine(
           words,
-          'Song, artist or mood',
+          where == 'online' ? 'Search songs or paste a link' : 'Search songs',
           (v) => setState(() => words = v),
           _search,
         ),
-      if (busy) const Center(child: _busySign),
-      if (error.isNotEmpty) Empty(error),
+      if (start) ...[
+        const Label('Moods'),
+        TileGrid(width: 150, most: 6, [
+          for (final (i, m) in moods.entries.indexed)
+            _Mood(m.key, i, () => _search(mood: m.value)),
+        ]),
+        const Empty(
+          'All of these songs are free to use. Links work from Openverse, Jamendo, Freesound and Wikimedia Commons; for a YouTube link you get free songs like it.',
+        ),
+      ] else if (where == 'online')
+        Row(
+          children: [
+            IconBtn('back', 'Back to the moods', onTap: _clear),
+            const SizedBox(width: 4),
+            Expanded(child: Text(tr(named), style: heading)),
+          ],
+        ),
+      if (like != null)
+        _Note(
+          'Similar to “$like”',
+          'YouTube does not allow taking the sound of its videos. These songs are free to use instead.',
+        ),
+      if (busy)
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 20),
+          child: Center(child: busySign),
+        ),
+      if (error.isNotEmpty) _Note('That did not work', error),
       if (error.startsWith('Too many') && !jamendo)
         const Empty(
           'Without a key only about ten searches a day are possible. Choose “Search more often” below.',
         ),
       if (where == 'phone' && asked && !busy)
-        const Empty(
+        const EmptyState(
+          'lock',
+          'Your songs are hidden',
           'Allow music for ClipCraft in the phone settings to see the songs here.',
         ),
       if (!busy && error.isEmpty && list.isEmpty)
         if (where == 'kept')
-          const Empty('Tap the heart of a song to find it here again.')
+          const EmptyState(
+            'heart',
+            'No favourites yet',
+            'Tap the heart of a song to find it here again.',
+          )
         else if (where == 'phone' && phone != null || shown.isNotEmpty)
-          const Empty('Nothing matches.')
-        else if (where == 'online')
-          const Empty(
-            'Search for music that is free to use. Only the words you search for are sent. Film and chart songs are not in it; if you have the file, import it or look on this phone.',
+          const EmptyState(
+            'search',
+            'Nothing matches.',
+            'Try fewer or other words, such as a mood or an instrument.',
           ),
-      for (final x in list) _row(x),
+      if (list.isNotEmpty)
+        RowGroup([for (final x in list) _row(x)], color: C.raised, indent: 60),
       if (where == 'online' && more && !busy)
         Btn('More', icon: 'down', onTap: () => _search(next: true)),
       if (where == 'online')
@@ -476,18 +554,19 @@ class _SongSearchState extends State<SongSearch> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               badge(jamendo ? 'Music from Jamendo' : 'Music from Openverse'),
-              TextButton(
-                onPressed: jamendo
-                    ? () async {
-                        await s.online.setKey('jamendo', null);
-                        await _look();
-                      }
-                    : () => setState(() => keying = true),
-                child: Text(
-                  tr(jamendo ? 'Forget the key' : 'Search more often'),
-                  style: small,
+              if (!s.online.hasBuilt('jamendo'))
+                TextButton(
+                  onPressed: jamendo
+                      ? () async {
+                          await s.online.setKey('jamendo', null);
+                          await _look();
+                        }
+                      : () => setState(() => keying = true),
+                  child: Text(
+                    tr(jamendo ? 'Forget the key' : 'Search more often'),
+                    style: small,
+                  ),
                 ),
-              ),
             ],
           ),
     ]);
@@ -498,43 +577,44 @@ class _SongSearchState extends State<SongSearch> {
 
   Widget _row(Song x) {
     final name = x.title.isEmpty ? 'Untitled' : x.title;
-    return Container(
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(
-        color: C.raised,
-        borderRadius: BorderRadius.circular(10),
-      ),
+    final loved = kept.songs.any((o) => o.where == x.where);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 7, 4, 7),
       child: Row(
         children: [
-          if (wanted == x.where)
-            // As large as the button, so that the list stays in place.
-            SizedBox.square(
-              dimension: 36,
-              child: Center(
-                child: SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    value: got,
-                    color: C.accent,
-                  ),
-                ),
-              ),
-            )
-          else
-            ValueListenableBuilder(
-              valueListenable: s.trial,
-              builder: (_, now, _) {
-                final on = now != null && now == s.fetched[x.where];
-                return IconBtn(
-                  on ? 'pause' : 'play',
-                  on ? 'Stop $name' : 'Listen to $name',
-                  color: on ? C.accent : C.text,
-                  onTap: () => _listen(x),
-                );
-              },
+          // As large while it comes, so that the list stays in place.
+          Container(
+            width: 40,
+            height: 40,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: C.accent.withValues(alpha: 0.13),
+              borderRadius: BorderRadius.circular(12),
             ),
-          const SizedBox(width: 6),
+            child: wanted == x.where
+                ? SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      value: got,
+                      color: C.accent,
+                    ),
+                  )
+                : ValueListenableBuilder(
+                    valueListenable: s.trial,
+                    builder: (_, now, _) {
+                      final on = now != null && now == s.fetched[x.where];
+                      return IconBtn(
+                        on ? 'pause' : 'play',
+                        on ? 'Stop $name' : 'Listen to $name',
+                        size: 40,
+                        color: C.accent,
+                        onTap: () => _listen(x),
+                      );
+                    },
+                  ),
+          ),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -543,14 +623,15 @@ class _SongSearchState extends State<SongSearch> {
                   name,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
-                    fontSize: 13,
+                    fontSize: 14,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
+                const SizedBox(height: 2),
                 Text(
                   [
-                    if (x.by.isNotEmpty) x.by,
                     if (x.length > Duration.zero) _length(x.length),
+                    if (x.by.isNotEmpty) x.by,
                     ?x.licence,
                   ].join(' · '),
                   overflow: TextOverflow.ellipsis,
@@ -561,19 +642,136 @@ class _SongSearchState extends State<SongSearch> {
           ),
           IconBtn(
             'heart',
-            kept.songs.any((o) => o.where == x.where)
-                ? 'Forget $name'
-                : 'Keep $name',
-            color: kept.songs.any((o) => o.where == x.where)
-                ? C.accent
-                : C.quiet,
+            loved ? 'Forget $name' : 'Keep $name',
+            size: tall,
+            color: loved ? C.accent : C.quiet,
             onTap: () => _keep(x),
           ),
-          IconBtn('plus', 'Add $name', onTap: () => _add(x)),
+          IconBtn('plus', 'Add $name', size: tall, onTap: () => _add(x)),
         ],
       ),
     );
   }
+}
+
+/// A card that leads to the songs of a mood.
+class _Mood extends StatelessWidget {
+  const _Mood(this.name, this.i, this.onTap);
+  final String name;
+  final int i;
+  final VoidCallback onTap;
+
+  static const _colours = [
+    Color(0xFFD99A3D), Color(0xFF4F9DA8), Color(0xFF4F78A8), //
+    Color(0xFF8E68B4), Color(0xFF6B7285), Color(0xFFB0507E),
+    Color(0xFFC05B5B), Color(0xFFC7743A), Color(0xFF52689E),
+    Color(0xFF4B8F5A), Color(0xFFA89A3A), Color(0xFFA85CA8),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final c = _colours[i % _colours.length];
+    return Semantics(
+      button: true,
+      label: tr(name),
+      excludeSemantics: true,
+      onTap: onTap,
+      child: Material(
+        clipBehavior: ui.Clip.antiAlias,
+        borderRadius: BorderRadius.circular(14),
+        color: C.raised,
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [
+                Color.lerp(c, C.ink, 0.25)!,
+                Color.lerp(c, C.ink, 0.65)!,
+              ],
+            ),
+          ),
+          child: InkWell(
+            onTap: onTap,
+            child: SizedBox(
+              height: 58,
+              child: Row(
+                children: [
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      tr(name),
+                      overflow: TextOverflow.ellipsis,
+                      style: heading.copyWith(fontSize: 14.5),
+                    ),
+                  ),
+                  Ico(
+                    'audio',
+                    size: 20,
+                    color: Colors.white.withValues(alpha: 0.35),
+                  ),
+                  const SizedBox(width: 12),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Something to know about what is shown.
+class _Note extends StatelessWidget {
+  const _Note(this.title, this.about);
+  final String title, about;
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.all(14),
+    decoration: BoxDecoration(
+      color: C.raised,
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: C.line),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          tr(title),
+          style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 4),
+        Text(tr(about), style: small.copyWith(height: 1.45)),
+      ],
+    ),
+  );
+}
+
+/// How long nothing is typed before a site is asked.
+const typingPause = Duration(milliseconds: 350);
+
+/// Fetches a sticker or GIF and puts it over the film. False if that failed.
+Future<bool> addGif(Session s, Gif g, {required bool Function() wanted}) async {
+  try {
+    final path =
+        s.fetched[g.full] ??
+        await s.online.fetch(
+          g.full,
+          name: g.title.isEmpty ? 'Sticker' : g.title,
+          kind: 'gif',
+          credit: '“${g.title}”, GIPHY',
+          wanted: wanted,
+        );
+    if (path == null || !wanted()) return false;
+    s.fetched[g.full] = path;
+    s.import([path], over: true);
+    return true;
+  } on OnlineError catch (e) {
+    s.say(e.message);
+  } on FileSystemException {
+    s.say('It could not be saved. Is the storage full?');
+  }
+  return false;
 }
 
 /// Looks for stickers and GIFs on GIPHY.
@@ -595,6 +793,13 @@ class _GifSearchState extends State<GifSearch> {
   List<Gif> found = [];
   Uri? coming;
   int _turn = 0;
+  Timer? _wait;
+
+  @override
+  void dispose() {
+    _wait?.cancel();
+    super.dispose();
+  }
 
   Session get s => widget.s;
 
@@ -678,36 +883,18 @@ class _GifSearchState extends State<GifSearch> {
   Future<void> _add(Gif g) async {
     if (coming != null) return;
     setState(() => coming = g.full);
-    try {
-      final path =
-          s.fetched[g.full] ??
-          await s.online.fetch(
-            g.full,
-            name: g.title.isEmpty ? 'Sticker' : g.title,
-            kind: 'gif',
-            credit: '“${g.title}”, GIPHY',
-            wanted: () => mounted,
-          );
-      if (path == null || !mounted) return;
-      s.fetched[g.full] = path;
-      s.import([path], over: true);
-    } on OnlineError catch (e) {
-      s.say(e.message);
-    } finally {
-      if (mounted) setState(() => coming = null);
-    }
+    await addGif(s, g, wanted: () => mounted);
+    if (mounted) setState(() => coming = null);
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!ready) return const Center(child: _busySign);
+    if (!ready) return const Center(child: busySign);
     if (key == null) {
-      return KeyForm(
-        s.online,
-        'giphy',
-        'GIPHY key',
-        'Moving stickers and GIFs come from GIPHY, which needs a free key once. On developers.giphy.com, log in, choose “Create an API Key”, then “API”, and copy the key here. It stays on this device.',
-        _start,
+      return const EmptyState(
+        'sticker',
+        'GIPHY is not available',
+        'Choose “Stickers” above for those that come with the app.',
       );
     }
     final shown = what == 'kept' ? kept.gifs : found;
@@ -730,8 +917,15 @@ class _GifSearchState extends State<GifSearch> {
         _SearchLine(
           words,
           'Search GIPHY',
-          (v) => words = v,
-          () => unawaited(_search()),
+          (v) {
+            words = v;
+            _wait?.cancel();
+            _wait = Timer(typingPause, () => unawaited(_search()));
+          },
+          () {
+            _wait?.cancel();
+            unawaited(_search());
+          },
         ),
       if (error.isNotEmpty) Empty(error),
       if (!busy && error.isEmpty && shown.isEmpty)
@@ -751,7 +945,7 @@ class _GifSearchState extends State<GifSearch> {
                 aspect: 1,
                 onTap: () => _add(g),
                 child: coming == g.full
-                    ? const Center(child: _busySign)
+                    ? const Center(child: busySign)
                     : MovingPicture(s.online, g.small),
               ),
               Positioned(
@@ -772,7 +966,7 @@ class _GifSearchState extends State<GifSearch> {
             ],
           ),
       ]),
-      if (busy) const Center(child: _busySign),
+      if (busy) const Center(child: busySign),
       if (more && !busy && what != 'kept')
         Btn('More', icon: 'down', onTap: () => unawaited(_search(next: true))),
       Wrap(
@@ -780,10 +974,11 @@ class _GifSearchState extends State<GifSearch> {
         crossAxisAlignment: WrapCrossAlignment.center,
         children: [
           badge('Powered by GIPHY'),
-          TextButton(
-            onPressed: _forget,
-            child: Text(tr('Forget the key'), style: small),
-          ),
+          if (!s.online.hasBuilt('giphy'))
+            TextButton(
+              onPressed: _forget,
+              child: Text(tr('Forget the key'), style: small),
+            ),
         ],
       ),
     ]);
@@ -802,10 +997,24 @@ class MovingPicture extends StatefulWidget {
 class _MovingPictureState extends State<MovingPicture> {
   Uint8List? bytes;
 
+  /// Those seen last, as scrolling makes and unmakes these.
+  static final _seen = <(Online, Uri), Future<Uint8List>>{};
+  static const _most = 120;
+
+  Future<Uint8List> _get() {
+    final id = (widget.online, widget.from);
+    final it = _seen.remove(id) ?? widget.online.bytes(widget.from);
+    _seen[id] = it;
+    if (_seen.length > _most) _seen.remove(_seen.keys.first);
+    // What failed is asked for again next time.
+    it.then<void>((_) {}, onError: (_) => _seen.remove(id));
+    return it;
+  }
+
   @override
   void initState() {
     super.initState();
-    widget.online.bytes(widget.from).then(
+    _get().then(
       (b) {
         if (mounted) setState(() => bytes = b);
       },

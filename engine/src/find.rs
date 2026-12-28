@@ -156,7 +156,7 @@ mod tests {
         let pcm = (0..RATE as i64 * seconds).map(|i| [(sound(i as f32 / RATE as f32) * 32000.0) as i16; 2]).collect();
         e.add_asset(Asset { id: "a".into(), path: "".into(), name: "a".into(), kind: AssetKind::Audio, duration: seconds * FLICKS, width: 0, height: 0, has_audio: true, repeats: false, credit: String::new() });
         bank.pcm.insert("a".into(), Arc::new(Pcm::made(pcm)));
-        let id = e.apply(Edit::AddMedia { asset: "a".into(), at: FLICKS, overlay: false }, "").unwrap().unwrap();
+        let id = e.apply(Edit::AddMedia { asset: "a".into(), at: FLICKS, overlay: false, sound: false }, "").unwrap().unwrap();
         (e, id, bank)
     }
 

@@ -143,6 +143,27 @@ class MainActivity : FlutterActivity() {
                         val (app, screen, action, kind) = (call.arguments as List<*>).map { it as String }
                         choose(result, PICK, Galleries.ask(app, screen, action, kind)) { copyIn(it, result) }
                     }
+                    "pictures_access" -> pictures(call.arguments == true, result)
+                    "pictures" -> answer(result) { Pictures.list(this) }
+                    "picture_small" -> {
+                        val (at, side) = call.arguments as List<*>
+                        val uri = Uri.parse(at as String)
+                        if (!Pictures.isListed(uri)) result.success(null)
+                        else Pictures.workers.execute {
+                            // Damaged files have none.
+                            val small = runCatching { Pictures.small(applicationContext, uri, (side as Int).coerceIn(64, 512)) }.getOrNull()
+                            runOnUiThread { result.success(small) }
+                        }
+                    }
+                    "take_pictures" -> {
+                        val all = (call.arguments as List<*>).map { Uri.parse(it as String) }
+                        if (all.isEmpty() || !all.all(Pictures::isListed)) result.error("files", "That file could not be opened", null)
+                        else copyIn(all, result)
+                    }
+                    "app_settings" -> {
+                        runCatching { startActivity(Pictures.settings(this)) }
+                        result.success(null)
+                    }
                     "songs" -> songs(result)
                     "take_song" -> {
                         val uri = Uri.parse(call.arguments as String)
@@ -221,6 +242,16 @@ class MainActivity : FlutterActivity() {
         requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE)
     }
 
+    private var seeing: MethodChannel.Result? = null
+
+    /** Whether the videos and photos may be listed: `all`, `some` or `none`. Asks for it first with [ask]. */
+    private fun pictures(ask: Boolean, result: MethodChannel.Result) {
+        if (!ask || Pictures.access(this) == "all") return result.success(Pictures.access(this))
+        seeing?.success(Pictures.access(this))
+        seeing = result
+        requestPermissions(Pictures.needed(), PICTURES)
+    }
+
     private var listing: MethodChannel.Result? = null
 
     /** The songs on this phone, or null if the person does not allow that. */
@@ -260,6 +291,11 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         if (requestCode == NOTES) return askForScreen()
         if (requestCode == EXPORT_NOTES) return
+        if (requestCode == PICTURES) {
+            seeing?.success(Pictures.access(this))
+            seeing = null
+            return
+        }
         if (requestCode == SONGS) {
             val result = listing ?: return
             listing = null
@@ -586,5 +622,6 @@ class MainActivity : FlutterActivity() {
         private const val EXPORT_NOTES = 78
         private const val SONGS = 79
         private const val FOLDER = 80
+        private const val PICTURES = 81
     }
 }

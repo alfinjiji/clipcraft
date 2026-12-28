@@ -910,6 +910,7 @@ class Session extends ChangeNotifier {
     thumbs.clear();
     peaks.clear();
     missing.clear();
+    reading.value = 0;
     recording.value = null;
     findingBeats.value = false;
     findingSubject.value = false;
@@ -947,6 +948,19 @@ class Session extends ChangeNotifier {
     _apply(run('state'));
   }
 
+  /// How many files are still being read to be added.
+  final reading = ValueNotifier<int>(0);
+
+  /// Counts what the person chose and has come onto the timeline.
+  final added = ValueNotifier<int>(0);
+
+  /// Where the next of several files goes, and the undo step they share.
+  int? _addNext;
+  String _addGroup = '';
+  bool _shownFirst = false;
+
+  /// Whether only the sound of a video is wanted.
+  bool _soundOnly = false;
   bool _addWhenReady = false;
   bool _keepSelection = false;
   int? _addAt;
@@ -965,29 +979,58 @@ class Session extends ChangeNotifier {
     _replace = c.id;
   }
 
-  /// With [at], sound goes there on the timeline. With [keepSelection], what is
-  /// added does not take the selection from the clip being worked on.
+  /// With [addToTimeline] they go to its end one after the other, with [here] to the playhead.
+  /// With [at], sound goes there. With [soundOnly], only the sound of videos is added.
+  /// With [keepSelection], what is added does not take the selection from the clip being worked
+  /// on.
   void import(
     List<String> paths, {
     bool addToTimeline = false,
     int? at,
     bool keepSelection = false,
     bool over = false,
+    bool here = false,
+    bool soundOnly = false,
   }) {
     if (paths.isEmpty) return;
     _over = over;
+    _soundOnly = soundOnly;
     _keepSelection = keepSelection;
-    _addWhenReady = addToTimeline || at != null || over;
+    _addWhenReady = addToTimeline || here || soundOnly || at != null || over;
+    _addNext = here ? _insertAt() : null;
+    _shownFirst = false;
+    _addGroup = group();
+    if (_addWhenReady) reading.value = paths.length;
     _addAt = at;
     _replace = null;
     run('import', {'paths': paths});
   }
 
+  final _cutting = <String, Completer<void>>{};
+
+  /// Makes a small PNG of a picture's file, or of only the person in it, at [to].
+  Future<void> cutOut(String from, String to, {required bool person}) {
+    final wait = _cutting[to] = Completer<void>();
+    try {
+      engine.call('cut_out', {'path': from, 'to': to, 'person': person});
+    } on EngineError catch (e) {
+      _cutting.remove(to);
+      wait.completeError(e);
+    }
+    return wait.future;
+  }
+
   void addMedia(Asset a, {bool overlay = false}) {
     // On the main track new clips follow the one under the playhead.
     final at = a.kind == 'audio' || overlay ? playhead.value : _insertAt();
-    edit('add_media', {'asset': a.id, 'at': at, 'overlay': overlay});
+    if (edit('add_media', {'asset': a.id, 'at': at, 'overlay': overlay})) {
+      added.value++;
+    }
   }
+
+  /// How often a file is on the timeline.
+  int uses(Asset a) =>
+      clips.where((c) => c.media != null && c.media!['asset'] == a.id).length;
 
   int _insertAt() {
     final t = playhead.value;
@@ -1791,20 +1834,32 @@ class Session extends ChangeNotifier {
         }
         if (_addWhenReady && a != null) {
           final was = _selected;
-          edit('add_media', {
+          if (reading.value > 0) reading.value--;
+          final heard = a.kind == 'audio' || _soundOnly;
+          final here = _addNext;
+          final done = edit('add_media', {
             'asset': a.id,
-            'at': _over
+            'at': _over || heard && here != null
                 ? playhead.value
-                : a.kind == 'audio'
+                : heard
                 ? _addAt ?? 0
-                : duration,
+                : here ?? duration,
             'overlay': _over,
-          });
+            'sound': _soundOnly,
+          }, _addGroup);
+          if (!done) return;
+          if (here != null && !_over && !heard) {
+            // The film shows what was added first, not what was there before.
+            if (!_shownFirst) seek(clip!.start);
+            _shownFirst = true;
+            _addNext = clip!.end;
+          }
+          added.value++;
           if (_over && clip != null) {
             edit('props', {
               'clip': clip!.id,
               'patch': {'scale': 0.5},
-            });
+            }, _addGroup);
           }
           if (_keepSelection && was != null && find(was) != null) {
             selected = was;
@@ -1812,7 +1867,13 @@ class Session extends ChangeNotifier {
         }
       case 'import_failed':
         _replace = null;
+        if (reading.value > 0) reading.value--;
         say('Could not open ${e['name']}: ${e['error']}');
+      case 'cutout':
+        final wait = _cutting.remove(e['path']);
+        e['error'] == null
+            ? wait?.complete()
+            : wait?.completeError(EngineError(e['error'] as String));
       case 'missing':
         missing.add(asset!);
         notifyListeners();
