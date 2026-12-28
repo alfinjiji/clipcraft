@@ -416,8 +416,9 @@ class _DialState extends State<Dial> {
               ),
             ),
             child: Slider(
-              // Its ends stand under those of the label.
-              padding: const EdgeInsets.symmetric(horizontal: 8),
+              // On phones its ends keep off the edges of the screen, where a drag means
+              // "back" to Android and would close the panel.
+              padding: EdgeInsets.symmetric(horizontal: touch ? 24 : 8),
               value: w.value.clamp(w.min, w.max),
               min: w.min,
               max: w.max,
