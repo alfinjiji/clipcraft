@@ -1889,7 +1889,10 @@ class Session extends ChangeNotifier {
         if (project == null) return;
         if (e['error'] case final String m) return say(sentence(m));
         if ((e['lines'] as List).isEmpty) return say('No speech was heard');
-        edit('add_captions', {'items': e['lines'], 'style': captionStyle});
+        final lines = e['lines'] as List;
+        if (edit('add_captions', {'items': lines, 'style': captionStyle})) {
+          say('Captions written: ${lines.length}');
+        }
       case 'screen':
         if (e['error'] case final String m) return say(sentence(m));
         if (e['path'] case final String path) import([path], at: _screenAt);

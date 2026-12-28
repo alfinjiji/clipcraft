@@ -325,6 +325,7 @@ Translate these captions|इन कैप्शन का अनुवाद क
 A first draft made on this device. Read it through before you use it.|इस डिवाइस पर बना पहला मसौदा। इस्तेमाल से पहले पढ़ लें।|ഈ ഉപകരണത്തിൽ ഉണ്ടാക്കിയ ആദ്യ കരട്. ഉപയോഗിക്കുന്നതിന് മുമ്പ് വായിച്ചുനോക്കുക.
 That file could not be read|वह फ़ाइल पढ़ी नहीं जा सकी|ആ ഫയൽ വായിക്കാനായില്ല
 That caption file could not be read|वह कैप्शन फ़ाइल पढ़ी नहीं जा सकी|ആ ക്യാപ്ഷൻ ഫയൽ വായിക്കാനായില്ല
+Captions written: #|लिखे गए कैप्शन: #|എഴുതിയ ക്യാപ്ഷനുകൾ: #
 Captions saved|कैप्शन सेव हो गए|ക്യാപ്ഷനുകൾ സേവ് ചെയ്തു
 Could not write to that folder|उस फ़ोल्डर में लिखा नहीं जा सका|ആ ഫോൾഡറിൽ എഴുതാനായില്ല
 Add a caption here|यहाँ कैप्शन जोड़ें|ഇവിടെ ക്യാപ്ഷൻ ചേർക്കുക
