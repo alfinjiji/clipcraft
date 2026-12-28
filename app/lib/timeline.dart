@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Clip;
 
+import 'platform.dart' show touch;
 import 'session.dart';
 import 'ui.dart';
 
@@ -468,7 +469,7 @@ class _TimelineState extends State<Timeline> {
           ? lanes
           : Row(
               children: [
-                SizedBox(width: 112, child: _Headers(s, v)),
+                SizedBox(width: touch ? 136 : 112, child: _Headers(s, v)),
                 Expanded(child: lanes),
               ],
             ),
@@ -525,7 +526,7 @@ class _Headers extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          ...trackFlags(s, t, size: 22, iconSize: 14),
+          ...trackFlags(s, t, size: touch ? 34 : 22, iconSize: touch ? 16 : 14),
         ],
       ),
     );

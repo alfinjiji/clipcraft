@@ -460,6 +460,41 @@ void main() {
     expect(find.text('Your text'), findsNothing);
   });
 
+  testWidgets('words are not broken, and long names of files stay readable', (
+    t,
+  ) async {
+    t.view
+      ..physicalSize = const Size(400, 400)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    const file = 'Screenshot_2026-12-28-15-15-15_com.example.app.jpg';
+    await t.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: Align(
+            child: SizedBox(
+              width: 109,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final x in ['Kaleidoscope', file])
+                    Tile(label: x, onTap: () {}, child: const SizedBox()),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    // How large a letter is on the screen.
+    double drawn(String x) =>
+        t.getRect(find.text(x)).height / t.getSize(find.text(x)).height;
+    // Letters of the font in tests are as wide as they are high.
+    expect(drawn('Kaleidoscope'), greaterThan(0.7));
+    expect(drawn(file), 1);
+    expect(t.getRect(find.text(file)).width, lessThanOrEqualTo(109));
+  });
+
   for (final large in [1.0, 2.0]) {
     testWidgets('of many captions only those near are made, text x$large', (
       t,

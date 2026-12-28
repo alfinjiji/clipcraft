@@ -507,11 +507,13 @@ class Tile extends StatelessWidget {
   final bool selected;
   final double aspect;
 
-  /// In two lines if need be, but no word is broken in two.
+  /// In two lines if need be. A word is made smaller rather than broken in two, but not the long
+  /// name of a file, which would become too small to read.
   Widget _name(String name) {
+    final word = name.length <= 16 && !name.contains(' ');
     final text = Text(
       name,
-      maxLines: name.contains(' ') ? 2 : 1,
+      maxLines: word ? 1 : 2,
       overflow: TextOverflow.ellipsis,
       style: TextStyle(
         fontSize: 12,
@@ -519,9 +521,7 @@ class Tile extends StatelessWidget {
         color: selected ? C.text : C.quiet,
       ),
     );
-    return name.contains(' ')
-        ? text
-        : FittedBox(fit: BoxFit.scaleDown, child: text);
+    return word ? FittedBox(fit: BoxFit.scaleDown, child: text) : text;
   }
 
   @override
