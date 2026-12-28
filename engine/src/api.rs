@@ -10,7 +10,7 @@ use crate::store::Shelves;
 use crate::study::{self, Studies};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Sender, channel};
@@ -42,12 +42,13 @@ enum Command {
     Storage,
     ClearCache,
     State,
-    Edit { edit: Edit, #[serde(default)] group: String },
-    Undo,
+    /// `have` is the `rev` of the state the interface has: then only what is new comes back.
+    Edit { edit: Edit, #[serde(default)] group: String, #[serde(default)] have: Option<u64> },
+    Undo { #[serde(default)] have: Option<u64> },
     /// Edits the clips in a combined clip, until `GoBack`.
     GoInside { clip: String },
     GoBack,
-    Redo,
+    Redo { #[serde(default)] have: Option<u64> },
     Import { paths: Vec<String> },
     Relink { asset: String, path: String },
     Play,
@@ -161,6 +162,9 @@ enum Save {
 #[derive(Default)]
 struct Inner {
     editor: Option<Editor>,
+    /// The project as the interface was last told, and the number of that.
+    told: Option<Arc<Project>>,
+    rev: u64,
     export: Option<Arc<Progress>>,
     prefs: Prefs,
     /// What is being tried out.
@@ -403,6 +407,55 @@ impl Engine {
         })
     }
 
+    /// Like `state`, but once the interface has the last one of these, clips that are as they were
+    /// are only named, and media that is as it was is left out. Films can have thousands of clips.
+    fn news(inner: &mut Inner, select: Option<String>, have: Option<u64>) -> Result<Value, String> {
+        let ed = inner.editor.as_ref().ok_or("no project is open")?;
+        let now = &ed.project;
+        let old = inner.told.take().filter(|p| have == Some(inner.rev) && p.id == now.id);
+        let mut v = match &old {
+            None => Self::state(ed, select),
+            Some(old) => {
+                let known: HashMap<&str, &Clip> =
+                    old.tracks.iter().flat_map(|t| &t.clips).map(|c| (c.id.as_str(), c)).collect();
+                let same = old.assets == now.assets;
+                let bare = Project {
+                    version: now.version,
+                    id: now.id.clone(),
+                    name: now.name.clone(),
+                    width: now.width,
+                    height: now.height,
+                    fps_num: now.fps_num,
+                    fps_den: now.fps_den,
+                    background: now.background,
+                    backdrop: now.backdrop,
+                    assets: if same { BTreeMap::new() } else { now.assets.clone() },
+                    tracks: now.tracks.iter().map(|t| Track { clips: vec![], id: t.id.clone(), ..*t }).collect(),
+                    script: now.script.clone(),
+                    markers: now.markers.clone(),
+                    cover: now.cover,
+                };
+                let mut p = json!(bare);
+                for (t, to) in now.tracks.iter().zip(p["tracks"].as_array_mut().into_iter().flatten()) {
+                    to["clips"] = t.clips.iter().map(|c| {
+                        if known.get(c.id.as_str()).is_some_and(|k| *k == c) { json!(c.id) } else { json!(c) }
+                    }).collect();
+                }
+                if same {
+                    p["assets"] = Value::Null;
+                }
+                json!({
+                    "project": p, "duration": now.duration(), "frame": now.frame(),
+                    "undo": ed.can_undo(), "redo": ed.can_redo(), "select": select, "inside": ed.is_inside(),
+                })
+            }
+        };
+        inner.told = Some(now.clone());
+        inner.rev += 1;
+        v["rev"] = json!(inner.rev);
+        Ok(v)
+    }
+
     fn run(self: &Arc<Self>, c: Command) -> Result<Value, String> {
         let mut inner = self.inner.lock().unwrap();
         let none = "no project is open";
@@ -571,7 +624,7 @@ impl Engine {
                 Value::Null
             }
             Command::State => Self::state(inner.editor.as_ref().ok_or(none)?, None),
-            Command::Edit { edit, group } => {
+            Command::Edit { edit, group, have } => {
                 let ed = inner.editor.as_mut().ok_or(none)?;
                 let covers = matches!(edit, Edit::Cover { at: Some(_) });
                 let select = ed.apply(edit, &group)?;
@@ -589,7 +642,7 @@ impl Engine {
                         }
                     });
                 }
-                Self::state(ed, select)
+                Self::news(&mut inner, select, have)?
             }
             Command::GoInside { .. } | Command::GoBack => {
                 if inner.transcript.is_some() || inner.finding.is_some() || self.recorder.lock().unwrap().is_some() {
@@ -601,11 +654,11 @@ impl Engine {
                 self.changed(ed);
                 Self::state(ed, select)
             }
-            Command::Undo | Command::Redo => {
+            Command::Undo { have } | Command::Redo { have } => {
                 let ed = inner.editor.as_mut().ok_or(none)?;
-                if matches!(c, Command::Undo) { ed.undo() } else { ed.redo() };
+                if matches!(c, Command::Undo { .. }) { ed.undo() } else { ed.redo() };
                 self.changed(ed);
-                Self::state(ed, None)
+                Self::news(&mut inner, None, have)?
             }
             Command::Import { paths } => {
                 let id = inner.editor.as_ref().ok_or(none)?.project.id.clone();

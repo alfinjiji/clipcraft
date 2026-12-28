@@ -175,7 +175,7 @@ class _RecorderState extends State<_Recorder> {
                 color: C.accent,
                 backgroundColor: C.raised,
                 borderRadius: BorderRadius.circular(3),
-                semanticsLabel: 'Microphone level',
+                semanticsLabel: tr('Microphone level'),
               ),
               Row(
                 children: [
@@ -1217,6 +1217,37 @@ class CaptionsPanel extends StatelessWidget {
     }
   }
 
+  Widget _line(Clip c) => Row(
+    children: [
+      TextButton(
+        onPressed: () {
+          s.seek(c.start);
+          s.selected = c.id;
+        },
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          minimumSize: const Size(52, 36),
+        ),
+        child: Text(
+          short(c.start),
+          style: digits.copyWith(
+            color: c.id == s.selected ? C.accent : C.quiet,
+          ),
+        ),
+      ),
+      Expanded(
+        child: Field(
+          c.text!['text'],
+          label: 'Caption text',
+          (v) => s.edit('style', {
+            'clip': c.id,
+            'patch': {'text': v},
+          }),
+        ),
+      ),
+    ],
+  );
+
   @override
   Widget build(BuildContext context) {
     final t = track;
@@ -1236,38 +1267,16 @@ class CaptionsPanel extends StatelessWidget {
       if (t == null)
         const Empty('Captions you add or import appear here, ready to edit.')
       else ...[
-        for (final c in t.clips)
-          Row(
-            children: [
-              TextButton(
-                onPressed: () {
-                  s.seek(c.start);
-                  s.selected = c.id;
-                },
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                  minimumSize: const Size(52, 36),
-                ),
-                child: Text(
-                  short(c.start),
-                  style: digits.copyWith(
-                    color: c.id == s.selected ? C.accent : C.quiet,
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Field(
-                  c.text!['text'],
-                  label: 'Caption text',
-                  (v) => s.edit('style', {
-                    'clip': c.id,
-                    'patch': {'text': v},
-                  }),
-                ),
-              ),
-            ],
+        LazyRows(
+          ids: [for (final c in t.clips) c.id],
+          height: math.max(
+            48,
+            MediaQuery.textScalerOf(context).scale(13) * 1.5 + 20,
           ),
-        Btn('Export SRT', icon: 'down', onTap: () => _export(t)),
+          gap: 8,
+          row: (i) => _line(t.clips[i]),
+        ),
+        Btn('Export SRT', icon: 'get', onTap: () => _export(t)),
         _Reword(s, t),
         _translate(t),
       ],
@@ -1368,6 +1377,7 @@ Widget cutMover(Session s, Clip c) => column([
         Expanded(
           child: Btn(
             n < 0 ? '−${-n}' : '+$n',
+            side: 4,
             onTap: () => s.edit('roll', {'clip': c.id, 'by': n * s.frame}),
           ),
         ),
@@ -1801,7 +1811,7 @@ class ManyPanel extends StatelessWidget {
       SplitScreens(s),
     ],
     if (!s.selection.every((c) => isSound(s, c)))
-      Btn('Combine into one clip', icon: 'copy', onTap: s.combine),
+      Btn('Combine into one clip', icon: 'layer', onTap: s.combine),
     Btn('Delete', icon: 'trash', onTap: s.deleteSelected),
     if (s.joined)
       Btn('Part them', icon: 'x', onTap: s.part)
@@ -2748,7 +2758,7 @@ class _HandleEditorState extends State<HandleEditor> {
     builder: (context, box) {
       final size = Size(box.maxWidth, _height);
       return Semantics(
-        label: 'Movement curve',
+        label: tr('Movement curve'),
         child: RawGestureDetector(
           behavior: HitTestBehavior.opaque,
           gestures: {

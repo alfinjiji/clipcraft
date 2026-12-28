@@ -379,7 +379,9 @@ class Session extends ChangeNotifier {
       exportPhase.value == ExportPhase.running ||
       making.value ||
       moving.value != null ||
-      packing.value != null;
+      packing.value != null ||
+      recording.value != null ||
+      screen.value != null;
 
   /// Lines that show what phones and apps cover.
   final guides = ValueNotifier<bool>(false);
@@ -648,8 +650,9 @@ class Session extends ChangeNotifier {
   void deleteLook(String id) {
     if (run('delete_look', {'id': id}, true) == null) return;
     _readLooks();
+    final once = group();
     for (final c in project == null ? const <Clip>[] : [...clips]) {
-      if (c.props['lut'] == id) setPropRaw(c, 'lut', '');
+      if (c.props['lut'] == id) setPropRaw(c, 'lut', '', once);
     }
   }
 
@@ -680,14 +683,17 @@ class Session extends ChangeNotifier {
       final r = engine.call(cmd, args);
       return answer ? r ?? true : r;
     } on EngineError catch (e) {
-      say(_sentence(e.message));
+      say(sentence(e.message));
       return null;
     }
   }
 
   bool _apply(dynamic s) {
     if (s == null) return false;
-    project = (s['project'] as Map).cast();
+    final next = (s['project'] as Map).cast<String, dynamic>();
+    if (project != null) _fill(next, project!);
+    project = next;
+    _rev = s['rev'];
     duration = s['duration'];
     frame = s['frame'];
     canUndo = s['undo'];
@@ -717,21 +723,44 @@ class Session extends ChangeNotifier {
     return true;
   }
 
+  /// Which state this is, if the engine can answer the next edit with only what it changes.
+  int? _rev;
+
+  /// Puts in what the engine left out because it is as it was [before].
+  static void _fill(Map<String, dynamic> next, Map<String, dynamic> before) {
+    next['assets'] ??= before['assets'];
+    late final known = {
+      for (final t in before['tracks'] as List)
+        for (final c in t['clips'] as List) c['id']: c,
+    };
+    for (final t in next['tracks'] as List) {
+      final clips = t['clips'] as List;
+      for (var i = 0; i < clips.length; i++) {
+        if (clips[i] is String) clips[i] = known[clips[i]];
+      }
+    }
+  }
+
   /// Starts a drag: edits that share the returned group become one undo step.
   String group() => 'g${_group++}';
 
-  bool edit(String op, Map<String, dynamic> args, [String group = '']) {
-    saved = false;
-    return _apply(
-      run('edit', {
-        'edit': {'op': op, ...args},
-        'group': group,
-      }),
-    );
+  bool edit(String op, Map<String, dynamic> args, [String group = '']) =>
+      _change(
+        run('edit', {
+          'edit': {'op': op, ...args},
+          'group': group,
+          'have': _rev,
+        }),
+      );
+
+  /// Like [_apply], for what the engine saves a moment later. Null if it refused.
+  bool _change(dynamic s) {
+    if (s != null) saved = false;
+    return _apply(s);
   }
 
-  void undo() => canUndo ? _apply(run('undo')) : null;
-  void redo() => canRedo ? _apply(run('redo')) : null;
+  void undo() => canUndo ? _change(run('undo', {'have': _rev})) : null;
+  void redo() => canRedo ? _change(run('redo', {'have': _rev})) : null;
 
   /// Changes one property, writing a keyframe when that property is animated.
   void setProp(Clip c, String name, Object value, [String group = '']) {
@@ -748,6 +777,20 @@ class Session extends ChangeNotifier {
         'clip': c.id,
         'patch': {name: value},
       }, group);
+    }
+  }
+
+  /// Changes several numbers in one go, writing keyframes for those that are animated.
+  void setProps(Clip c, Map<String, double> values, [String group = '']) {
+    final plain = {
+      for (final e in values.entries)
+        if (c.keys(e.key).isEmpty) e.key: e.value,
+    };
+    if (plain.isNotEmpty) {
+      edit('props', {'clip': c.id, 'patch': plain}, group);
+    }
+    for (final e in values.entries) {
+      if (!plain.containsKey(e.key)) setProp(c, e.key, e.value, group);
     }
   }
 
@@ -979,7 +1022,7 @@ class Session extends ChangeNotifier {
     try {
       engine.call('record', {'silent': silent, 'again': again?.id});
     } on EngineError catch (e) {
-      say(_sentence(e.message));
+      say(sentence(e.message));
       return false;
     }
     recording.value = (0, 0);
@@ -1027,7 +1070,7 @@ class Session extends ChangeNotifier {
       say(e.message);
       return false;
     } on EngineError catch (e) {
-      say(_sentence(e.message));
+      say(sentence(e.message));
       if (screenBy == ScreenBy.desktop) unawaited(stopScreen(keep: false));
       return false;
     }
@@ -1426,7 +1469,7 @@ class Session extends ChangeNotifier {
         }
         problem == null
             ? done++
-            : missed.add('$name: ${tr(_sentence(problem))}');
+            : missed.add('$name: ${tr(sentence(problem))}');
       }
     } on FileSystemException catch (e) {
       missed.add(tr(e.message));
@@ -1494,7 +1537,7 @@ class Session extends ChangeNotifier {
   void _found(Map<String, dynamic> e) {
     final id = e['clip'];
     if (find(id) == null) return;
-    if (e['error'] case final String m) return say(_sentence(m));
+    if (e['error'] case final String m) return say(sentence(m));
     if (e['spans'] case final List spans) {
       if (spans.isEmpty) return say('No pauses were found in this clip');
       var gone = 0;
@@ -1551,8 +1594,7 @@ class Session extends ChangeNotifier {
 
   void addSound(String sound) {
     run('stop_trial');
-    saved = false;
-    _apply(run('add_sound', {'sound': sound, 'at': playhead.value}));
+    _change(run('add_sound', {'sound': sound, 'at': playhead.value}));
   }
 
   /// Composes music from the playhead to the end of the film.
@@ -1789,7 +1831,7 @@ class Session extends ChangeNotifier {
       case 'subject':
         findingSubject.value = false;
         if (find(e['clip']) == null) return;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         if ((e['points'] as List).isEmpty) {
           return say('No person was found in this clip');
         }
@@ -1798,7 +1840,7 @@ class Session extends ChangeNotifier {
         colouring.value = false;
         final c = find(e['clip']);
         if (c == null) return;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         if (e['props'] case final Map props) {
           final g = group();
           final moved = [
@@ -1811,13 +1853,13 @@ class Session extends ChangeNotifier {
       case 'keys':
         findingKeys.value = false;
         if (find(e['clip']) == null) return;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         if (e['keys'] case final Map keys) {
           edit('set_keys', {'clip': e['clip'], 'keys': keys});
         }
       case 'aligned':
         findingKeys.value = false;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         if (e['clip'] == null || find(e['clip']) == null) return;
         if (edit('cameras', {
           'clip': e['clip'],
@@ -1832,7 +1874,7 @@ class Session extends ChangeNotifier {
       case 'ready':
         composing.value = false;
         if (project == null) return;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         _apply(run('state'));
         if (assets.containsKey(asset)) {
           edit('add_media', {'asset': asset, 'at': e['at']});
@@ -1840,16 +1882,16 @@ class Session extends ChangeNotifier {
       case 'speech':
         transcribing.value = null;
         if (project == null) return;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         if ((e['lines'] as List).isEmpty) return say('No speech was heard');
         edit('add_captions', {'items': e['lines'], 'style': captionStyle});
       case 'screen':
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         if (e['path'] case final String path) import([path], at: _screenAt);
       case 'translated':
         transcribing.value = null;
         if (project == null) return;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         final g = group();
         for (final l in e['lines'] as List) {
           final c = find(l['clip']), text = l['text'] as String;
@@ -1863,7 +1905,7 @@ class Session extends ChangeNotifier {
         transcribing.value = null;
         final c = find(e['clip']);
         if (c == null) return;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         final words = [
           for (final w in e['lines'] as List)
             Cue(w['start'], w['end'], w['text']),
@@ -1874,11 +1916,11 @@ class Session extends ChangeNotifier {
         _waiting!.complete(e);
       case 'packed':
         if (e['cancelled'] == true) return;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         unawaited(_deliver(e['path']));
       case 'language':
         adding.value = false;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         options = run('options');
         for (final f in options['files'] as List) {
           final all = f['languages'] as List;
@@ -1890,10 +1932,10 @@ class Session extends ChangeNotifier {
       case 'made':
         making.value = drafting.value = false;
         if (e['cancelled'] == true) return;
-        if (e['error'] case final String m) return say(_sentence(m));
+        if (e['error'] case final String m) return say(sentence(m));
         if (project == null) open(e['project']);
       case 'notice':
-        say(_sentence(e['error']));
+        say(sentence(e['error']));
       case 'exported':
         unawaited(_publish(e['path']));
       case 'export_failed':
@@ -2032,6 +2074,3 @@ String short(int t) {
       ? '$h:${two(s ~/ 60 % 60)}:${two(s % 60)}'
       : '${s ~/ 60}:${two(s % 60)}';
 }
-
-String _sentence(String m) =>
-    m.isEmpty ? m : m[0].toUpperCase() + m.substring(1);

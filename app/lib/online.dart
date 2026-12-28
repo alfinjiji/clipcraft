@@ -120,6 +120,9 @@ class Online {
       );
     } on FormatException {
       throw const OnlineError('The site answered with something unexpected.');
+    } on TypeError {
+      // It is JSON, but of another shape.
+      throw const OnlineError('The site answered with something unexpected.');
     }
   }
 

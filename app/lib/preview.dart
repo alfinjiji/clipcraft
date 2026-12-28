@@ -280,24 +280,18 @@ class _PreviewState extends State<Preview> {
       final k = (d.localFocalPoint - mid).distance / from;
       return s.setProp(now, 'scale', (_scale * k).clamp(0.02, 20.0), _group);
     }
-    if (d.pointerCount > 1) {
-      s.setProp(now, 'scale', (_scale * d.scale).clamp(0.02, 20.0), _group);
-      if (d.rotation.abs() > 0.05) {
-        s.setProp(
-          s.find(c!.id)!,
-          'rotation',
-          _turn + d.rotation * 180 / math.pi,
-          _group,
-        );
-      }
-    }
     var x = _x + _total.dx / size.width, y = _y + _total.dy / size.height;
     _midX = x.abs() * size.width < 6;
     _midY = y.abs() * size.height < 6;
     if (_midX) x = 0;
     if (_midY) y = 0;
-    s.setProp(s.find(c!.id)!, 'x', x.clamp(-10.0, 10.0), _group);
-    s.setProp(s.find(c.id)!, 'y', y.clamp(-10.0, 10.0), _group);
+    s.setProps(now, {
+      if (d.pointerCount > 1) 'scale': (_scale * d.scale).clamp(0.02, 20.0),
+      if (d.pointerCount > 1 && d.rotation.abs() > 0.05)
+        'rotation': _turn + d.rotation * 180 / math.pi,
+      'x': x.clamp(-10.0, 10.0),
+      'y': y.clamp(-10.0, 10.0),
+    }, _group);
   }
 
   @override
@@ -310,7 +304,7 @@ class _PreviewState extends State<Preview> {
           builder: (context, box) {
             final size = box.biggest;
             return Semantics(
-              label: 'Preview',
+              label: tr('Preview'),
               image: true,
               child: Listener(
                 onPointerDown: (e) => _down = e.localPosition,

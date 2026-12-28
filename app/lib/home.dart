@@ -166,11 +166,11 @@ class _HomeState extends State<Home> {
             for (final p in projects)
               if (p['duration'] > 0) p,
           ];
-          final shown = projects.where(
-            (p) => (p['name'] as String).toLowerCase().contains(
-              query.toLowerCase(),
-            ),
-          );
+          final look = query.trim().toLowerCase();
+          final shown = [
+            for (final p in projects)
+              if ((p['name'] as String).toLowerCase().contains(look)) p,
+          ];
           return SingleChildScrollView(
             padding: EdgeInsets.all(phone ? 20 : 32),
             child: Center(
@@ -186,11 +186,14 @@ class _HomeState extends State<Home> {
                           painter: LogoPainter(),
                         ),
                         const SizedBox(width: 10),
-                        Text(
-                          tr('ClipCraft'),
-                          style: heading.copyWith(fontSize: 18),
+                        Expanded(
+                          child: Text(
+                            tr('ClipCraft'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: heading.copyWith(fontSize: 18),
+                          ),
                         ),
-                        const Spacer(),
                         IconBtn(
                           'gear',
                           'Settings',
@@ -218,7 +221,12 @@ class _HomeState extends State<Home> {
                           ),
                           const SizedBox(height: 16),
                           SizedBox(
-                            height: phone ? 200 : 230,
+                            // Room for a name in two lines, however large.
+                            height:
+                                (phone ? 170 : 200) +
+                                6 +
+                                MediaQuery.textScalerOf(context).scale(12) *
+                                    3.4,
                             child: ListView.separated(
                               scrollDirection: Axis.horizontal,
                               // On a phone they come in from its edge.
@@ -235,7 +243,7 @@ class _HomeState extends State<Home> {
                         ],
                       ),
                     ),
-                    const SizedBox(height: 36),
+                    const SizedBox(height: 20),
                     Row(
                       children: [
                         Expanded(
@@ -244,7 +252,7 @@ class _HomeState extends State<Home> {
                             style: heading.copyWith(fontSize: 20),
                           ),
                         ),
-                        if (projects.length > 6)
+                        if (projects.length > 6 || query.isNotEmpty)
                           SizedBox(
                             width: phone ? 160 : 240,
                             child: Field(
@@ -262,6 +270,8 @@ class _HomeState extends State<Home> {
                       const Empty(
                         'Your projects appear here. Everything is kept on this device.',
                       )
+                    else if (shown.isEmpty)
+                      const Empty('Nothing matches.')
                     else
                       TileGrid(width: phone ? 170 : 270, [
                         for (final p in shown) _project(p),
@@ -431,9 +441,11 @@ class _HomeState extends State<Home> {
         child: InkWell(
           borderRadius: BorderRadius.circular(12),
           onTap: () => setState(() => ratio = name),
-          child: SizedBox(
-            height: 92,
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 92),
+            padding: const EdgeInsets.symmetric(vertical: 8),
             child: Column(
+              mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 SizedBox(
@@ -774,7 +786,7 @@ class _SettingsState extends State<Settings> {
           if (canUpdate)
             Btn(
               'Check for updates',
-              icon: 'down',
+              icon: 'get',
               onTap: () => showDialog<void>(
                 context: context,
                 builder: (_) => UpdateDialog(widget.s),

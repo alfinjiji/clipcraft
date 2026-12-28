@@ -141,18 +141,23 @@ class _ExportViewState extends State<ExportView> {
     };
   }
 
-  void _leave() {
+  /// What was said about an export that is over is not shown again.
+  void _forget() {
     if (widget.s.exportPhase.value != ExportPhase.running) {
       widget.s.exportPhase.value = ExportPhase.idle;
     }
-    Navigator.pop(context);
   }
+
+  void _leave() => Navigator.pop(context);
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: widget.s.exportPhase,
     builder: (context, phase, _) => PopScope(
       canPop: phase != ExportPhase.running,
+      onPopInvokedWithResult: (done, _) {
+        if (done) _forget();
+      },
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: SingleChildScrollView(
@@ -437,7 +442,7 @@ class _ExportViewState extends State<ExportView> {
             minHeight: 8,
             borderRadius: BorderRadius.circular(4),
             backgroundColor: C.line,
-            semanticsLabel: 'Export progress',
+            semanticsLabel: tr('Export progress'),
           ),
         ],
       ),
@@ -507,7 +512,10 @@ class _ExportViewState extends State<ExportView> {
 
   List<Widget> _failed() => [
     _head('Export stopped'),
-    Text(tr(title(widget.s.exportNote)), style: const TextStyle(fontSize: 13)),
+    Text(
+      tr(sentence(widget.s.exportNote)),
+      style: const TextStyle(fontSize: 13),
+    ),
     const SizedBox(height: 20),
     Btn(
       'Back to settings',
