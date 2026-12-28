@@ -579,6 +579,7 @@ class Session extends ChangeNotifier {
         _selected = _others.firstOrNull;
         _others.remove(_selected);
       }
+      if (_selected == null) picking.value = false;
       return notifyListeners();
     }
     if (_selected == null) {
@@ -589,6 +590,8 @@ class Session extends ChangeNotifier {
     } else if (!_others.remove(id)) {
       _others.add(id);
     }
+    // With nothing selected the next tap begins anew.
+    if (_selected == null) picking.value = false;
     notifyListeners();
   }
 

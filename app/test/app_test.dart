@@ -1188,6 +1188,25 @@ void main() {
     expect(t.takeException(), isNull);
   });
 
+  testWidgets('phone: taking the only clip out ends selecting several', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    final id = s.tracks.first.clips.first.id;
+    s.selected = id;
+    await pump(t);
+    await tapOn(t, find.text('Select more'));
+    expect(s.picking.value, isTrue);
+    s.toggle(id);
+    await pump(t);
+    expect(s.selected, isNull);
+    expect(s.picking.value, isFalse);
+    expect(find.text('Audio'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
   testWidgets('phone: copy and paste, and text that bends and glows', (
     t,
   ) async {
