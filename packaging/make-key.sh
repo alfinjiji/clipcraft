@@ -6,6 +6,14 @@ set -euo pipefail
 repo=alfinjiji/clipcraft
 file="${1:-$HOME/clipcraft-key.jks}"
 [ ! -e "$file" ] || { echo "$file already exists; not touching it." >&2; exit 1; }
+# Another key would end updates for everyone who has the app. Stops, too, if GitHub does not answer.
+if command -v gh > /dev/null && gh auth status > /dev/null 2>&1; then
+  secrets="$(gh secret list --repo "$repo")"
+  if grep -q '^CLIPCRAFT_KEYSTORE_' <<< "$secrets"; then
+    echo "GitHub has a key already. With another one no phone could update the app; not touching it." >&2
+    exit 1
+  fi
+fi
 umask 077
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -31,3 +39,5 @@ TEXT
 fi
 echo "Keep copies of $file and $file.password somewhere safe, and show them to nobody:"
 echo "without them no later version can be installed over the app."
+echo "Then put this fingerprint into packaging/check-apk.sh:"
+openssl x509 -in "$work/cert.pem" -outform DER | openssl dgst -sha256 -r | cut -d' ' -f1
