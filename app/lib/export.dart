@@ -412,16 +412,20 @@ class _ExportViewState extends State<ExportView> {
       if (part case final r?)
         row(
           'From ${_time(r.start)} to ${_time(r.end)}, ${_length.toStringAsFixed(1)} s',
-          RangeSlider(
-            values: r,
-            max: all,
-            semanticFormatterCallback: _time,
-            onChanged: (v) {
-              if (v.end - v.start < 0.1) return;
-              setState(() => part = v);
-              // Show the end that moves.
-              widget.s.seek(timeOf(v.start != r.start ? v.start : v.end));
-            },
+          Padding(
+            // Clear of the edges of a phone, like every other slider.
+            padding: EdgeInsets.symmetric(horizontal: touch ? 8 : 0),
+            child: RangeSlider(
+              values: r,
+              max: all,
+              semanticFormatterCallback: _time,
+              onChanged: (v) {
+                if (v.end - v.start < 0.1) return;
+                setState(() => part = v);
+                // Show the end that moves.
+                widget.s.seek(timeOf(v.start != r.start ? v.start : v.end));
+              },
+            ),
           ),
         ),
     ];
