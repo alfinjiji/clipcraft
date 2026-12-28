@@ -469,6 +469,62 @@ fn bad_input_is_refused_and_leaves_the_project_alone() {
     assert_eq!(app.call(json!({ "cmd": "state" })), before);
 }
 
+/// What the interface makes of an answer: clips that are only named are as they were.
+fn filled(mut new: Value, old: &Value) -> Value {
+    if new["project"]["assets"].is_null() {
+        new["project"]["assets"] = old["project"]["assets"].clone();
+    }
+    let known: Vec<&Value> = old["project"]["tracks"].as_array().unwrap().iter().flat_map(|t| t["clips"].as_array().unwrap()).collect();
+    for c in new["project"]["tracks"].as_array_mut().unwrap().iter_mut().flat_map(|t| t["clips"].as_array_mut().unwrap()) {
+        if let Some(id) = c.as_str() {
+            *c = known.iter().copied().find(|k| k["id"] == id).unwrap().clone();
+        }
+    }
+    new
+}
+
+#[test]
+fn edits_answer_with_only_what_changed() {
+    let app = App::new();
+    app.call(json!({ "cmd": "create", "name": "x", "width": 640, "height": 360, "fps": 30 }));
+    let items: Vec<_> = (0..200i64).map(|i| json!({ "start": i * FLICKS, "end": (i + 1) * FLICKS, "text": format!("line {i}") })).collect();
+    let mut have = app.edit(json!({ "items": items }), "add_captions");
+    let whole = have.to_string().len();
+    let id = |s: &Value, n: usize| s["project"]["tracks"].as_array().unwrap().last().unwrap()["clips"][n]["id"].clone();
+    let (a, b, c) = (id(&have, 0), id(&have, 1), id(&have, 2));
+    let edit = |e: Value| json!({ "cmd": "edit", "edit": e });
+    let steps = [
+        edit(json!({ "op": "props", "clip": a, "patch": { "x": 0.25 } })),
+        edit(json!({ "op": "split", "clip": b, "at": FLICKS * 3 / 2 })),
+        edit(json!({ "op": "delete", "clips": [c] })),
+        edit(json!({ "op": "canvas", "width": 360, "height": 640 })),
+        edit(json!({ "op": "duplicate", "clip": a })),
+        json!({ "cmd": "undo" }),
+        json!({ "cmd": "undo" }),
+        json!({ "cmd": "undo" }),
+        json!({ "cmd": "redo" }),
+    ];
+    for (i, mut step) in steps.into_iter().enumerate() {
+        if i == 4 {
+            // Media arrives without an answer that has the project in it.
+            app.import(&["still.png"]);
+        }
+        step["have"] = have["rev"].clone();
+        let new = app.call(step.clone());
+        assert!(new.to_string().len() < whole / 2, "{step}");
+        have = filled(new, &have);
+        let now = app.call(json!({ "cmd": "state" }));
+        assert_eq!(have["project"], now["project"], "{step}");
+        assert_eq!((&have["undo"], &have["redo"], &have["duration"]), (&now["undo"], &now["redo"], &now["duration"]));
+    }
+    assert_eq!(have["project"]["assets"].as_object().unwrap().len(), 1);
+    // Whoever has another state, or none, gets everything.
+    for old in [json!(have["rev"].as_u64().unwrap() - 1), Value::Null] {
+        let all = app.call(json!({ "cmd": "undo", "have": old }));
+        assert_eq!(all["project"], app.call(json!({ "cmd": "state" }))["project"]);
+    }
+}
+
 /// Needs the speech model (`models/fetch.sh`) and a voice (`espeak-ng`); CI has both.
 #[test]
 fn speech_becomes_captions_at_the_right_time() {

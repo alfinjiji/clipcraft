@@ -36,6 +36,10 @@ String tr(String text) {
   );
 }
 
+/// A message of the engine as a sentence. Names of files in it stay as they are.
+String sentence(String m) =>
+    m.isEmpty ? m : m[0].toUpperCase() + m.substring(1);
+
 /// Every text that is translated, for the tests.
 @visibleForTesting
 Map<String, Map<String, String>> get allWords => _all;
@@ -72,6 +76,14 @@ Full screen|फ़ुल स्क्रीन|പൂർണ്ണ സ്ക്�
 Inside a combined clip|मिली हुई क्लिप के अंदर|സംയോജിത ക്ലിപ്പിനുള്ളിൽ
 Back to the film|फ़िल्म पर वापस|ഫിലിമിലേക്ക് മടങ്ങുക
 Layer|लेयर|ലെയർ
+Timeline|टाइमलाइन|ടൈംലൈൻ
+Missing|नहीं मिली|കാണുന്നില്ല
+Hide track|ट्रैक छिपाएँ|ട്രാക്ക് മറയ്ക്കുക
+Show track|ट्रैक दिखाएँ|ട്രാക്ക് കാണിക്കുക
+Mute track|ट्रैक की आवाज़ बंद करें|ട്രാക്കിന്റെ ശബ്ദം ഓഫാക്കുക
+Unmute track|ट्रैक की आवाज़ चालू करें|ട്രാക്കിന്റെ ശബ്ദം ഓണാക്കുക
+Lock track|ट्रैक लॉक करें|ട്രാക്ക് ലോക്ക് ചെയ്യുക
+Unlock track|ट्रैक अनलॉक करें|ട്രാക്ക് അൺലോക്ക് ചെയ്യുക
 Combined clip|मिली हुई क्लिप|സംയോജിത ക്ലിപ്പ്
 Clip|क्लिप|ക്ലിപ്പ്
 Project|प्रोजेक्ट|പ്രോജക്റ്റ്
@@ -313,6 +325,7 @@ Translate these captions|इन कैप्शन का अनुवाद क
 A first draft made on this device. Read it through before you use it.|इस डिवाइस पर बना पहला मसौदा। इस्तेमाल से पहले पढ़ लें।|ഈ ഉപകരണത്തിൽ ഉണ്ടാക്കിയ ആദ്യ കരട്. ഉപയോഗിക്കുന്നതിന് മുമ്പ് വായിച്ചുനോക്കുക.
 That file could not be read|वह फ़ाइल पढ़ी नहीं जा सकी|ആ ഫയൽ വായിക്കാനായില്ല
 That caption file could not be read|वह कैप्शन फ़ाइल पढ़ी नहीं जा सकी|ആ ക്യാപ്ഷൻ ഫയൽ വായിക്കാനായില്ല
+Captions written: #|लिखे गए कैप्शन: #|എഴുതിയ ക്യാപ്ഷനുകൾ: #
 Captions saved|कैप्शन सेव हो गए|ക്യാപ്ഷനുകൾ സേവ് ചെയ്തു
 Could not write to that folder|उस फ़ोल्डर में लिखा नहीं जा सका|ആ ഫോൾഡറിൽ എഴുതാനായില്ല
 Add a caption here|यहाँ कैप्शन जोड़ें|ഇവിടെ ക്യാപ്ഷൻ ചേർക്കുക

@@ -161,6 +161,28 @@ void main() {
     expect(asked.single.queryParameters['api_key'], 'k');
   });
 
+  test('an answer of another shape is a failure like others', () async {
+    final odd = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(odd.close);
+    odd.listen(
+      (r) => r.response
+        ..write('{"page_count": "3", "results": {}, "data": 5}')
+        ..close(),
+    );
+    final at = 'http://127.0.0.1:${odd.port}';
+    final o = Online(
+      openverse: at,
+      giphy: at,
+      trusts: (_) => true,
+      home: () async => home.path,
+    );
+    await expectLater(o.songs('x', 1), throwsA(isA<OnlineError>()));
+    await expectLater(
+      o.gifs('x', 'abcdef', stickers: true),
+      throwsA(isA<OnlineError>()),
+    );
+  });
+
   test('failures say what is wrong and leave nothing behind', () async {
     Future<String?> get(String path, {bool Function()? wanted}) =>
         online.fetch(to(path), name: 'x', kind: 'mp3', wanted: wanted);

@@ -141,18 +141,23 @@ class _ExportViewState extends State<ExportView> {
     };
   }
 
-  void _leave() {
+  /// What was said about an export that is over is not shown again.
+  void _forget() {
     if (widget.s.exportPhase.value != ExportPhase.running) {
       widget.s.exportPhase.value = ExportPhase.idle;
     }
-    Navigator.pop(context);
   }
+
+  void _leave() => Navigator.pop(context);
 
   @override
   Widget build(BuildContext context) => ValueListenableBuilder(
     valueListenable: widget.s.exportPhase,
     builder: (context, phase, _) => PopScope(
       canPop: phase != ExportPhase.running,
+      onPopInvokedWithResult: (done, _) {
+        if (done) _forget();
+      },
       child: Padding(
         padding: const EdgeInsets.all(20),
         child: SingleChildScrollView(
@@ -407,16 +412,20 @@ class _ExportViewState extends State<ExportView> {
       if (part case final r?)
         row(
           'From ${_time(r.start)} to ${_time(r.end)}, ${_length.toStringAsFixed(1)} s',
-          RangeSlider(
-            values: r,
-            max: all,
-            semanticFormatterCallback: _time,
-            onChanged: (v) {
-              if (v.end - v.start < 0.1) return;
-              setState(() => part = v);
-              // Show the end that moves.
-              widget.s.seek(timeOf(v.start != r.start ? v.start : v.end));
-            },
+          Padding(
+            // Clear of the edges of a phone, like every other slider.
+            padding: EdgeInsets.symmetric(horizontal: touch ? 8 : 0),
+            child: RangeSlider(
+              values: r,
+              max: all,
+              semanticFormatterCallback: _time,
+              onChanged: (v) {
+                if (v.end - v.start < 0.1) return;
+                setState(() => part = v);
+                // Show the end that moves.
+                widget.s.seek(timeOf(v.start != r.start ? v.start : v.end));
+              },
+            ),
           ),
         ),
     ];
@@ -437,7 +446,7 @@ class _ExportViewState extends State<ExportView> {
             minHeight: 8,
             borderRadius: BorderRadius.circular(4),
             backgroundColor: C.line,
-            semanticsLabel: 'Export progress',
+            semanticsLabel: tr('Export progress'),
           ),
         ],
       ),
@@ -507,7 +516,10 @@ class _ExportViewState extends State<ExportView> {
 
   List<Widget> _failed() => [
     _head('Export stopped'),
-    Text(tr(title(widget.s.exportNote)), style: const TextStyle(fontSize: 13)),
+    Text(
+      tr(sentence(widget.s.exportNote)),
+      style: const TextStyle(fontSize: 13),
+    ),
     const SizedBox(height: 20),
     Btn(
       'Back to settings',

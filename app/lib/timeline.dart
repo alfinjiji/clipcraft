@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Clip;
 
+import 'platform.dart' show touch;
 import 'session.dart';
 import 'ui.dart';
 
@@ -148,7 +149,11 @@ class _TimelineState extends State<Timeline> {
         ? v.x.clamp(0.0, total)
         : v.x.clamp(0.0, math.max(0.0, total + 200 - _width));
     final rows = _layout(s.tracks);
-    final bottom = rows.isEmpty ? 0.0 : rows.last.top + rows.last.height + 8;
+    // On a phone the button to add media must not hide the last track.
+    final under = phone ? 64.0 : 8.0;
+    final bottom = rows.isEmpty
+        ? 0.0
+        : rows.last.top + rows.last.height + under;
     v.y = v.y.clamp(0.0, math.max(0.0, bottom - _height));
   }
 
@@ -459,12 +464,12 @@ class _TimelineState extends State<Timeline> {
       },
     );
     return Semantics(
-      label: 'Timeline',
+      label: tr('Timeline'),
       child: phone
           ? lanes
           : Row(
               children: [
-                SizedBox(width: 112, child: _Headers(s, v)),
+                SizedBox(width: touch ? 136 : 112, child: _Headers(s, v)),
                 Expanded(child: lanes),
               ],
             ),
@@ -521,7 +526,7 @@ class _Headers extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          ...trackFlags(s, t, size: 22, iconSize: 14),
+          ...trackFlags(s, t, size: touch ? 34 : 22, iconSize: touch ? 16 : 14),
         ],
       ),
     );
@@ -537,7 +542,7 @@ List<Widget> trackFlags(
 }) {
   Widget flag(String icon, String label, String name, bool on) => IconBtn(
     icon,
-    on ? 'Undo $label' : title(label),
+    label,
     size: size,
     iconSize: iconSize,
     color: on ? C.accent : C.quiet,
@@ -545,9 +550,17 @@ List<Widget> trackFlags(
   );
   final sound = t.kind == 'audio';
   return [
-    if (!sound) flag('eye', 'hide track', 'hidden', t.hidden),
-    if (sound || t.kind == 'main') flag('vol', 'mute track', 'muted', t.muted),
-    if (t.kind != 'main') flag('lock', 'lock track', 'locked', t.locked),
+    if (!sound)
+      flag('eye', t.hidden ? 'Show track' : 'Hide track', 'hidden', t.hidden),
+    if (sound || t.kind == 'main')
+      flag('vol', t.muted ? 'Unmute track' : 'Mute track', 'muted', t.muted),
+    if (t.kind != 'main')
+      flag(
+        'lock',
+        t.locked ? 'Unlock track' : 'Lock track',
+        'locked',
+        t.locked,
+      ),
   ];
 }
 
@@ -568,8 +581,8 @@ class TracksPanel extends StatelessWidget {
       ])
         Container(
           margin: const EdgeInsets.only(bottom: 8),
-          padding: const EdgeInsets.only(left: 14, right: 4),
-          height: 52,
+          padding: const EdgeInsets.fromLTRB(14, 4, 4, 4),
+          constraints: const BoxConstraints(minHeight: 52),
           decoration: BoxDecoration(
             color: C.raised,
             borderRadius: BorderRadius.circular(10),
@@ -578,7 +591,7 @@ class TracksPanel extends StatelessWidget {
             children: [
               Expanded(
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
@@ -603,11 +616,11 @@ class TracksPanel extends StatelessWidget {
 String layerName(Clip c) {
   final p = c.props;
   final parts = [
-    if (p['effect'] != 'none') title(p['effect']),
-    if (p['filter'] != 'none') title(p['filter']),
-    if (c.keys('blur').isNotEmpty || c.prop('blur') > 0) 'Blur',
+    if (p['effect'] != 'none') tr(title(p['effect'])),
+    if (p['filter'] != 'none') tr(title(p['filter'])),
+    if (c.keys('blur').isNotEmpty || c.prop('blur') > 0) tr('Blur'),
   ];
-  return parts.isEmpty ? 'Layer' : 'Layer: ${parts.join(', ')}';
+  return parts.isEmpty ? tr('Layer') : '${tr('Layer')}: ${parts.join(', ')}';
 }
 
 class _LanesPainter extends CustomPainter {
@@ -807,15 +820,15 @@ class _LanesPainter extends CustomPainter {
     var label =
         c.text?['text'] as String? ??
         (c.shape != null
-            ? title(c.shape!['shape'])
+            ? tr(title(c.shape!['shape']))
             : c.isLayer
             ? layerName(c)
             : c.isFilm
-            ? 'Combined clip'
+            ? tr('Combined clip')
             : asset?.name ?? '');
     label = label.replaceAll('\n', ' ');
-    if (missing) label = 'Missing: $label';
-    if (c.curve.isNotEmpty) label += '  Curve';
+    if (missing) label = '${tr('Missing')}: $label';
+    if (c.curve.isNotEmpty) label += '  ${tr('Curve')}';
     if (c.speed != 1) label += '  ${_speed(c.speed)}';
     final room = to - from - 20;
     if (room > 16 && label.isNotEmpty) {

@@ -230,6 +230,9 @@ class _SongSearchState extends State<SongSearch> {
   int page = 0;
   bool more = false, busy = false, asked = false;
 
+  /// Counts searches, so that only the last one is heard.
+  int _turn = 0;
+
   /// Whether Jamendo is searched, and whether its key is being asked for.
   bool jamendo = false, keying = false;
 
@@ -269,6 +272,7 @@ class _SongSearchState extends State<SongSearch> {
   Future<void> _search({bool next = false}) async {
     final what = next ? shown : words.trim();
     if (where != 'online' || what.isEmpty || busy && what == shown) return;
+    final turn = ++_turn;
     setState(() {
       busy = true;
       error = '';
@@ -281,7 +285,7 @@ class _SongSearchState extends State<SongSearch> {
     });
     try {
       final (found, rest) = await s.online.songs(what, page + 1);
-      if (!mounted || shown != what) return;
+      if (!mounted || turn != _turn) return;
       setState(() {
         online = [...online, ...found];
         page = page + 1;
@@ -289,7 +293,7 @@ class _SongSearchState extends State<SongSearch> {
         busy = false;
       });
     } on OnlineError catch (e) {
-      if (!mounted || shown != what) return;
+      if (!mounted || turn != _turn) return;
       setState(() {
         error = e.message;
         busy = false;
@@ -300,6 +304,7 @@ class _SongSearchState extends State<SongSearch> {
   Future<void> _phone() async {
     setState(() {
       where = 'phone';
+      _turn++;
       error = '';
       busy = phone == null;
     });
@@ -422,6 +427,8 @@ class _SongSearchState extends State<SongSearch> {
               : setState(() {
                   where = v;
                   error = '';
+                  // An answer that is still on its way belongs to the other list.
+                  _turn++;
                   busy = false;
                 }),
         ),
@@ -500,8 +507,9 @@ class _SongSearchState extends State<SongSearch> {
       child: Row(
         children: [
           if (wanted == x.where)
+            // As large as the button, so that the list stays in place.
             SizedBox.square(
-              dimension: touch ? 44 : 32,
+              dimension: 36,
               child: Center(
                 child: SizedBox.square(
                   dimension: 18,

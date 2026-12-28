@@ -1,5 +1,6 @@
 import 'dart:math' show max, min;
 
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,7 +8,7 @@ import 'icons.dart';
 import 'platform.dart' show touch;
 import 'words.dart';
 
-export 'words.dart' show tr;
+export 'words.dart' show sentence, tr;
 
 abstract final class C {
   static const ink = Color(0xFF111318);
@@ -145,7 +146,11 @@ class Btn extends StatelessWidget {
     this.primary = false,
     required this.onTap,
     this.height,
+    this.side = 14,
   });
+
+  /// Room left and right of what stands in it.
+  final double side;
   final String label;
   final String? icon;
   final bool primary;
@@ -166,8 +171,8 @@ class Btn extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Container(
-            height: height ?? tall,
-            padding: const EdgeInsets.symmetric(horizontal: 14),
+            constraints: BoxConstraints(minHeight: height ?? tall),
+            padding: EdgeInsets.symmetric(horizontal: side, vertical: 6),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
@@ -179,6 +184,9 @@ class Btn extends StatelessWidget {
                 Flexible(
                   child: Text(
                     tr(label),
+                    // Grows rather than cut off words of a longer language.
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 13,
@@ -252,6 +260,7 @@ class Seg<T> extends StatelessWidget {
     decoration: BoxDecoration(
       color: C.ink,
       borderRadius: BorderRadius.circular(10),
+      border: Border.all(color: C.line),
     ),
     child: LayoutBuilder(
       builder: (context, box) {
@@ -407,6 +416,9 @@ class _DialState extends State<Dial> {
               ),
             ),
             child: Slider(
+              // On phones its ends keep off the edges of the screen, where a drag means
+              // "back" to Android and would close the panel.
+              padding: EdgeInsets.symmetric(horizontal: touch ? 24 : 8),
               value: w.value.clamp(w.min, w.max),
               min: w.min,
               max: w.max,
@@ -495,6 +507,24 @@ class Tile extends StatelessWidget {
   final VoidCallback? onTap;
   final bool selected;
   final double aspect;
+
+  /// In two lines if need be. A word is made smaller rather than broken in two, but not the long
+  /// name of a file, which would become too small to read.
+  Widget _name(String name) {
+    final word = name.length <= 16 && !name.contains(' ');
+    final text = Text(
+      name,
+      maxLines: word ? 1 : 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 12,
+        fontWeight: FontWeight.w500,
+        color: selected ? C.text : C.quiet,
+      ),
+    );
+    return word ? FittedBox(fit: BoxFit.scaleDown, child: text) : text;
+  }
+
   @override
   Widget build(BuildContext context) => Semantics(
     button: true,
@@ -527,19 +557,7 @@ class Tile extends StatelessWidget {
               ),
             ),
           ),
-          if (named) ...[
-            const SizedBox(height: 6),
-            Text(
-              tr(label),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-                color: selected ? C.text : C.quiet,
-              ),
-            ),
-          ],
+          if (named) ...[const SizedBox(height: 6), _name(tr(label))],
         ],
       ),
     ),
@@ -606,8 +624,8 @@ class ColorRow extends StatelessWidget {
         children: [
           Expanded(child: Label(label)),
           SizedBox(
-            width: 92,
-            height: _side,
+            // Six wide digits and the room around them, however large.
+            width: max(92, MediaQuery.textScalerOf(context).scale(13) * 5 + 27),
             child: Field(hex(value), (v) {
               final n = int.tryParse(v.replaceAll('#', ''), radix: 16);
               if (n != null && v.replaceAll('#', '').length == 6) {
@@ -744,6 +762,109 @@ class _FieldState extends State<Field> {
   );
 }
 
+/// Rows of one height inside something that scrolls. Only those near the visible part are made, as
+/// there can be thousands, and the one being typed in.
+class LazyRows extends StatefulWidget {
+  const LazyRows({
+    super.key,
+    required this.ids,
+    required this.height,
+    required this.gap,
+    required this.row,
+  });
+
+  /// What tells the rows apart when some are added or taken away.
+  final List<String> ids;
+  final double height, gap;
+  final Widget Function(int) row;
+  @override
+  State<LazyRows> createState() => _LazyRowsState();
+}
+
+class _LazyRowsState extends State<LazyRows> {
+  ScrollPosition? _scroll;
+  String? _typing;
+  int _from = 0, _to = 20;
+
+  double get _step => widget.height + widget.gap;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _scroll?.removeListener(_look);
+    _scroll = Scrollable.maybeOf(context)?.position?..addListener(_look);
+  }
+
+  @override
+  void dispose() {
+    _scroll?.removeListener(_look);
+    super.dispose();
+  }
+
+  /// Finds out which rows are near the visible part.
+  void _look() {
+    if (!mounted) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _look());
+      return;
+    }
+    final me = context.findRenderObject() as RenderBox?;
+    final around =
+        Scrollable.maybeOf(context)?.context.findRenderObject() as RenderBox?;
+    if (me == null || around == null || !me.hasSize || !around.hasSize) return;
+    final top = me.localToGlobal(Offset.zero, ancestor: around).dy;
+    final view = around.size.height, more = max(view, 600.0);
+    final from = ((-top - more / 2) / _step).floor(),
+        to = ((view - top + more / 2) / _step).ceil();
+    // Those that are made reach further than those that must be, so most movements change nothing.
+    if (from >= _from &&
+        to <= _to &&
+        _to - _from <= (view + 3 * more) / _step) {
+      return;
+    }
+    final extra = (more / 2 / _step).ceil();
+    setState(() {
+      _from = from - extra;
+      _to = to + extra;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _look());
+    final n = widget.ids.length, all = _scroll == null;
+    return SizedBox(
+      height: max(0, n * _step - widget.gap),
+      child: Stack(
+        children: [
+          for (var i = 0; i < n; i++)
+            if (all || i >= _from && i < _to || widget.ids[i] == _typing)
+              Positioned(
+                key: ValueKey(widget.ids[i]),
+                top: i * _step,
+                left: 0,
+                right: 0,
+                height: widget.height,
+                child: Focus(
+                  canRequestFocus: false,
+                  skipTraversal: true,
+                  onFocusChange: (on) {
+                    if (on) {
+                      _typing = widget.ids[i];
+                    } else if (_typing == widget.ids[i]) {
+                      _typing = null;
+                    }
+                  },
+                  child: widget.row(i),
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+}
+
 class Pick extends StatelessWidget {
   const Pick(
     this.label,
@@ -830,7 +951,7 @@ class Empty extends StatelessWidget {
   final String text;
   @override
   Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
+    padding: const EdgeInsets.only(bottom: 4),
     child: Text(tr(text), style: small.copyWith(height: 1.5, fontSize: 13)),
   );
 }

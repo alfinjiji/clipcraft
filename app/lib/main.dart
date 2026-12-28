@@ -177,7 +177,7 @@ class _AppState extends State<App> {
     _open = widget.session?.project?['id'] as String?;
     if (widget.session case final s?) {
       onArrived = _receive;
-      for (final x in [s.exportPhase, s.making, s.moving, s.packing]) {
+      for (final x in _work(s)) {
         x.addListener(_receiveLater);
       }
       WidgetsBinding.instance.addPostFrameCallback((_) => _receive());
@@ -192,6 +192,16 @@ class _AppState extends State<App> {
       },
     );
   }
+
+  /// What [Session.isBusy] goes by.
+  static List<Listenable> _work(Session s) => [
+    s.exportPhase,
+    s.making,
+    s.moving,
+    s.packing,
+    s.recording,
+    s.screen,
+  ];
 
   /// Whether something that was shared waits until other work is finished.
   bool _later = false;
@@ -230,7 +240,7 @@ class _AppState extends State<App> {
     widget.session?.removeListener(_switch);
     if (widget.session case final s?) {
       onArrived = () {};
-      for (final x in [s.exportPhase, s.making, s.moving, s.packing]) {
+      for (final x in _work(s)) {
         x.removeListener(_receiveLater);
       }
     }

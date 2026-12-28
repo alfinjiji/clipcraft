@@ -127,6 +127,17 @@ class _Sites extends Online {
   }
 }
 
+/// Answers each search only when told to.
+class _Slow extends _Sites {
+  final waiting = <Completer<void>>[];
+  @override
+  Future<(List<Song>, bool)> songs(String words, int page) async {
+    waiting.add(Completer());
+    await waiting.last.future;
+    return ((await super.songs(words, page)).$1, true);
+  }
+}
+
 class _NoUpdates extends Updater {
   int downloads = 0;
   @override
@@ -384,7 +395,7 @@ void main() {
     expect(s.tracks.first.muted, isTrue);
     await tapOn(t, tip('Lock track'));
     expect(s.tracks.last.locked, isTrue);
-    await tapOn(t, tip('Undo lock track'));
+    await tapOn(t, tip('Unlock track'));
     expect(s.tracks.last.locked, isFalse);
   });
 
@@ -448,6 +459,93 @@ void main() {
     expect(find.text('Hello there'), findsOneWidget);
     expect(find.text('Your text'), findsNothing);
   });
+
+  testWidgets('words are not broken, and long names of files stay readable', (
+    t,
+  ) async {
+    t.view
+      ..physicalSize = const Size(400, 400)
+      ..devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    const file = 'Screenshot_2026-12-28-15-15-15_com.example.app.jpg';
+    await t.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: Align(
+            child: SizedBox(
+              width: 109,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final x in ['Kaleidoscope', file])
+                    Tile(label: x, onTap: () {}, child: const SizedBox()),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    // How large a letter is on the screen.
+    double drawn(String x) =>
+        t.getRect(find.text(x)).height / t.getSize(find.text(x)).height;
+    // Letters of the font in tests are as wide as they are high.
+    expect(drawn('Kaleidoscope'), greaterThan(0.7));
+    expect(drawn(file), 1);
+    expect(t.getRect(find.text(file)).width, lessThanOrEqualTo(109));
+  });
+
+  for (final large in [1.0, 2.0]) {
+    testWidgets('of many captions only those near are made, text x$large', (
+      t,
+    ) async {
+      t.platformDispatcher.textScaleFactorTestValue = large;
+      addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+      await start(t, const Size(411, 890));
+      s.create('Long', 1920, 1080);
+      await pump(t);
+      s.edit('add_captions', {
+        'items': [
+          for (var i = 0; i < 400; i++)
+            {'start': i * flicks, 'end': (i + 1) * flicks, 'text': 'Line $i.'},
+        ],
+      });
+      s.selected = null;
+      await pump(t);
+      await tapOn(t, find.text('Captions'));
+      await pump(t);
+      expect(find.byType(EditableText).evaluate().length, lessThan(80));
+      final list = find
+          .ancestor(
+            of: find.byType(LazyRows),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      // What is being typed is kept when it is scrolled out of sight.
+      await t.scrollUntilVisible(find.text('Line 3.'), 200, scrollable: list);
+      await t.enterText(find.text('Line 3.'), 'Better');
+      await t.pump();
+      final position = t.state<ScrollableState>(list).position;
+      position.jumpTo(position.maxScrollExtent);
+      await pump(t);
+      await t.scrollUntilVisible(
+        find.text('Line 399.'),
+        -200,
+        scrollable: list,
+      );
+      expect(find.text('Line 8.'), findsNothing);
+      await t.enterText(find.text('Line 399.'), 'The end');
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await pump(t);
+      expect(
+        [for (final c in s.clips) c.words],
+        ['Line 0.', 'Line 1.', 'Line 2.', 'Better']
+            .followedBy([for (var i = 4; i < 399; i++) 'Line $i.'])
+            .followedBy(['The end']),
+      );
+      expect(t.takeException(), isNull);
+    });
+  }
 
   testWidgets('choices go on in another row instead of being cut off', (
     t,
@@ -861,8 +959,11 @@ void main() {
     s.selected = s.tracks.first.clips.first.id;
     s.toggle(s.tracks.first.clips.last.id);
     await pump(t);
+    // As on a phone, where it hides the tools of the one clip that comes out.
+    s.picking.value = true;
     await tapOn(t, find.text('Use as several cameras'));
     await until(t, () => !s.findingKeys.value);
+    expect(s.picking.value, isFalse);
     final all = s.tracks.first.clips;
     expect(all.length, 1);
     expect(all.first.cameras.length, 2);
@@ -1087,6 +1188,25 @@ void main() {
     expect(s.dim.value, isTrue);
     await tapOn(t, toggle);
     expect(s.dim.value, isFalse);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: taking the only clip out ends selecting several', (
+    t,
+  ) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    final id = s.tracks.first.clips.first.id;
+    s.selected = id;
+    await pump(t);
+    await tapOn(t, find.text('Select more'));
+    expect(s.picking.value, isTrue);
+    s.toggle(id);
+    await pump(t);
+    expect(s.selected, isNull);
+    expect(s.picking.value, isFalse);
+    expect(find.text('Audio'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
 
@@ -2106,5 +2226,136 @@ void main() {
     await tapOn(t, tip('Delete $name'));
     await tapOn(t, find.text('Delete project'));
     expect(find.text(name), findsNothing);
+  });
+
+  testWidgets('phone: after an export, Back leaves it for good', (t) async {
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    for (final end in [ExportPhase.done, ExportPhase.failed]) {
+      await tapOn(t, find.text('Export'));
+      s.exportPhase.value = end;
+      await pump(t);
+      await t.binding.handlePopRoute();
+      await pump(t);
+      await t.pump(const Duration(seconds: 1));
+      expect(s.exportPhase.value, ExportPhase.idle);
+      await tapOn(t, find.text('Export'));
+      expect(find.text('Export video'), findsOneWidget);
+      await tapOn(t, tip('Close'));
+      await t.pump(const Duration(seconds: 1));
+    }
+  });
+
+  testWidgets('what the engine refuses leaves nothing to save', (t) async {
+    await start(t, const Size(1440, 900));
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    await until(t, () => s.saved);
+    expect(s.edit('split', {'clip': s.clips.first.id, 'at': 0}), isFalse);
+    expect(s.saved, isTrue);
+    expect(
+      s.edit('delete', {
+        'clips': [s.clips.first.id],
+      }),
+      isTrue,
+    );
+    expect(s.saved, isFalse);
+    await until(t, () => s.saved);
+    s.undo();
+    expect(s.saved, isFalse);
+    await until(t, () => s.saved);
+  });
+
+  testWidgets('what is shared waits for a recording', (t) async {
+    await start(t, const Size(360, 740));
+    for (final (on, off) in [
+      (() => s.screen.value = 1, () => s.screen.value = null),
+      (() => s.recording.value = (1, 0), () => s.recording.value = null),
+    ]) {
+      expect(s.isBusy, isFalse);
+      on();
+      expect(s.isBusy, isTrue);
+      onArrived();
+      await pump(t);
+      expect(
+        find.text('What you shared is added when the other work is finished'),
+        findsOneWidget,
+      );
+      off();
+      await pump(t);
+      expect(s.isBusy, isFalse);
+      await t.pump(const Duration(seconds: 5));
+      await pump(t);
+    }
+  });
+
+  testWidgets('phone: searching projects never hides them for good', (t) async {
+    await start(t, const Size(360, 740));
+    final made = [
+      for (var i = 0; i < 7; i++)
+        () {
+          s.create('Search $i', 1920, 1080);
+          final id = s.project!['id'] as String;
+          s.close();
+          return id;
+        }(),
+    ];
+    await tapOn(t, find.text('Recently deleted'));
+    await tapOn(t, find.text('Close'));
+    final field = find.descendant(
+      of: find.byType(Home),
+      matching: find.byType(TextField),
+    );
+    await t.ensureVisible(field);
+    await t.enterText(field, 'nothing like it');
+    await pump(t);
+    expect(find.text('Nothing matches.'), findsOneWidget);
+    await t.enterText(field, 'Search 0');
+    await pump(t);
+    // Fewer than are worth a search, yet the words still count.
+    for (final p in s.projects()) {
+      if (p['id'] != made.first) s.run('delete_project', {'id': p['id']});
+    }
+    await tapOn(t, find.text('Recently deleted'));
+    await tapOn(t, find.text('Close'));
+    expect(field, findsOneWidget);
+    await t.enterText(field, '');
+    await pump(t);
+    expect(find.text('Search 0'), findsOneWidget);
+    expect(field, findsNothing);
+  });
+
+  testWidgets('phone: more songs come once, whatever is tapped', (t) async {
+    final sites = _Slow();
+    s.online = sites;
+    addTearDown(() => s.online = Online());
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await tapOn(t, find.text('Audio'));
+    await tapOn(t, find.text('Songs'));
+    await t.enterText(find.byType(TextField).first, 'calm');
+    await pump(t);
+    await tapOn(t, tip('Search'));
+    sites.waiting.removeLast().complete();
+    await pump(t);
+    await tapOn(t, tip('Keep Calm 1'));
+    await tapOn(t, find.text('More'));
+    // Looking at the favourites meanwhile does not ask for the same songs again.
+    await tapOn(t, find.text('Favourites'));
+    await tapOn(t, find.text('Free songs online'));
+    if (find.text('More').evaluate().isNotEmpty) {
+      await tapOn(t, find.text('More'));
+    }
+    for (final w in sites.waiting) {
+      w.complete();
+    }
+    await pump(t);
+    await pump(t);
+    expect(find.text('Calm 2'), findsOneWidget);
+    await tapOn(t, tip('Forget Calm 1'));
+    await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
+    await pump(t);
+    expect(t.takeException(), isNull);
   });
 }

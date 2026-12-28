@@ -286,13 +286,15 @@ class _EditorPageState extends State<EditorPage>
   }
 
   /// The time, with the loudness under it.
-  Widget _time({bool stacked = false}) => Column(
-    mainAxisAlignment: MainAxisAlignment.center,
-    crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _time({bool stacked = false}) => Stack(
+    fit: StackFit.expand,
     children: [
-      Flexible(child: _clock(stacked: stacked)),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: _clock(stacked: stacked),
+      ),
       // Two lines leave no room for it.
-      if (!stacked) ...[const SizedBox(height: 4), _meter()],
+      if (!stacked) Align(alignment: Alignment.bottomLeft, child: _meter()),
     ],
   );
 
@@ -323,21 +325,22 @@ class _EditorPageState extends State<EditorPage>
   );
 
   /// How loud the film is while it plays, and whether it was more than can be played.
-  Widget _meter() => ValueListenableBuilder(
-    valueListenable: s.tooLoud,
-    builder: (_, over, _) => Row(
+  Widget _meter() => ListenableBuilder(
+    listenable: Listenable.merge([s.tooLoud, s.playing]),
+    builder: (_, _) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Semantics(
-          label: 'Loudness',
-          child: CustomPaint(
-            size: const Size(72, 8),
-            painter: LoudPainter(s.loud),
+        if (s.playing.value)
+          Semantics(
+            label: tr('Loudness'),
+            child: CustomPaint(
+              size: const Size(72, 8),
+              painter: LoudPainter(s.loud),
+            ),
           ),
-        ),
-        if (over)
+        if (s.tooLoud.value)
           Padding(
-            padding: const EdgeInsets.only(left: 6),
+            padding: EdgeInsets.only(left: s.playing.value ? 6 : 0),
             child: Tooltip(
               message: tr(
                 'Some of it is louder than can be played, and is squeezed. Lower the volume of a clip.',
@@ -606,15 +609,17 @@ class _EditorPageState extends State<EditorPage>
             children: [
               Ico(icon, color: on ? C.accent : C.text),
               const SizedBox(height: 6),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  tr(label),
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                    color: on ? C.accent : C.quiet,
+              Flexible(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    tr(label),
+                    maxLines: 1,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: on ? C.accent : C.quiet,
+                    ),
                   ),
                 ),
               ),
@@ -997,6 +1002,7 @@ class _EditorPageState extends State<EditorPage>
               item('trash', 'Delete', s.deleteSelected),
             ];
       return Container(
+        width: double.infinity,
         height: 68,
         color: C.panel,
         child: SingleChildScrollView(
@@ -1010,7 +1016,7 @@ class _EditorPageState extends State<EditorPage>
   );
 
   static String _sectionIcon(String name, Clip c) => switch (name) {
-    'style' => c.text != null ? 'text' : 'adjust',
+    'style' => c.text != null ? 'text' : 'colour',
     'sound' => 'vol',
     'speed' => 'speed',
     'cameras' => 'media',
@@ -1119,7 +1125,7 @@ class PreviewNote extends StatelessWidget {
             borderRadius: BorderRadius.circular(8),
           ),
           child: Text(
-            tr(title(e)),
+            tr(sentence(e)),
             style: const TextStyle(fontSize: 12, color: C.danger),
           ),
         ),
