@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 import 'package:material_ui/material_ui.dart';
 
 import 'export.dart';
+import 'keep.dart';
 import 'keys.dart';
 import 'panels.dart';
 import 'platform.dart' show touch;
@@ -283,6 +284,15 @@ class _HomeState extends State<Home> {
                                 several: filled,
                               ),
                             ),
+                          Btn(
+                            'Save or bring back projects',
+                            icon: 'folder',
+                            onTap: () => widget.s.isBusy
+                                ? widget.s.say(
+                                    'Wait until the other work is finished',
+                                  )
+                                : _dialog(KeepDialog(widget.s)),
+                          ),
                           Btn(
                             'Recently deleted',
                             icon: 'trash',
@@ -770,6 +780,13 @@ class _SettingsState extends State<Settings> {
                 builder: (_) => UpdateDialog(widget.s),
               ),
             ),
+          Btn(
+            'Problem report',
+            onTap: () => showDialog<void>(
+              context: context,
+              builder: (_) => ProblemDialog(widget.s),
+            ),
+          ),
           Btn(
             'Licences',
             onTap: () => showLicensePage(

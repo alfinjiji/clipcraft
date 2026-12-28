@@ -849,4 +849,33 @@ That leads to an unknown site. Stopped.|यह किसी अनजान स�
 The site refused. Is the key right?|साइट ने मना किया। क्या कुंजी सही है?|സൈറ്റ് നിരസിച്ചു. കീ ശരിയാണോ?
 Too many searches for now. Try again later.|अभी बहुत खोजें हो गईं। बाद में कोशिश करें।|ഇപ്പോൾ തിരയലുകൾ കൂടുതലായി. പിന്നീട് ശ്രമിക്കുക.
 That file is too large.|वह फ़ाइल बहुत बड़ी है।|ആ ഫയൽ വളരെ വലുതാണ്.
+Save or bring back projects|प्रोजेक्ट सहेजें या वापस लाएँ|പ്രോജക്റ്റുകൾ സൂക്ഷിക്കുക അല്ലെങ്കിൽ തിരികെ കൊണ്ടുവരുക
+Puts every project with its videos, photos and sounds into a folder you choose, for example before you remove ClipCraft or change to another phone. From there they can be brought back.|हर प्रोजेक्ट को उसके वीडियो, फ़ोटो और आवाज़ों के साथ आपके चुने फ़ोल्डर में रखता है, जैसे ClipCraft हटाने या फ़ोन बदलने से पहले। वहाँ से उन्हें वापस लाया जा सकता है।|ഓരോ പ്രോജക്റ്റും അതിന്റെ വീഡിയോകളും ഫോട്ടോകളും ശബ്ദങ്ങളും സഹിതം നിങ്ങൾ തിരഞ്ഞെടുക്കുന്ന ഫോൾഡറിൽ വെക്കുന്നു, ഉദാഹരണത്തിന് ClipCraft നീക്കുന്നതിനോ ഫോൺ മാറ്റുന്നതിനോ മുമ്പ്. അവിടെ നിന്ന് അവ തിരികെ കൊണ്ടുവരാം.
+Save all projects|सभी प्रोजेक्ट सहेजें|എല്ലാ പ്രോജക്റ്റുകളും സൂക്ഷിക്കുക
+Bring back from a folder|फ़ोल्डर से वापस लाएँ|ഫോൾഡറിൽ നിന്ന് തിരികെ കൊണ്ടുവരുക
+Bring back|वापस लाएँ|തിരികെ കൊണ്ടുവരുക
+Projects with a name that is already here are left out unless you choose them.|जिन प्रोजेक्ट का नाम यहाँ पहले से है, वे आपके चुने बिना छोड़ दिए जाते हैं।|ഇവിടെ ഇതിനകം ഉള്ള പേരുള്ള പ്രോജക്റ്റുകൾ നിങ്ങൾ തിരഞ്ഞെടുത്താലല്ലാതെ ഒഴിവാക്കും.
+There are no ClipCraft projects in it.|इसमें कोई ClipCraft प्रोजेक्ट नहीं है।|അതിൽ ClipCraft പ്രോജക്റ്റുകളൊന്നുമില്ല.
+Projects saved: #|सहेजे गए प्रोजेक्ट: #|സൂക്ഷിച്ച പ്രോജക്റ്റുകൾ: #
+Projects brought back: #|वापस लाए गए प्रोजेक्ट: #|തിരികെ കൊണ്ടുവന്ന പ്രോജക്റ്റുകൾ: #
+Not done:|नहीं हुआ:|നടക്കാത്തവ:
+Wait until the other work is finished|दूसरा काम पूरा होने तक रुकें|മറ്റേ ജോലി കഴിയുന്നതുവരെ കാത്തിരിക്കുക
+Problem report|समस्या रिपोर्ट|പ്രശ്ന റിപ്പോർട്ട്
+What went wrong lately. It stays on this device unless you pass it on. Read it first: names of files can be in it.|हाल में क्या गड़बड़ हुई। जब तक आप आगे न भेजें, यह इसी डिवाइस पर रहता है। पहले पढ़ लें: इसमें फ़ाइलों के नाम हो सकते हैं।|അടുത്തിടെ എന്താണ് തകരാറിലായത്. നിങ്ങൾ കൈമാറിയില്ലെങ്കിൽ ഇത് ഈ ഉപകരണത്തിൽ തന്നെ ഇരിക്കും. ആദ്യം വായിക്കുക: ഫയലുകളുടെ പേരുകൾ ഇതിൽ ഉണ്ടാകാം.
+Add what you shared|साझा की गई चीज़ें जोड़ें|പങ്കിട്ടത് ചേർക്കുക
+New project|नया प्रोजेक्ट|പുതിയ പ്രോജക്റ്റ്
+To this project|इस प्रोजेक्ट में|ഈ പ്രോജക്റ്റിലേക്ക്
+What you shared is added when the other work is finished|दूसरा काम पूरा होने पर साझा की गई चीज़ें जोड़ी जाएँगी|മറ്റേ ജോലി കഴിയുമ്പോൾ നിങ്ങൾ പങ്കിട്ടത് ചേർക്കും
+Favourites|पसंदीदा|പ്രിയപ്പെട്ടവ
+Tap the heart of a song to find it here again.|किसी गाने को यहाँ फिर पाने के लिए उसके दिल पर टैप करें।|ഒരു പാട്ട് ഇവിടെ വീണ്ടും കാണാൻ അതിന്റെ ഹൃദയത്തിൽ തൊടുക.
+Tap the heart of a sticker to find it here again.|किसी स्टिकर को यहाँ फिर पाने के लिए उसके दिल पर टैप करें।|ഒരു സ്റ്റിക്കർ ഇവിടെ വീണ്ടും കാണാൻ അതിന്റെ ഹൃദയത്തിൽ തൊടുക.
+Keep it|रखें|സൂക്ഷിക്കുക
+Forget it|भूल जाएँ|മറക്കുക
+About # MB|लगभग # MB|ഏകദേശം # MB
+About # GB|लगभग # GB|ഏകദേശം # GB
+Open the settings|सेटिंग खोलें|ക്രമീകരണങ്ങൾ തുറക്കുക
+The phone asks whether to install it. ClipCraft closes for that; your projects stay.|फ़ोन पूछेगा कि इसे इंस्टॉल करना है या नहीं। इसके लिए ClipCraft बंद होगा; आपके प्रोजेक्ट बने रहेंगे।|ഇൻസ്റ്റാൾ ചെയ്യണോ എന്ന് ഫോൺ ചോദിക്കും. അതിനായി ClipCraft അടയും; നിങ്ങളുടെ പ്രോജക്റ്റുകൾ നിലനിൽക്കും.
+The phone does not let ClipCraft install new versions yet. Allow it in the settings, then come back and try again.|फ़ोन अभी ClipCraft को नए संस्करण इंस्टॉल नहीं करने देता। सेटिंग में अनुमति दें, फिर वापस आकर दोबारा कोशिश करें।|പുതിയ പതിപ്പുകൾ ഇൻസ്റ്റാൾ ചെയ്യാൻ ഫോൺ ClipCraft-നെ ഇതുവരെ അനുവദിക്കുന്നില്ല. ക്രമീകരണങ്ങളിൽ അനുവദിച്ച് മടങ്ങിവന്ന് വീണ്ടും ശ്രമിക്കുക.
+The phone cannot put version # in the place of this one, because they were signed with different keys. It is in your downloads. Save all projects first (on the start page), then remove ClipCraft, open clipcraft_#.apk from the downloads, and bring the projects back.|फ़ोन इस संस्करण की जगह संस्करण # नहीं रख सकता, क्योंकि दोनों पर अलग-अलग कुंजियों के हस्ताक्षर हैं। वह आपके डाउनलोड में है। पहले सभी प्रोजेक्ट सहेजें (शुरुआती पेज पर), फिर ClipCraft हटाएँ, डाउनलोड से clipcraft_#.apk खोलें और प्रोजेक्ट वापस लाएँ।|ഇതിന്റെ സ്ഥാനത്ത് പതിപ്പ് # വെക്കാൻ ഫോണിന് കഴിയില്ല, കാരണം അവയിൽ വ്യത്യസ്ത കീകളുടെ ഒപ്പാണുള്ളത്. അത് നിങ്ങളുടെ ഡൗൺലോഡുകളിലുണ്ട്. ആദ്യം എല്ലാ പ്രോജക്റ്റുകളും സൂക്ഷിക്കുക (തുടക്ക പേജിൽ), പിന്നെ ClipCraft നീക്കുക, ഡൗൺലോഡുകളിൽ നിന്ന് clipcraft_#.apk തുറക്കുക, പ്രോജക്റ്റുകൾ തിരികെ കൊണ്ടുവരുക.
+It was not installed.|इंस्टॉल नहीं हुआ।|ഇൻസ്റ്റാൾ ചെയ്തില്ല.
 ''';

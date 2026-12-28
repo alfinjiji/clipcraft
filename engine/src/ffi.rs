@@ -31,6 +31,8 @@ pub unsafe extern "C" fn cc_init(data: *const c_char, cache: *const c_char) -> *
         return std::ptr::null_mut();
     }
     let (d, c) = unsafe { (text(data), text(cache)) };
+    #[cfg(target_os = "android")]
+    crate::android::note_problems(d.as_ref());
     match catch_unwind(|| Engine::new(d.into(), c.into())) {
         Ok(Ok(e)) => {
             let _ = ENGINE.set(e);

@@ -206,6 +206,15 @@ class _KeyFormState extends State<KeyForm> {
   ]);
 }
 
+/// Keeps the favourites, or says why that failed.
+Future<void> _store(Session s, Favourites to) async {
+  try {
+    await s.online.keepFavourites(to);
+  } on FileSystemException {
+    s.say('It could not be saved. Is the storage full?');
+  }
+}
+
 /// Looks for music in a free library and on the phone.
 class SongSearch extends StatefulWidget {
   const SongSearch(this.s, {super.key});
@@ -224,6 +233,8 @@ class _SongSearchState extends State<SongSearch> {
   /// Whether Jamendo is searched, and whether its key is being asked for.
   bool jamendo = false, keying = false;
 
+  Favourites kept = (songs: <Song>[], gifs: <Gif>[]);
+
   /// What is being fetched to listen to or to add, and how much is there.
   Uri? wanted;
   double? got;
@@ -238,8 +249,10 @@ class _SongSearchState extends State<SongSearch> {
 
   Future<void> _look() async {
     final k = await s.online.key('jamendo');
+    final mine = await s.online.favourites();
     if (!mounted) return;
     setState(() {
+      kept = mine;
       jamendo = k != null;
       keying = false;
       error = '';
@@ -255,7 +268,7 @@ class _SongSearchState extends State<SongSearch> {
 
   Future<void> _search({bool next = false}) async {
     final what = next ? shown : words.trim();
-    if (where == 'phone' || what.isEmpty || busy && what == shown) return;
+    if (where != 'online' || what.isEmpty || busy && what == shown) return;
     setState(() {
       busy = true;
       error = '';
@@ -352,6 +365,20 @@ class _SongSearchState extends State<SongSearch> {
     return null;
   }
 
+  Future<void> _keep(Song x) async {
+    final others = [
+      for (final o in kept.songs)
+        if (o.where != x.where) o,
+    ];
+    setState(
+      () => kept = (
+        songs: others.length < kept.songs.length ? others : [x, ...others],
+        gifs: kept.gifs,
+      ),
+    );
+    await _store(s, kept);
+  }
+
   Future<void> _listen(Song x) async {
     final path = await _file(x);
     if (path != null && mounted) s.tryOut(file: path);
@@ -376,26 +403,35 @@ class _SongSearchState extends State<SongSearch> {
             x.by.toLowerCase().contains(look))
           x,
     ];
-    final list = where == 'online' ? online : own.take(150).toList();
+    final list = switch (where) {
+      'online' => online,
+      'kept' => kept.songs,
+      _ => own.take(150).toList(),
+    };
     return column([
-      if (Platform.isAndroid)
+      if (Platform.isAndroid || kept.songs.isNotEmpty || where == 'kept')
         Seg(
-          const {'online': 'Free songs online', 'phone': 'On this phone'},
+          {
+            'online': 'Free songs online',
+            if (Platform.isAndroid) 'phone': 'On this phone',
+            'kept': 'Favourites',
+          },
           where,
           (v) => v == 'phone'
               ? _phone()
               : setState(() {
-                  where = 'online';
+                  where = v;
                   error = '';
                   busy = false;
                 }),
         ),
-      _SearchLine(
-        words,
-        'Song, artist or mood',
-        (v) => setState(() => words = v),
-        _search,
-      ),
+      if (where != 'kept')
+        _SearchLine(
+          words,
+          'Song, artist or mood',
+          (v) => setState(() => words = v),
+          _search,
+        ),
       if (busy) const Center(child: _busySign),
       if (error.isNotEmpty) Empty(error),
       if (error.startsWith('Too many') && !jamendo)
@@ -407,7 +443,9 @@ class _SongSearchState extends State<SongSearch> {
           'Allow music for ClipCraft in the phone settings to see the songs here.',
         ),
       if (!busy && error.isEmpty && list.isEmpty)
-        if (where == 'phone' && phone != null || shown.isNotEmpty)
+        if (where == 'kept')
+          const Empty('Tap the heart of a song to find it here again.')
+        else if (where == 'phone' && phone != null || shown.isNotEmpty)
           const Empty('Nothing matches.')
         else if (where == 'online')
           const Empty(
@@ -513,6 +551,16 @@ class _SongSearchState extends State<SongSearch> {
               ],
             ),
           ),
+          IconBtn(
+            'heart',
+            kept.songs.any((o) => o.where == x.where)
+                ? 'Forget $name'
+                : 'Keep $name',
+            color: kept.songs.any((o) => o.where == x.where)
+                ? C.accent
+                : C.quiet,
+            onTap: () => _keep(x),
+          ),
           IconBtn('plus', 'Add $name', onTap: () => _add(x)),
         ],
       ),
@@ -529,7 +577,11 @@ class GifSearch extends StatefulWidget {
 }
 
 class _GifSearchState extends State<GifSearch> {
-  bool ready = false, stickers = true, busy = false, more = false;
+  bool ready = false, busy = false, more = false;
+
+  /// `stickers`, `gifs` or `kept`.
+  String what = 'stickers';
+  Favourites kept = (songs: <Song>[], gifs: <Gif>[]);
   String? key;
   String words = '', error = '';
   List<Gif> found = [];
@@ -546,8 +598,10 @@ class _GifSearchState extends State<GifSearch> {
 
   Future<void> _start() async {
     final k = await s.online.key('giphy');
+    final mine = await s.online.favourites();
     if (!mounted) return;
     setState(() {
+      kept = mine;
       ready = true;
       key = k;
     });
@@ -567,7 +621,7 @@ class _GifSearchState extends State<GifSearch> {
 
   Future<void> _search({bool next = false}) async {
     final k = key;
-    if (k == null) return;
+    if (k == null || what == 'kept') return;
     final turn = ++_turn;
     setState(() {
       busy = true;
@@ -581,7 +635,7 @@ class _GifSearchState extends State<GifSearch> {
       final got = await s.online.gifs(
         words.trim(),
         k,
-        stickers: stickers,
+        stickers: what == 'stickers',
         from: found.length,
       );
       if (!mounted || turn != _turn) return;
@@ -597,6 +651,20 @@ class _GifSearchState extends State<GifSearch> {
         busy = false;
       });
     }
+  }
+
+  Future<void> _keep(Gif g) async {
+    final others = [
+      for (final o in kept.gifs)
+        if (o.full != g.full) o,
+    ];
+    setState(
+      () => kept = (
+        songs: kept.songs,
+        gifs: others.length < kept.gifs.length ? others : [g, ...others],
+      ),
+    );
+    await _store(s, kept);
   }
 
   Future<void> _add(Gif g) async {
@@ -634,35 +702,70 @@ class _GifSearchState extends State<GifSearch> {
         _start,
       );
     }
+    final shown = what == 'kept' ? kept.gifs : found;
     return column([
-      Seg(const {true: 'Stickers', false: 'GIFs'}, stickers, (v) {
-        stickers = v;
-        unawaited(_search());
-      }),
-      _SearchLine(
-        words,
-        'Search GIPHY',
-        (v) => words = v,
-        () => unawaited(_search()),
+      Seg(
+        const {'stickers': 'Stickers', 'gifs': 'GIFs', 'kept': 'Favourites'},
+        what,
+        (v) {
+          setState(() {
+            what = v;
+            error = '';
+            // An answer that is still on its way belongs to the other list.
+            _turn++;
+            busy = false;
+          });
+          unawaited(_search());
+        },
       ),
+      if (what != 'kept')
+        _SearchLine(
+          words,
+          'Search GIPHY',
+          (v) => words = v,
+          () => unawaited(_search()),
+        ),
       if (error.isNotEmpty) Empty(error),
-      if (!busy && error.isEmpty && found.isEmpty)
-        const Empty('Nothing matches.'),
+      if (!busy && error.isEmpty && shown.isEmpty)
+        Empty(
+          what == 'kept'
+              ? 'Tap the heart of a sticker to find it here again.'
+              : 'Nothing matches.',
+        ),
       TileGrid(width: 100, [
-        for (final (i, g) in found.indexed)
-          Tile(
+        for (final (i, g) in shown.indexed)
+          Stack(
             key: ValueKey((i, g.small)),
-            label: g.title.isEmpty ? 'Sticker' : g.title,
-            named: false,
-            aspect: 1,
-            onTap: () => _add(g),
-            child: coming == g.full
-                ? const Center(child: _busySign)
-                : MovingPicture(s.online, g.small),
+            children: [
+              Tile(
+                label: g.title.isEmpty ? 'Sticker' : g.title,
+                named: false,
+                aspect: 1,
+                onTap: () => _add(g),
+                child: coming == g.full
+                    ? const Center(child: _busySign)
+                    : MovingPicture(s.online, g.small),
+              ),
+              Positioned(
+                right: 0,
+                top: 0,
+                child: IconBtn(
+                  'heart',
+                  kept.gifs.any((o) => o.full == g.full)
+                      ? 'Forget it'
+                      : 'Keep it',
+                  iconSize: 16,
+                  color: kept.gifs.any((o) => o.full == g.full)
+                      ? C.accent
+                      : C.quiet,
+                  onTap: () => _keep(g),
+                ),
+              ),
+            ],
           ),
       ]),
       if (busy) const Center(child: _busySign),
-      if (more && !busy)
+      if (more && !busy && what != 'kept')
         Btn('More', icon: 'down', onTap: () => unawaited(_search(next: true))),
       Wrap(
         alignment: WrapAlignment.spaceBetween,

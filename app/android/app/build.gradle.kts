@@ -51,9 +51,9 @@ android {
     if (!key.isNullOrEmpty()) {
         signingConfigs.create("release") {
             storeFile = file(key)
-            storePassword = System.getenv("CLIPCRAFT_KEYSTORE_PASSWORD")
+            storePassword = System.getenv("CLIPCRAFT_KEYSTORE_PASSWORD")?.trim()
             keyAlias = "clipcraft"
-            keyPassword = System.getenv("CLIPCRAFT_KEYSTORE_PASSWORD")
+            keyPassword = System.getenv("CLIPCRAFT_KEYSTORE_PASSWORD")?.trim()
         }
     }
 

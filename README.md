@@ -54,6 +54,10 @@ Flutter interface, Rust engine.
 - **Sound:** only the voices or only the music of a song or film, voice-over with your text moving past to read out, several takes to choose from, clearer speech with one tap, 13 voice changers, music that lowers itself under speech, clips made
   equally loud, a loudness meter that warns of distortion, 27 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed, sound that
   moves between left and right, one track heard alone, listening before adding.
+- **Share:** on Android, share videos, photos and sounds from any app into ClipCraft, or open a `.clipcraft` file with it. If the
+  phone closes the app behind another one, it comes back to the same place.
+- **Favourites:** keep songs, stickers and GIFs to find them again. Before an export the app says about how large the file gets.
+- **Problem report:** Settings shows what went wrong lately. It stays on the device unless you pass it on.
 - **Gallery:** on Android, choose each time which app to pick videos and photos from: the gallery, Google Photos, the phone's photo picker or files.
 - **Record:** on Android, film with the phone's own camera straight into a project. Record the screen,
   with a microphone if you like, on Android, Linux and Windows.
@@ -68,7 +72,7 @@ Flutter interface, Rust engine.
   a graphics driver that crashes while decoding. On Android and Macs the app itself reads a video once the device's video hardware plays it.
 - **Your way:** menus in English, Hindi or Malayalam, and keyboard shortcuts you can change.
 - **Keep:** copy a project to try something else. Save a project with all its files as one `.clipcraft` file, as a backup or to go on
-  with it on another device. Lines on the preview show what other apps cover.
+  with it on another device, or save all projects into a folder at once and bring them back from there. Lines on the preview show what other apps cover.
 
 Captions can be written from speech in Chinese, Dutch, English, French, German, Indonesian, Italian,
 Japanese, Korean, Polish, Portuguese, Russian, Spanish and Turkish. Names and numbers need a check.
@@ -114,9 +118,23 @@ For Android 10 or newer on a 64-bit phone.
 
 From a computer with USB debugging on: `adb install -r clipcraft_<version>.apk`.
 
-**Update:** install the newer file over the old one; projects stay. This needs both to be signed
+**"App not installed" or "Something went wrong":** an older ClipCraft is on the phone that was
+signed with another key, so Android refuses to replace it.
+
+1. In the old app, save what you want to keep: from version 1.12 on the start page with **Save or
+   bring back projects**; before that, open each project and save it as one file.
+2. Uninstall ClipCraft. If it is still refused, look in the phone's settings under **Apps** whether
+   it is installed for another user or in a secure folder, too.
+3. Open the new file again, then bring the projects back.
+
+If no ClipCraft is installed, the phone may have a 32-bit Android, or too little free space: 600 MB
+are enough.
+
+**Update:** in the app, open **Settings** (the gear on the start screen) and choose **Check for
+updates**, or install the newer file over the old one; projects stay. This needs both to be signed
 with the same key. If the release says its APK has a temporary key, Android refuses the update, and
-the old app has to be uninstalled first, **which deletes its projects**. [Signing](#signing) ends that.
+the old app has to be uninstalled first, **which deletes its projects**, so save them before as
+described above. [Signing](#signing) ends that.
 
 **Remove:** uninstall it like any app. Its projects go with it; exported files stay on the phone.
 
@@ -254,15 +272,15 @@ When GitHub has no computer for a job of CI or Release, `.github/workflows/retry
 ### Signing
 
 Android only updates an app signed with the same key as before. Without a key of its own, each
-release is signed with a temporary one. To make a lasting key, run this once on your own computer
-(it needs a Java JDK, and the GitHub CLI signed in):
+release is signed with a temporary one, and **no version can be installed over another**. To make a
+lasting key, run this once on your own computer:
 
 ```sh
 packaging/make-key.sh
 ```
 
-It creates `~/clipcraft-key.jks` with its password beside it, and stores both as the repository
-secrets `CLIPCRAFT_KEYSTORE_BASE64` and `CLIPCRAFT_KEYSTORE_PASSWORD`. **Keep a copy of both files
+It creates `~/clipcraft-key.jks` with its password beside it. With the GitHub CLI signed in it stores
+both as repository secrets; otherwise it says which two files to paste on which page. The secrets are `CLIPCRAFT_KEYSTORE_BASE64` and `CLIPCRAFT_KEYSTORE_PASSWORD`. **Keep a copy of both files
 somewhere safe**, never in the repository: without them no later version can update the app. The
 first version signed with the new key needs one last uninstall of an older app.
 

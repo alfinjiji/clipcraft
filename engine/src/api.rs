@@ -104,8 +104,9 @@ enum Command {
     /// Writes captions for one clip, or for everything; answers with a `speech` event.
     /// With `words`, answers with a `words` event instead: each word by itself.
     Transcribe { #[serde(default)] clip: Option<String>, #[serde(default)] language: Option<String>, #[serde(default)] words: bool },
-    /// Writes the open project and its files into one; answers with a `packed` event.
-    Pack { path: PathBuf },
+    /// Writes a project and its files into one; answers with a `packed` event. Takes the open
+    /// project, or while none is open the one with this id.
+    Pack { path: PathBuf, #[serde(default)] project: Option<String> },
     /// Makes a project from such a file; answers with a `made` event.
     Unpack { path: PathBuf },
     StopPacking,
@@ -1263,10 +1264,12 @@ impl Engine {
                 if inner.packing.is_some() {
                     return Err("wait until the other project file is finished".into());
                 }
-                let open = inner.editor.as_ref().map(|e| e.whole());
-                if matches!(c, Command::Pack { .. }) && open.is_none() {
-                    return Err(none.into());
-                }
+                let open = match &c {
+                    Command::Pack { project: Some(_), .. } if inner.editor.is_some() => return Err("close the project first".into()),
+                    Command::Pack { project: Some(id), .. } => Some(Arc::new(self.shelves.projects.load(id)?)),
+                    Command::Pack { .. } => Some(inner.editor.as_ref().ok_or(none)?.whole()),
+                    _ => None,
+                };
                 let halt = Arc::new(AtomicBool::new(false));
                 inner.packing = Some((halt.clone(), 0.0));
                 let me = self.clone();
@@ -1281,7 +1284,7 @@ impl Engine {
                     };
                     let looks = me.data.join("looks");
                     let event = match c {
-                        Command::Pack { path } => match crate::store::pack(&open.unwrap(), &looks, &path, &stop, &progress) {
+                        Command::Pack { path, .. } => match crate::store::pack(&open.unwrap(), &looks, &path, &stop, &progress) {
                             Ok(()) => json!({ "type": "packed", "path": path }),
                             Err(e) => json!({ "type": "packed", "cancelled": e == export::CANCELLED, "error": e }),
                         },
