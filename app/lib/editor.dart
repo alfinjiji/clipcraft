@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart' hide Clip;
 
 import 'export.dart';
+import 'guide.dart';
 import 'keys.dart';
 import 'panels.dart';
 import 'preview.dart';
@@ -78,12 +79,30 @@ class _EditorPageState extends State<EditorPage>
   void initState() {
     super.initState();
     s.playing.addListener(_tick);
+    s.added.addListener(_showAdded);
+    s.addListener(_learned);
     s.heardWords = (c, words) {
       if (mounted) showWords(context, s, c, words);
     };
     attachTexture().then((id) {
       if (mounted) setState(() => _texture = id);
     });
+  }
+
+  /// What was added must be seen in the timeline, which the sheet of a phone covers. While it was
+  /// hidden, people added the same thing again and again.
+  void _showAdded() {
+    if (sheet == 'media' && mounted) setState(() => sheet = null);
+  }
+
+  /// Whoever has selected a clip needs no hint about it.
+  void _learned() {
+    if (s.isOpen && s.clip != null && !s.isEmpty) guide.done('tap');
+  }
+
+  Future<void> _chooseMedia() async {
+    final files = await chooseMedia(context, s);
+    if (s.isOpen) s.import(files, here: true);
   }
 
   void _tick() {
@@ -94,6 +113,8 @@ class _EditorPageState extends State<EditorPage>
   @override
   void dispose() {
     s.playing.removeListener(_tick);
+    s.added.removeListener(_showAdded);
+    s.removeListener(_learned);
     _ticker.dispose();
     _focus.dispose();
     if (_full) turnScreen(false);
@@ -905,13 +926,16 @@ class _EditorPageState extends State<EditorPage>
             child: Stack(
               children: [
                 Timeline(s, view, phone: true, onTransition: _transition),
+                Positioned.fill(
+                  child: _Begin(s, _chooseMedia, () => showGuide(context)),
+                ),
                 Positioned(
                   right: 12,
                   bottom: 12,
                   child: Container(
                     decoration: BoxDecoration(
                       color: C.text,
-                      borderRadius: BorderRadius.circular(12),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                     child: IconBtn(
                       'plus',
@@ -925,6 +949,7 @@ class _EditorPageState extends State<EditorPage>
               ],
             ),
           ),
+          TipCard(s),
           _phoneTools(),
         ],
       ],
@@ -1100,6 +1125,72 @@ class _EditorPageState extends State<EditorPage>
   );
 }
 
+/// Covers the timeline while nothing is in it: what to do first, or that it is being done.
+class _Begin extends StatelessWidget {
+  const _Begin(this.s, this.choose, this.help);
+  final Session s;
+  final VoidCallback choose, help;
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([s, s.reading]),
+    builder: (_, _) {
+      if (!s.isEmpty) return const SizedBox();
+      final busy = s.reading.value > 0;
+      return ColoredBox(
+        color: C.ink,
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 8),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 8,
+              children: busy
+                  ? [
+                      const SizedBox.square(
+                        dimension: 24,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2.5,
+                          color: C.accent,
+                        ),
+                      ),
+                      Text(tr('Adding your files…'), style: heading),
+                    ]
+                  : [
+                      Text(
+                        tr('Your video starts here'),
+                        textAlign: TextAlign.center,
+                        style: heading.copyWith(fontSize: 17),
+                      ),
+                      Text(
+                        tr('Choose as many videos and photos as you like.'),
+                        textAlign: TextAlign.center,
+                        style: small.copyWith(fontSize: 13),
+                      ),
+                      const SizedBox(height: 2),
+                      Btn(
+                        'Add videos and photos',
+                        icon: 'plus',
+                        primary: true,
+                        height: 48,
+                        side: 24,
+                        onTap: choose,
+                      ),
+                      TextButton(
+                        onPressed: help,
+                        child: Text(
+                          tr('How to make a video'),
+                          style: small.copyWith(color: C.accent),
+                        ),
+                      ),
+                    ],
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
 /// What to know about the picture: nothing added yet, or why it cannot be drawn.
 class PreviewNote extends StatelessWidget {
   const PreviewNote(this.s, {super.key});
@@ -1111,7 +1202,9 @@ class PreviewNote extends StatelessWidget {
       final e = s.status.value.errors.firstOrNull;
       if (s.isEmpty) {
         return IgnorePointer(
-          child: Center(child: Text(tr('Add a clip to begin'), style: small)),
+          child: Center(
+            child: Text(tr('Your picture appears here'), style: small),
+          ),
         );
       }
       if (e == null) return const SizedBox();

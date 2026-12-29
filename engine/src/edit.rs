@@ -9,7 +9,8 @@ use std::sync::Arc;
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Edit {
     /// Adds media to the track of the requested kind; `at` is an insertion hint.
-    AddMedia { asset: String, at: Time, #[serde(default)] overlay: bool },
+    /// With `sound`, only the sound of a video.
+    AddMedia { asset: String, at: Time, #[serde(default)] overlay: bool, #[serde(default)] sound: bool },
     AddText { at: Time, #[serde(default)] style: TextStyle, #[serde(default)] duration: Option<Time>, #[serde(default)] props: Option<Value> },
     AddCaptions { items: Vec<Caption>, #[serde(default)] style: TextStyle },
     AddShape { at: Time, shape: String, color: [f32; 4], #[serde(default)] props: Option<Value> },
@@ -651,6 +652,11 @@ fn detach(p: &mut Project, clip: &str) -> Result<String, String> {
     audio.id = new_id();
     audio.transition = None;
     audio.angles.clear();
+    Ok(lay_sound(p, audio))
+}
+
+/// Puts a clip that is only heard on the first sound track with room for it.
+fn lay_sound(p: &mut Project, audio: Clip) -> String {
     let id = audio.id.clone();
     let ti = match p.tracks.iter().position(|t| t.kind == TrackKind::Audio && !t.locked && free(t, audio.start, audio.end())) {
         Some(i) => i,
@@ -661,7 +667,7 @@ fn detach(p: &mut Project, clip: &str) -> Result<String, String> {
     };
     p.tracks[ti].clips.push(audio);
     p.tracks[ti].clips.sort_by_key(|c| c.start);
-    Ok(id)
+    id
 }
 
 /// `text` with `with` wherever it says `find`, or None if it never does.
@@ -860,7 +866,7 @@ fn switch_take(p: &mut Project, ti: usize, ci: usize, take: usize) -> Result<Str
 fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
     let mut select = None;
     match edit {
-        Edit::AddMedia { asset, at, overlay } => {
+        Edit::AddMedia { asset, at, overlay, sound } => {
             let a = p.assets.get(&asset).ok_or("import the file first")?.clone();
             let d = match a.kind {
                 AssetKind::Image => DEFAULT_STILL,
@@ -869,11 +875,20 @@ fn run(p: &mut Project, edit: Edit) -> Result<Option<String>, String> {
             };
             let d = floor_frame(p, d).max(p.frame());
             let content = Content::Media { asset, source_in: 0, speed: 1.0, curve: vec![], reversed: false, frozen: false };
-            let main = !overlay && a.kind != AssetKind::Audio;
-            if main && p.tracks[0].locked {
-                return Err("the track is locked".into());
+            if sound && a.kind != AssetKind::Audio {
+                if !a.has_audio {
+                    return Err(format!("\"{}\" has no sound", a.name));
+                }
+                let mut c = clip(content, at, d);
+                c.start = p.snap(c.start.max(0));
+                select = Some(lay_sound(p, c));
+            } else {
+                let main = !overlay && a.kind != AssetKind::Audio;
+                if main && p.tracks[0].locked {
+                    return Err("the track is locked".into());
+                }
+                select = Some(place(p, clip(content, at, d), main.then_some(0)));
             }
-            select = Some(place(p, clip(content, at, d), main.then_some(0)));
         }
         Edit::AddText { at, style, duration, props } => {
             let d = p.snap(duration.unwrap_or(DEFAULT_STILL)).max(p.frame());
@@ -1673,6 +1688,19 @@ mod tests {
     }
     fn src(c: &Clip) -> (Time, Time) {
         (c.source_time(c.start), c.source_time(c.end()))
+    }
+
+    #[test]
+    fn only_the_sound_of_a_video_is_added() {
+        let (mut e, _) = editor();
+        let c = go(&mut e, json!({"op":"add_media","asset":"v","at":FLICKS,"sound":true})).unwrap();
+        let t = e.project.tracks.iter().find(|t| t.clips.iter().any(|x| x.id == c)).unwrap();
+        assert_eq!((t.kind, t.clips[0].start), (TrackKind::Audio, FLICKS));
+        assert_eq!(e.project.tracks[0].clips.len(), 1);
+        assert!(go(&mut e, json!({"op":"add_media","asset":"i","at":0,"sound":true})).unwrap_err().contains("no sound"));
+        let a = go(&mut e, json!({"op":"add_media","asset":"a","at":0,"sound":true})).unwrap();
+        assert!(e.project.tracks.iter().any(|t| t.kind == TrackKind::Audio && t.clips.iter().any(|x| x.id == a)));
+        e.project.validate().unwrap();
     }
 
     #[test]

@@ -687,6 +687,7 @@ class Field extends StatefulWidget {
     super.key,
     required this.label,
     this.onChanged,
+    this.onEnter,
     this.lines = 1,
     this.hint,
   });
@@ -694,6 +695,9 @@ class Field extends StatefulWidget {
   final String? hint;
   final ValueChanged<String> onDone;
   final ValueChanged<String>? onChanged;
+
+  /// For the enter key, which then searches.
+  final VoidCallback? onEnter;
   final int lines;
   @override
   State<Field> createState() => _FieldState();
@@ -741,7 +745,13 @@ class _FieldState extends State<Field> {
       maxLines: widget.lines,
       style: const TextStyle(fontSize: 13),
       onChanged: widget.onChanged,
-      onSubmitted: widget.lines == 1 ? (_) => _focus.unfocus() : null,
+      textInputAction: widget.onEnter == null ? null : TextInputAction.search,
+      onSubmitted: widget.lines == 1
+          ? (_) {
+              _focus.unfocus();
+              widget.onEnter?.call();
+            }
+          : null,
       decoration: InputDecoration(
         isDense: true,
         hintText: widget.hint == null ? null : tr(widget.hint!),
@@ -1014,3 +1024,294 @@ Widget toggle(String label, bool value, ValueChanged<bool> onChanged) =>
         ),
       ),
     );
+
+/// How long ago something was, for people: today, yesterday, or in days.
+String ago(int seconds) {
+  final then = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  final now = DateTime.now();
+  // By the calendar, not by hours; at noon, so that no clock change matters.
+  final days = DateTime(
+    now.year,
+    now.month,
+    now.day,
+    12,
+  ).difference(DateTime(then.year, then.month, then.day, 12)).inDays;
+  return days <= 0
+      ? 'Today'
+      : days == 1
+      ? 'Yesterday'
+      : '$days days ago';
+}
+
+/// Opens [child], usually a [SheetFrame]: from below on a phone, in the middle elsewhere.
+Future<T?> showSheet<T>(BuildContext context, Widget child) =>
+    showGeneralDialog<T>(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: tr('Close'),
+      barrierColor: const Color(0xB3000000),
+      transitionDuration: const Duration(milliseconds: 240),
+      pageBuilder: (_, _, _) => child,
+      transitionBuilder: (context, a, _, page) {
+        final soft = CurvedAnimation(parent: a, curve: Curves.easeOutCubic);
+        return isPhone(context)
+            ? SlideTransition(
+                position: soft.drive(
+                  Tween(begin: const Offset(0, 1), end: Offset.zero),
+                ),
+                child: page,
+              )
+            : FadeTransition(opacity: soft, child: page);
+      },
+    );
+
+bool isPhone(BuildContext context) => MediaQuery.sizeOf(context).width < 700;
+
+/// A panel over everything: at the lower edge of a phone, in the middle elsewhere. What is in it
+/// scrolls; its title and the [actions] stay.
+class SheetFrame extends StatelessWidget {
+  const SheetFrame({
+    super.key,
+    required this.title,
+    this.about,
+    required this.child,
+    this.actions = const [],
+    this.closes = true,
+  });
+  final String title;
+  final String? about;
+  final Widget child;
+  final List<Widget> actions;
+
+  /// Whether there is a cross to close it.
+  final bool closes;
+
+  @override
+  Widget build(BuildContext context) {
+    final phone = isPhone(context);
+    final media = MediaQuery.of(context);
+    return SafeArea(
+      bottom: false,
+      child: Padding(
+        padding: EdgeInsets.only(top: 24, bottom: media.viewInsets.bottom),
+        child: Align(
+          alignment: phone ? Alignment.bottomCenter : Alignment.center,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: phone ? 640 : 480),
+            child: Material(
+              color: C.panel,
+              clipBehavior: Clip.antiAlias,
+              shape: RoundedRectangleBorder(
+                side: const BorderSide(color: C.line),
+                borderRadius: phone
+                    ? const BorderRadius.vertical(top: Radius.circular(24))
+                    : BorderRadius.circular(20),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 10, 0),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: Text(
+                                  tr(title),
+                                  style: heading.copyWith(fontSize: 19),
+                                ),
+                              ),
+                              if (about != null) ...[
+                                const SizedBox(height: 6),
+                                Text(
+                                  tr(about!),
+                                  style: small.copyWith(
+                                    fontSize: 13,
+                                    height: 1.45,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        if (closes)
+                          IconBtn(
+                            'x',
+                            'Close',
+                            size: 44,
+                            color: C.quiet,
+                            onTap: () => Navigator.pop(context),
+                          ),
+                      ],
+                    ),
+                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(20, 18, 20, 20),
+                      child: child,
+                    ),
+                  ),
+                  if (actions.isNotEmpty)
+                    Container(
+                      decoration: const BoxDecoration(
+                        border: Border(top: BorderSide(color: C.line)),
+                      ),
+                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+                      child: Row(
+                        spacing: 10,
+                        children: [for (final a in actions) Expanded(child: a)],
+                      ),
+                    ),
+                  SizedBox(height: phone ? media.padding.bottom : 0),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An icon on a tinted ground.
+class IconTile extends StatelessWidget {
+  const IconTile(this.icon, {super.key, this.color = C.accent, this.size = 42});
+  final String icon;
+  final Color color;
+  final double size;
+  @override
+  Widget build(BuildContext context) => Container(
+    width: size,
+    height: size,
+    alignment: Alignment.center,
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.13),
+      borderRadius: BorderRadius.circular(size * 0.28),
+    ),
+    child: Ico(icon, size: size * 0.48, color: color),
+  );
+}
+
+/// A line of a list: an icon, what it is, what that means, and a way on.
+class ListRow extends StatelessWidget {
+  const ListRow({
+    super.key,
+    required this.icon,
+    required this.title,
+    this.about,
+    required this.onTap,
+    this.color = C.accent,
+    this.end = const Ico('go', size: 16, color: C.quiet),
+  });
+  final String icon, title;
+  final String? about;
+  final VoidCallback? onTap;
+  final Color color;
+  final Widget end;
+  @override
+  Widget build(BuildContext context) => Semantics(
+    button: true,
+    enabled: onTap != null,
+    child: Opacity(
+      opacity: onTap == null ? 0.45 : 1,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            child: Row(
+              children: [
+                IconTile(icon, color: color),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tr(title),
+                        style: const TextStyle(
+                          fontSize: 14.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      if (about != null) ...[
+                        const SizedBox(height: 3),
+                        Text(tr(about!), style: small.copyWith(height: 1.35)),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 10),
+                end,
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+/// Lines that belong together, on one ground.
+class RowGroup extends StatelessWidget {
+  const RowGroup(
+    this.rows, {
+    super.key,
+    this.color = C.panel,
+    this.indent = 70,
+  });
+
+  /// Where the lines between begin.
+  final double indent;
+  final List<Widget> rows;
+  final Color color;
+  @override
+  Widget build(BuildContext context) => Material(
+    color: color,
+    clipBehavior: Clip.antiAlias,
+    shape: RoundedRectangleBorder(
+      side: const BorderSide(color: C.line),
+      borderRadius: BorderRadius.circular(16),
+    ),
+    child: Column(
+      children: [
+        for (final (i, r) in rows.indexed) ...[
+          if (i > 0) Divider(height: 1, indent: indent, color: C.line),
+          r,
+        ],
+      ],
+    ),
+  );
+}
+
+/// Says why there is nothing here yet, and what to do about it.
+class EmptyState extends StatelessWidget {
+  const EmptyState(this.icon, this.title, this.about, {super.key, this.action});
+  final String icon, title, about;
+  final Widget? action;
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 24, horizontal: 16),
+    child: Column(
+      children: [
+        IconTile(icon, size: 56),
+        const SizedBox(height: 14),
+        Text(tr(title), textAlign: TextAlign.center, style: heading),
+        const SizedBox(height: 6),
+        Text(
+          tr(about),
+          textAlign: TextAlign.center,
+          style: small.copyWith(fontSize: 13, height: 1.5),
+        ),
+        if (action != null) ...[const SizedBox(height: 16), action!],
+      ],
+    ),
+  );
+}

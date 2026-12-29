@@ -52,9 +52,13 @@ jobs:
           system: linux
       - name: Build
         working-directory: app
+        env: # Keys the app comes with; without them those searches stay off or limited.
+          GIPHY_KEY: ${{ secrets.GIPHY_KEY }}
+          JAMENDO_KEY: ${{ secrets.JAMENDO_KEY }}
         run: |
           flutter pub get --enforce-lockfile
-          flutter build linux --release --build-name="$VERSION" --build-number="$NUMBER" --dart-define=VERSION="$VERSION"
+          flutter build linux --release --build-name="$VERSION" --build-number="$NUMBER" --dart-define=VERSION="$VERSION" \
+            --dart-define=GIPHY_KEY="$GIPHY_KEY" --dart-define=JAMENDO_KEY="$JAMENDO_KEY"
       - name: Pack, install and start it
         run: |
           packaging/build-deb.sh "$VERSION"
@@ -90,6 +94,8 @@ jobs:
         env:
           KEY: ${{ secrets.CLIPCRAFT_KEYSTORE_BASE64 }}
           CLIPCRAFT_KEYSTORE_PASSWORD: ${{ secrets.CLIPCRAFT_KEYSTORE_PASSWORD }}
+          GIPHY_KEY: ${{ secrets.GIPHY_KEY }}
+          JAMENDO_KEY: ${{ secrets.JAMENDO_KEY }}
         run: |
           # Never with a temporary key: phones could not update from that APK, nor to it.
           if [ -z "$KEY" ] || [ -z "$CLIPCRAFT_KEYSTORE_PASSWORD" ]; then
@@ -101,7 +107,8 @@ jobs:
           (umask 077 && base64 --decode <<< "$KEY" > "$CLIPCRAFT_KEYSTORE")
           flutter pub get --enforce-lockfile
           flutter build apk --release --target-platform android-arm64 \
-            --build-name="$VERSION" --build-number="$NUMBER" --dart-define=VERSION="$VERSION"
+            --build-name="$VERSION" --build-number="$NUMBER" --dart-define=VERSION="$VERSION" \
+            --dart-define=GIPHY_KEY="$GIPHY_KEY" --dart-define=JAMENDO_KEY="$JAMENDO_KEY"
           mkdir -p ../dist
           cp build/app/outputs/flutter-apk/app-release.apk "../dist/clipcraft_$VERSION.apk"
           ../packaging/check-apk.sh "../dist/clipcraft_$VERSION.apk"

@@ -50,7 +50,11 @@ Flutter interface, Rust engine.
   other words for some in all captions at once, captions translated into 44 languages, reading aloud with the device's own voices.
 - **Music:** search for songs that are free to use and listen before adding them, or search the songs on your phone. The credits their
   makers ask for are collected, ready to copy. Also 8 tunes composed on the device to the length of your film.
-- **GIFs and stickers:** search GIPHY for moving stickers and GIFs. They repeat for as long as you like, as do GIFs of your own.
+- **Stickers:** over 80 that come with the app, or make your own: cut a person or thing out of a photo, write words, add a place, time,
+  date, name or hashtag, or draw. Yours stay in the app for all projects. One search finds them as you type, together with moving stickers from GIPHY.
+- **Free music:** look through moods, search, or paste the link of a song on Openverse, Jamendo, Freesound or Wikimedia Commons. For a
+  link to YouTube, the app reads only the title and looks for free songs like it: it never takes sound from there. Or use only the sound of a video of yours.
+- **For beginners:** a short guide at the first start, and hints in the editor until you have used what they are about.
 - **Sound:** only the voices or only the music of a song or film, voice-over with your text moving past to read out, several takes to choose from, clearer speech with one tap, 13 voice changers, music that lowers itself under speech, clips made
   equally loud, a loudness meter that warns of distortion, 27 sound effects, noise removal, an equaliser, beat marks, fades, natural pitch at any speed, sound that
   moves between left and right, one track heard alone, listening before adding.
@@ -79,14 +83,18 @@ Japanese, Korean, Polish, Portuguese, Russian, Spanish and Turkish. Names and nu
 
 ### Keys for music, GIFs and stickers
 
-GIPHY needs a free key, once: log in on [developers.giphy.com](https://developers.giphy.com), choose **Create an API Key**, then
-**API**, and paste the key in the app under **Stickers > GIPHY**. It allows about 100 searches an hour.
+People who use the app are not asked for a GIPHY key; whoever publishes it adds one. Log in on
+[developers.giphy.com](https://developers.giphy.com), choose **Create an API Key**, then **API**, and store the key as the secret
+`GIPHY_KEY` of the repository (**Settings > Secrets and variables > Actions**). The next release contains it, and GIPHY appears among
+the stickers. A new key allows about 100 searches an hour for all users together; apply to GIPHY for a production key before many
+people use the app. `JAMENDO_KEY` does the same for songs. Whoever takes the app apart can read such keys, so use them for nothing else.
+For a build of your own: `flutter build … --dart-define=GIPHY_KEY=…`.
 
 Music works without a key, through Openverse, but only for about ten searches a day. With a free key you search Jamendo as often as
 you like: sign up on [devportal.jamendo.com](https://devportal.jamendo.com), add an application, and paste its **Client ID** under
 **Audio > Songs > Search more often**. It is for films you do not earn money with.
 
-Film and chart songs are in neither, as only their record companies may give them out. Keys stay on your device.
+Film and chart songs are in neither, as only their record companies may give them out. Keys that you enter stay on your device.
 
 ### More languages, and translating captions
 

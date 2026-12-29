@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -8,6 +9,8 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'package:material_ui/material_ui.dart' hide Clip;
 
 import 'captions.dart';
+import 'gallery.dart';
+import 'maker.dart';
 import 'platform.dart';
 import 'search.dart';
 import 'session.dart';
@@ -19,13 +22,18 @@ Future<List<String>> chooseMedia(
   Session s, {
   bool soundOnly = false,
   bool picturesOnly = false,
+  String kind = 'both',
+  bool single = false,
 }) async {
   try {
-    if (!soundOnly) {
-      final chosen = await chooseFromGallery(context, s);
+    if (!soundOnly && phonePictures != null) {
+      final chosen = await pickPictures(context, kind: kind, single: single);
       if (chosen != null) return chosen;
     }
-    return await pickMedia(soundOnly: soundOnly, picturesOnly: picturesOnly);
+    return await pickMedia(
+      soundOnly: soundOnly,
+      picturesOnly: picturesOnly || kind != 'both',
+    );
   } on FileSystemException catch (e) {
     s.say(e.message);
     return [];
@@ -330,6 +338,9 @@ class _MediaPanelState extends State<MediaPanel> {
   bool hear = false, spoken = true;
   String from = 'own';
 
+  /// Whether what is chosen goes over the film instead of into it.
+  bool over = false;
+
   Future<void> _record() async {
     // Keeps a script that is still being written.
     FocusManager.instance.primaryFocus?.unfocus();
@@ -347,18 +358,33 @@ class _MediaPanelState extends State<MediaPanel> {
 
   Future<void> _film() async {
     try {
-      widget.s.import(await film());
+      widget.s.import(await film(), here: true);
     } on FileSystemException catch (e) {
       widget.s.say(e.message);
     }
   }
 
-  Future<void> _import() async => widget.s.import(
-    await chooseMedia(context, widget.s, soundOnly: widget.soundOnly),
-  );
+  Future<void> _import() async {
+    final files = await chooseMedia(
+      context,
+      widget.s,
+      soundOnly: widget.soundOnly,
+    );
+    if (!widget.s.isOpen) return;
+    over
+        ? widget.s.import(files, over: true)
+        : widget.s.import(files, here: true);
+  }
+
+  /// Uses only the sound of a video, such as one filmed at a concert.
+  Future<void> _soundOf() async {
+    final files = await chooseMedia(context, widget.s, kind: 'video');
+    if (!widget.s.isOpen) return;
+    widget.s.import(files, soundOnly: true, at: widget.s.playhead.value);
+  }
 
   Future<void> _relink(Asset a) async {
-    final paths = await chooseMedia(context, widget.s);
+    final paths = await chooseMedia(context, widget.s, single: true);
     if (paths.isEmpty) return;
     if (widget.s.run('relink', {'asset': a.id, 'path': paths.first}) != null) {
       widget.s.relinked(a.id);
@@ -388,24 +414,28 @@ class _MediaPanelState extends State<MediaPanel> {
       ]);
     }
     return column([
-      if (widget.soundOnly) _which(),
-      Btn(
-        widget.soundOnly ? 'Import sound' : 'Import',
-        icon: 'plus',
-        primary: true,
-        onTap: _import,
-      ),
-      if (!widget.soundOnly && Platform.isAndroid)
-        Btn('Film with the camera', icon: 'media', onTap: _film),
-      if (!widget.soundOnly && s.screenBy != null) ...[
-        Btn('Record the screen', icon: 'screen', onTap: _screen),
-        toggle(
-          'Record what you say, too',
-          spoken,
-          (v) => setState(() => spoken = v),
-        ),
-      ],
       if (widget.soundOnly) ...[
+        _which(),
+        RowGroup(color: C.raised, [
+          ListRow(
+            icon: 'folder',
+            title: 'Import sound',
+            about: 'Music and recordings saved as files',
+            onTap: _import,
+          ),
+          ListRow(
+            icon: 'media',
+            title: 'Sound from a video',
+            about: 'Takes only the sound, not the picture',
+            onTap: _soundOf,
+          ),
+          ListRow(
+            icon: 'mic',
+            title: 'Record voice',
+            about: 'Speak over your film',
+            onTap: _record,
+          ),
+        ]),
         Field(
           s.project!['script'] ?? '',
           (v) => s.edit('script', {'text': v}),
@@ -413,21 +443,48 @@ class _MediaPanelState extends State<MediaPanel> {
           hint: 'Text to read out while recording. It moves past as you speak.',
           lines: 3,
         ),
-        Btn('Record voice', icon: 'mic', onTap: _record),
         if (!s.isEmpty)
           toggle(
             'Hear the film while recording. Use headphones, or the microphone picks it up.',
             hear,
             (v) => setState(() => hear = v),
           ),
+      ] else ...[
+        if (!s.isEmpty)
+          Seg(
+            const {false: 'As the next clip', true: 'On top of the film'},
+            over,
+            (v) => setState(() => over = v),
+          ),
+        Btn(
+          phonePictures == null ? 'Import' : 'Add videos and photos',
+          icon: 'plus',
+          primary: true,
+          onTap: _import,
+        ),
+        if (Platform.isAndroid)
+          Btn('Film with the camera', icon: 'media', onTap: _film),
+        if (s.screenBy != null) ...[
+          Btn('Record the screen', icon: 'screen', onTap: _screen),
+          toggle(
+            'Record what you say, too',
+            spoken,
+            (v) => setState(() => spoken = v),
+          ),
+        ],
       ],
       if (all.isEmpty)
-        Empty(
-          widget.soundOnly
-              ? 'Import music, voice or effects. Added sound starts at the playhead.'
-              : 'Import videos, photos and sound. They never leave this device.',
-        )
+        widget.soundOnly
+            ? const Empty('Added sound starts at the playhead.')
+            : const EmptyState(
+                'media',
+                'Nothing added yet',
+                'Choose as many videos and photos as you like. They go into your film right away and never leave this device.',
+              )
       else ...[
+        Label(widget.soundOnly ? 'Sounds in this project' : 'In this project'),
+        if (!widget.soundOnly)
+          const Empty('Tap one to use it once more in your film.'),
         if (all.length > 6)
           Field(
             query,
@@ -436,7 +493,7 @@ class _MediaPanelState extends State<MediaPanel> {
             hint: 'Search media',
             onChanged: (v) => setState(() => query = v),
           ),
-        if (!widget.soundOnly)
+        if (!widget.soundOnly && all.map((a) => a.kind).toSet().length > 1)
           Seg(
             const {
               'all': 'All',
@@ -506,7 +563,8 @@ class _MediaPanelState extends State<MediaPanel> {
     final gone = s.missing.contains(a.id);
     final tile = Tile(
       label: a.name,
-      onTap: () => gone ? _relink(a) : s.addMedia(a),
+      onTap: () =>
+          gone ? _relink(a) : s.addMedia(a, overlay: over && a.kind != 'audio'),
       child: Stack(
         fit: StackFit.expand,
         children: [
@@ -527,10 +585,17 @@ class _MediaPanelState extends State<MediaPanel> {
             bottom: 6,
             child: badge(a.kind == 'image' ? 'Photo' : short(a.duration)),
           ),
+          if (s.uses(a) case final int n when n > 0)
+            Positioned(
+              left: 6,
+              bottom: 6,
+              child: badge(n == 1 ? 'Used' : 'Used $n×'),
+            ),
         ],
       ),
     );
-    if (gone || a.kind == 'audio') return tile;
+    // Above the grid there is a choice for that, large enough for fingers.
+    if (gone || touch || a.kind == 'audio') return tile;
     // Beside the tile, not in it: a tile is one thing for screen readers.
     return Stack(
       children: [
@@ -546,8 +611,8 @@ class _MediaPanelState extends State<MediaPanel> {
             child: IconBtn(
               'over',
               'Add ${a.name} as overlay',
-              size: touch ? 38 : 26,
-              iconSize: touch ? 18 : 14,
+              size: 26,
+              iconSize: 14,
               onTap: () => s.addMedia(a, overlay: true),
             ),
           ),
@@ -1298,8 +1363,22 @@ class StickerPanel extends StatefulWidget {
 }
 
 class _StickerPanelState extends State<StickerPanel> {
-  String kind = 'shapes';
+  String kind = 'own';
   String moves = 'none';
+
+  /// Whether GIPHY can be searched: there is a key for it.
+  bool online = false;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_look());
+  }
+
+  Future<void> _look() async {
+    final has = await widget.s.online.key('giphy') != null;
+    if (mounted) setState(() => online = has);
+  }
 
   void _add(String op, Map<String, dynamic> what) => widget.s.edit(op, {
     'at': widget.s.playhead.value,
@@ -1310,8 +1389,9 @@ class _StickerPanelState extends State<StickerPanel> {
   @override
   Widget build(BuildContext context) => column([
     Seg(
-      const {
-        'giphy': 'GIPHY',
+      {
+        'own': 'Stickers',
+        if (online) 'giphy': 'GIPHY',
         'shapes': 'Shapes',
         'moving': 'Moving',
         'emoji': 'Emoji',
@@ -1319,7 +1399,12 @@ class _StickerPanelState extends State<StickerPanel> {
       kind,
       (v) => setState(() => kind = v),
     ),
-    if (kind == 'giphy') GifSearch(widget.s) else ..._own(),
+    if (kind == 'own')
+      OwnStickers(widget.s)
+    else if (kind == 'giphy')
+      GifSearch(widget.s)
+    else
+      ..._own(),
   ]);
 
   List<Widget> _own() => [
@@ -3297,6 +3382,7 @@ class Section extends StatelessWidget {
           s,
           soundOnly: isSound(s, c),
           picturesOnly: !isSound(s, c),
+          single: true,
         );
         if (paths.isNotEmpty) s.replace(c, paths.first);
       },

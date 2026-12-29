@@ -6,15 +6,20 @@ import 'dart:io';
 
 import 'package:clipcraft/captions.dart';
 import 'package:clipcraft/engine.dart';
+import 'package:clipcraft/gallery.dart';
+import 'package:clipcraft/guide.dart';
 import 'package:clipcraft/home.dart';
 import 'package:clipcraft/keep.dart';
 import 'package:clipcraft/main.dart';
+import 'package:clipcraft/maker.dart';
 import 'package:clipcraft/online.dart';
 import 'package:clipcraft/panels.dart';
 import 'package:clipcraft/platform.dart';
 import 'package:clipcraft/preview.dart';
 import 'package:clipcraft/search.dart';
 import 'package:clipcraft/session.dart';
+import 'package:clipcraft/sticker_search.dart';
+import 'package:clipcraft/stickers.dart';
 import 'package:clipcraft/timeline.dart';
 import 'package:clipcraft/ui.dart';
 import 'package:clipcraft/update.dart';
@@ -71,6 +76,9 @@ class _Sites extends Online {
   _Sites() : super(home: () async => '${dir.path}/data');
   int searches = 0;
 
+  /// What GIPHY was asked for.
+  final asked = <String>[];
+
   @override
   Future<(List<Song>, bool)> songs(String words, int page) async {
     searches++;
@@ -96,13 +104,17 @@ class _Sites extends Online {
     String key, {
     required bool stickers,
     int from = 0,
-  }) async => [
-    Gif(
-      'Ball',
-      Uri.parse('https://giphy.com/s'),
-      Uri.parse('https://giphy.com/f'),
-    ),
-  ];
+  }) async {
+    if (from == 0) asked.add(words);
+    return [
+      if (from == 0)
+        Gif(
+          'Ball',
+          Uri.parse('https://giphy.com/s'),
+          Uri.parse('https://giphy.com/f'),
+        ),
+    ];
+  }
 
   @override
   Future<Uint8List> bytes(Uri from, {int most = 0}) async =>
@@ -125,6 +137,29 @@ class _Sites extends Online {
         .copySync('${to.path}/$name.${kind == 'gif' ? 'gif' : 'mp4'}')
         .path;
   }
+}
+
+/// A phone with a gallery.
+class _Phone extends PhonePictures {
+  Access may = Access.none;
+  int settings = 0;
+  @override
+  Future<Access> access({bool ask = false}) async => may;
+  @override
+  Future<List<Picture>> list() async => [
+    const Picture('a', 'Camera', 'one', isFilm: true, length: 2000),
+    const Picture('b', 'Camera', 'two', isFilm: true, length: 2000),
+    const Picture('c', 'WhatsApp', 'ball', isFilm: false),
+  ];
+  @override
+  Future<Uint8List?> small(String at, int side) async => null;
+  @override
+  Future<List<String>> take(List<String> all) async => [
+    for (final x in all)
+      '${dir.path}/${const {'a': 'one.mp4', 'b': 'two.mp4', 'c': 'ball.gif'}[x]}',
+  ];
+  @override
+  Future<void> openSettings() async => settings++;
 }
 
 /// Answers each search only when told to.
@@ -162,6 +197,7 @@ class _NoUpdates extends Updater {
 
 void main() {
   setUpAll(() {
+    stickerHome = () async => '${dir.path}/data';
     for (final (name, color) in [('one', 'red'), ('two', 'blue')]) {
       final r = Process.runSync('ffmpeg', [
         '-v',
@@ -1753,7 +1789,7 @@ void main() {
     expect(find.text('Mine'), findsNothing);
     await tapOn(t, find.text('Recently deleted'));
     await tapOn(t, find.text('Restore'));
-    await tapOn(t, find.text('Close'));
+    await tapOn(t, tip('Close'));
     expect(find.text('Mine'), findsOneWidget);
     await tapOn(t, tip('Delete Mine'));
     await tapOn(t, find.text('Delete project'));
@@ -1761,7 +1797,7 @@ void main() {
     await tapOn(t, find.text('Delete for good'));
     await tapOn(t, find.text('Really delete?'));
     expect(s.run('deleted'), isEmpty);
-    await tapOn(t, find.text('Close'));
+    await tapOn(t, tip('Close'));
   });
 
   testWidgets('keys and the language of the menus can be chosen', (t) async {
@@ -1993,8 +2029,9 @@ void main() {
     await tapOn(t, tip('Search'));
     expect(find.text('Could not connect.'), findsOneWidget);
     await t.enterText(find.byType(TextField).first, 'calm');
-    await tapOn(t, tip('Search'));
-    expect(find.textContaining('Someone · 1:05 · CC BY 4.0'), findsOneWidget);
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await pump(t);
+    expect(find.textContaining('1:05 · Someone · CC BY 4.0'), findsOneWidget);
     await tapOn(t, find.text('More'));
     expect(find.text('Calm 2'), findsOneWidget);
     expect(find.text('More'), findsNothing);
@@ -2007,14 +2044,15 @@ void main() {
     s.selected = null;
     await pump(t);
     await t.runAsync(() => sites.setKey('giphy', null));
+    // Nobody is asked for a key: without one there is no GIPHY.
     await tapOn(t, find.text('Stickers'));
+    expect(find.text('Make your own'), findsOneWidget);
+    expect(find.text('GIPHY'), findsNothing);
+    await tapOn(t, tip('Done'));
+    await t.runAsync(() => sites.setKey('giphy', 'abcdefgh12345678'));
+    await tapOn(t, find.text('Stickers'));
+    await until(t, () => find.text('GIPHY').evaluate().isNotEmpty);
     await tapOn(t, find.text('GIPHY'));
-    await until(t, () => find.text('Save the key').evaluate().isNotEmpty);
-    await t.enterText(find.byType(TextField).first, 'no key!');
-    await tapOn(t, find.text('Save the key'));
-    expect(find.text('That does not look like a key.'), findsOneWidget);
-    await t.enterText(find.byType(TextField).first, 'abcdefgh12345678');
-    await tapOn(t, find.text('Save the key'));
     await until(t, () => find.byType(MovingPicture).evaluate().isNotEmpty);
     expect(find.text('Powered by GIPHY'), findsOneWidget);
     before = s.clips.length;
@@ -2051,6 +2089,7 @@ void main() {
     expect(find.textContaining('Tap the heart of a song'), findsOneWidget);
     await tapOn(t, tip('Done'));
     await tapOn(t, find.text('Stickers'));
+    await until(t, () => find.text('GIPHY').evaluate().isNotEmpty);
     await tapOn(t, find.text('GIPHY'));
     await until(t, () => tip('Keep it').evaluate().isNotEmpty);
     await tapOn(t, tip('Keep it'));
@@ -2087,7 +2126,7 @@ void main() {
     await until(t, () => find.text('Projects saved: 3').evaluate().isNotEmpty);
     final made = folder.listSync().single as Directory;
     expect(made.listSync(), hasLength(3));
-    await tapOn(t, find.text('Close'));
+    await tapOn(t, tip('Close'));
 
     // Those that are here are not chosen; one that is gone is.
     final trip = s.projects().firstWhere((p) => p['name'] == 'Trip: a/b');
@@ -2105,7 +2144,7 @@ void main() {
     expect(s.isOpen, isFalse);
     final back = s.projects().where((p) => p['name'] == 'Trip: a/b');
     expect(back, hasLength(1));
-    await tapOn(t, find.text('Close'));
+    await tapOn(t, tip('Close'));
     expect(s.open(back.single['id']), isTrue);
     expect(s.tracks.first.clips, hasLength(2));
     expect(s.missing, isEmpty);
@@ -2302,7 +2341,7 @@ void main() {
         }(),
     ];
     await tapOn(t, find.text('Recently deleted'));
-    await tapOn(t, find.text('Close'));
+    await tapOn(t, tip('Close'));
     final field = find.descendant(
       of: find.byType(Home),
       matching: find.byType(TextField),
@@ -2318,7 +2357,7 @@ void main() {
       if (p['id'] != made.first) s.run('delete_project', {'id': p['id']});
     }
     await tapOn(t, find.text('Recently deleted'));
-    await tapOn(t, find.text('Close'));
+    await tapOn(t, tip('Close'));
     expect(field, findsOneWidget);
     await t.enterText(field, '');
     await pump(t);
@@ -2335,15 +2374,15 @@ void main() {
     await tapOn(t, find.text('Audio'));
     await tapOn(t, find.text('Songs'));
     await t.enterText(find.byType(TextField).first, 'calm');
+    await t.testTextInput.receiveAction(TextInputAction.search);
     await pump(t);
-    await tapOn(t, tip('Search'));
     sites.waiting.removeLast().complete();
     await pump(t);
     await tapOn(t, tip('Keep Calm 1'));
     await tapOn(t, find.text('More'));
     // Looking at the favourites meanwhile does not ask for the same songs again.
     await tapOn(t, find.text('Favourites'));
-    await tapOn(t, find.text('Free songs online'));
+    await tapOn(t, find.text('Free songs'));
     if (find.text('More').evaluate().isNotEmpty) {
       await tapOn(t, find.text('More'));
     }
@@ -2356,6 +2395,224 @@ void main() {
     await tapOn(t, tip('Forget Calm 1'));
     await t.runAsync(() => Future.delayed(const Duration(milliseconds: 100)));
     await pump(t);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: several are chosen at once and lie on the timeline', (
+    t,
+  ) async {
+    final phone = _Phone();
+    phonePictures = phone;
+    addTearDown(() => phonePictures = null);
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    expect(find.text('Your video starts here'), findsOneWidget);
+    await tapOn(t, find.text('Add videos and photos'));
+    expect(find.byType(PicturePage), findsOneWidget);
+    // Nothing is shown before the person allows it.
+    expect(find.text('Camera'), findsNothing);
+    await tapOn(t, find.text('Open the phone settings'));
+    expect(phone.settings, 1);
+    await tapOn(t, tip('Close'));
+    phone.may = Access.all;
+    await tapOn(t, find.text('Add videos and photos'));
+    await pump(t);
+    final add = find.textContaining(RegExp(r'^Add \d+$'));
+    for (final x in ['two', 'one', 'ball']) {
+      await tapOn(t, find.bySemanticsLabel(RegExp('\\b$x\\b')));
+    }
+    expect(find.text('Add 3'), findsOneWidget);
+    await tapOn(t, add);
+    await until(t, () => s.tracks.first.clips.length == 3);
+    // In the order they were tapped, one after the other, as one step.
+    expect(
+      [for (final c in s.tracks.first.clips) s.assetOf(c)!.name],
+      ['two.mp4', 'one.mp4', 'ball.gif'],
+    );
+    expect(find.text('Your video starts here'), findsNothing);
+    s.run('undo');
+    expect(s.engine.call('state')['project']['tracks'][0]['clips'], isEmpty);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: only the sound of a video is added', (t) async {
+    await start(t, const Size(360, 740));
+    s.create('Heard', 1920, 1080);
+    s.import(['${dir.path}/one.mp4'], soundOnly: true, at: 0);
+    await until(t, () => s.clips.isNotEmpty);
+    expect(s.clips, hasLength(1));
+    expect(s.trackOf(s.clips.single).kind, 'audio');
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: moods, and links to songs', (t) async {
+    final sites = _Sites();
+    s.online = sites;
+    addTearDown(() => s.online = Online());
+    await start(t, const Size(360, 740));
+    await tapOn(t, find.text('Start empty'));
+    await tapOn(t, find.text('Audio'));
+    await tapOn(t, find.text('Songs'));
+    await tapOn(t, find.text('Happy'));
+    await until(t, () => find.text('Calm 1').evaluate().isNotEmpty);
+    expect(sites.searches, 1);
+    // A second time it is not searched for: searches are few.
+    await tapOn(t, tip('Back to the moods'));
+    await tapOn(t, find.text('Happy'));
+    await until(t, () => find.text('Calm 1').evaluate().isNotEmpty);
+    expect(sites.searches, 1);
+    await t.enterText(find.byType(TextField).first, 'https://youtu.be/x');
+    await t.testTextInput.receiveAction(TextInputAction.search);
+    await pump(t);
+    await until(t, () => find.text('That did not work').evaluate().isNotEmpty);
+    expect(find.text('That is not the link of one video.'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: stickers of the app and of one\'s own', (t) async {
+    await start(t, const Size(360, 740));
+    s.create('Stuck', 1920, 1080);
+    await importClips(t);
+    s.selected = null;
+    await pump(t);
+    await tapOn(t, find.text('Stickers'));
+    var before = s.clips.length;
+    await tapOn(t, find.bySemanticsLabel('Heart'));
+    await until(t, () => s.clips.length > before);
+    expect(s.trackOf(s.clip!).kind, 'overlay');
+    expect(s.clip!.props['scale'], 0.5);
+
+    before = s.clips.length;
+    await tapOn(t, find.text('Your words'));
+    await t.enterText(find.byType(TextField).first, 'Hi! ../there');
+    await pump(t);
+    await tapOn(t, find.text('Add to film'));
+    await until(t, () => s.clips.length > before);
+    expect(s.assetOf(s.clip!)!.name, 'Hi there.png');
+    await until(t, () => tip('Close').evaluate().isEmpty);
+
+    before = s.clips.length;
+    await tapOn(t, find.text('Draw your own'));
+    await t.dragFrom(const Offset(80, 200), const Offset(120, 60));
+    await pump(t);
+    await tapOn(t, find.text('Add to film'));
+    await until(t, () => s.clips.length > before);
+    final second = find.bySemanticsLabel('My sticker 2');
+    await until(t, () => second.evaluate().isNotEmpty);
+    await tapOn(t, find.text('Delete some'));
+    await tapOn(t, tip('Delete sticker 1'));
+    await until(t, () => tip('Delete sticker 2').evaluate().isEmpty);
+    // Films keep what is in them.
+    expect(s.missing, isEmpty);
+    await tapOn(t, tip('Done'));
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: a sticker is cut out along a line', (t) async {
+    await start(t, const Size(360, 740));
+    s.create('Cut', 1920, 1080);
+    await pump(t);
+    unawaited(
+      Navigator.of(t.element(find.byType(Timeline))).push(
+        MaterialPageRoute<void>(
+          builder: (_) => CutOutPage(s, '${dir.path}/ball.gif'),
+        ),
+      ),
+    );
+    await pump(t);
+    // Nobody is in it, so the finger is asked for.
+    await until(
+      t,
+      () => find.textContaining('No person was found').evaluate().isNotEmpty,
+    );
+    final photo = t.getRect(find.byType(RawImage));
+    final g = await t.startGesture(photo.center - const Offset(60, 60));
+    for (final by in const [
+      Offset(30, 0), Offset(90, 0), Offset(0, 90), Offset(-90, 0), //
+    ]) {
+      await g.moveBy(by);
+    }
+    await g.up();
+    await pump(t);
+    expect(find.text('Draw the line again'), findsOneWidget);
+    await tapOn(t, find.text('Add to film'));
+    await until(t, () => s.clips.isNotEmpty);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: the guide comes once, and hints until learnt', (t) async {
+    final to = Directory('${dir.path}/guide')..createSync();
+    await t.runAsync(() async => guide.load(to.path));
+    addTearDown(guide.allDone);
+    expect(guide.isNew, isTrue);
+    if (s.isOpen) s.close();
+    for (final p in s.projects()) {
+      s.run('delete_project', {'id': p['id']});
+    }
+    await start(t, const Size(360, 740));
+    await pump(t);
+    expect(find.text('How to make a video'), findsOneWidget);
+    await tapOn(t, find.text('Let’s start'));
+    await pump(t);
+    expect(guide.isNew, isFalse);
+    await tapOn(t, find.text('Start empty'));
+    await importClips(t);
+    expect(find.text('Got it'), findsOneWidget);
+    for (var i = 0; i < tips.length; i++) {
+      if (find.text('Got it').evaluate().isEmpty) break;
+      await tapOn(t, find.text('Got it'));
+    }
+    s.selected = null;
+    await pump(t);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('phone: sticker search follows what is typed', (t) async {
+    final sites = _Sites();
+    s.online = sites;
+    addTearDown(() => s.online = Online());
+    await t.runAsync(() => sites.setKey('giphy', null));
+    await start(t, const Size(360, 740));
+    s.create('Found', 1920, 1080);
+    await importClips(t);
+    s.selected = null;
+    await pump(t);
+    Future<void> open() async {
+      await tapOn(t, find.text('Search stickers'));
+      await t.runAsync(() => Future.delayed(const Duration(milliseconds: 50)));
+      await pump(t);
+    }
+
+    await tapOn(t, find.text('Stickers'));
+    await open();
+    await t.enterText(find.byType(TextField), 'chris');
+    await pump(t);
+    expect(find.bySemanticsLabel('Santa hat'), findsOneWidget);
+    expect(find.bySemanticsLabel('Paw'), findsNothing);
+    // Without a key there is nothing of GIPHY, and nothing is said about keys.
+    expect(find.textContaining('GIPHY'), findsNothing);
+    await t.enterText(find.byType(TextField), 'chris zzz');
+    await pump(t);
+    expect(find.text('Nothing matches.'), findsOneWidget);
+    await tapOn(t, find.text('Cancel'));
+
+    await t.runAsync(() => sites.setKey('giphy', 'abcdefgh12345678'));
+    await open();
+    await until(t, () => find.byType(MovingPicture).evaluate().isNotEmpty);
+    expect(find.text('Powered by GIPHY'), findsOneWidget);
+    sites.asked.clear();
+    // Only what stands there after a pause is searched for.
+    for (final w in ['c', 'ch', 'christmas']) {
+      await t.enterText(find.byType(TextField), w);
+      await t.pump(const Duration(milliseconds: 50));
+    }
+    await pump(t);
+    expect(sites.asked, ['christmas']);
+    final before = s.clips.length;
+    await tapOn(t, find.byType(MovingPicture));
+    await until(t, () => s.clips.length > before);
+    expect(find.byType(StickerSearch), findsNothing);
+    expect(s.trackOf(s.clip!).kind, 'overlay');
     expect(t.takeException(), isNull);
   });
 }

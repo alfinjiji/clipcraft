@@ -409,6 +409,94 @@ pub(crate) fn people(img: Image) -> Res<Vec<f32>> {
     if y.len() == SIDE * SIDE { Ok(y) } else { Err("cannot find people".into()) }
 }
 
+/// The longer side of a sticker made from a picture.
+const STICKER: u32 = 1024;
+
+/// A picture's file as a PNG, or only the person in it with nothing around.
+pub fn cut_out(path: &str, person: bool) -> Res<Vec<u8>> {
+    let img = media::VideoDecoder::open(path, STICKER, STICKER)?.step()?.map(|x| x.1).ok_or("no picture could be decoded")?.upright();
+    let (w, h) = (img.width as usize, img.height as usize);
+    let mut data = img.data.clone();
+    let (mut x0, mut y0, mut x1, mut y1) = (0, 0, w, h);
+    if person {
+        let light: Vec<f32> = data.chunks_exact(4).map(|p| (0.3 * p[0] as f32 + 0.59 * p[1] as f32 + 0.11 * p[2] as f32) / 255.0).collect();
+        let coarse = people(img)?;
+        let mask = sharpen(&enlarge(&coarse, w, h), &light, w, h);
+        (x0, y0, x1, y1) = (w, h, 0, 0);
+        let mut sure = 0;
+        for (i, (p, m)) in data.chunks_exact_mut(4).zip(&mask).enumerate() {
+            // Unsure places are cut, so that no haze stays around the person.
+            let k = ((m - 0.35) / 0.4).clamp(0.0, 1.0);
+            let k = k * k * (3.0 - 2.0 * k);
+            p.iter_mut().for_each(|v| *v = (*v as f32 * k).round() as u8);
+            if k > 0.5 {
+                let (x, y) = (i % w, i / w);
+                (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x + 1), y1.max(y + 1));
+                sure += 1;
+            }
+        }
+        if sure * 200 < w * h {
+            return Err("no person was found in this picture".into());
+        }
+        (x0, y0, x1, y1) = (x0.saturating_sub(4), y0.saturating_sub(4), (x1 + 4).min(w), (y1 + 4).min(h));
+    }
+    let rows: Vec<u8> = (y0..y1).flat_map(|y| data[(y * w + x0) * 4..(y * w + x1) * 4].iter().copied()).collect();
+    let size = tiny_skia::IntSize::from_wh((x1 - x0) as u32, (y1 - y0) as u32).ok_or("the picture is empty")?;
+    tiny_skia::Pixmap::from_vec(rows, size).ok_or("the picture is damaged")?.encode_png().map_err(|e| e.to_string())
+}
+
+/// A mask of the network at the size of the picture.
+fn enlarge(m: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let at = |c: usize, n: usize| ((c as f32 + 0.5) * SIDE as f32 / n as f32 - 0.5).clamp(0.0, (SIDE - 1) as f32);
+    let mut out = Vec::with_capacity(w * h);
+    for y in 0..h {
+        let fy = at(y, h);
+        let (y0, ky) = (fy as usize, fy.fract());
+        let y1 = (y0 + 1).min(SIDE - 1);
+        for x in 0..w {
+            let fx = at(x, w);
+            let (x0, kx) = (fx as usize, fx.fract());
+            let x1 = (x0 + 1).min(SIDE - 1);
+            let line = |y: usize| m[y * SIDE + x0] + (m[y * SIDE + x1] - m[y * SIDE + x0]) * kx;
+            out.push(line(y0) + (line(y1) - line(y0)) * ky);
+        }
+    }
+    out
+}
+
+/// The mean around each spot, up to `r` away.
+fn spread(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let line = |get: &dyn Fn(usize) -> f32, n: usize, put: &mut dyn FnMut(usize, f32)| {
+        let mut sums = vec![0f64; n + 1];
+        (0..n).for_each(|i| sums[i + 1] = sums[i] + get(i) as f64);
+        for i in 0..n {
+            let (a, b) = (i.saturating_sub(r), (i + r + 1).min(n));
+            put(i, ((sums[b] - sums[a]) / (b - a) as f64) as f32);
+        }
+    };
+    let mut half = vec![0f32; w * h];
+    (0..h).for_each(|y| line(&|x| v[y * w + x], w, &mut |x, s| half[y * w + x] = s));
+    let mut out = vec![0f32; w * h];
+    (0..w).for_each(|x| line(&|y| half[y * w + x], h, &mut |y, s| out[y * w + x] = s));
+    out
+}
+
+/// Lets a soft mask follow the edges in the picture it is for (a guided filter).
+fn sharpen(mask: &[f32], light: &[f32], w: usize, h: usize) -> Vec<f32> {
+    let r = (w.max(h) / 80).max(2);
+    let mean = |v: &[f32]| spread(v, w, h, r);
+    let times = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).collect::<Vec<f32>>();
+    let (mi, mp) = (mean(light), mean(mask));
+    let (ip, ii) = (mean(&times(light, mask)), mean(&times(light, light)));
+    let (mut a, mut b) = (vec![0f32; w * h], vec![0f32; w * h]);
+    for i in 0..w * h {
+        a[i] = (ip[i] - mi[i] * mp[i]) / (ii[i] - mi[i] * mi[i] + 1e-3);
+        b[i] = mp[i] - a[i] * mi[i];
+    }
+    let (a, b) = (mean(&a), mean(&b));
+    (0..w * h).map(|i| (a[i] * light[i] + b[i]).clamp(0.0, 1.0)).collect()
+}
+
 fn masks(a: &Asset, n: i64, cache: &Path, stop: &dyn Fn() -> bool, progress: &dyn Fn(f32)) -> Res<Option<Masks>> {
     let path = file(cache, a, n, "person");
     if let Some(m) = fetch(&path) {

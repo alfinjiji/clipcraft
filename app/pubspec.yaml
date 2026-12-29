@@ -33,3 +33,9 @@ flutter:
     - family: Space Grotesk
       fonts:
         - asset: fonts/SpaceGrotesk.ttf
+    - family: Bangers
+      fonts:
+        - asset: fonts/Bangers.ttf
+    - family: Caveat
+      fonts:
+        - asset: fonts/Caveat.ttf

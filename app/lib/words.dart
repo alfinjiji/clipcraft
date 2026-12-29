@@ -119,7 +119,6 @@ Freeze|स्थिर करें|നിശ്ചലമാക്കുക
 Go inside|अंदर जाएँ|അകത്തേക്ക്
 Take apart|अलग-अलग करें|വേർതിരിക്കുക
 Duplicate|डुप्लिकेट|പകർപ്പ്
-Add a clip to begin|शुरू करने के लिए क्लिप जोड़ें|തുടങ്ങാൻ ഒരു ക്ലിപ്പ് ചേർക്കുക
 Video|वीडियो|വീഡിയോ
 An MP4 with H.264, which plays everywhere.|H.264 वाला MP4, जो हर जगह चलता है।|എല്ലായിടത്തും പ്ലേ ആകുന്ന H.264 MP4.
 An MP4 with HEVC. Smaller, but takes longer and some old devices cannot play it.|HEVC वाला MP4। छोटा, पर ज़्यादा समय लेता है और कुछ पुराने डिवाइस इसे नहीं चला सकते।|HEVC ഉള്ള MP4. ചെറുതാണ്, പക്ഷേ കൂടുതൽ സമയമെടുക്കും; ചില പഴയ ഉപകരണങ്ങളിൽ പ്ലേ ആകില്ല.
@@ -184,7 +183,6 @@ Making your video…|आपका वीडियो बन रहा है…|
 Templates|टेम्पलेट|ടെംപ്ലേറ്റുകൾ
 Projects|प्रोजेक्ट|പ്രോജക്റ്റുകൾ
 Search projects|प्रोजेक्ट खोजें|പ്രോജക്റ്റുകൾ തിരയുക
-Your projects appear here. Everything is kept on this device.|आपके प्रोजेक्ट यहाँ दिखेंगे। सब कुछ इसी डिवाइस पर रहता है।|നിങ്ങളുടെ പ്രോജക്റ്റുകൾ ഇവിടെ കാണാം. എല്ലാം ഈ ഉപകരണത്തിൽ തന്നെ സൂക്ഷിക്കുന്നു.
 Recently deleted|हाल में हटाए गए|അടുത്തിടെ ഇല്ലാതാക്കിയവ
 Start a new video|नया वीडियो शुरू करें|പുതിയ വീഡിയോ തുടങ്ങുക
 Start empty|खाली शुरू करें|ശൂന്യമായി തുടങ്ങുക
@@ -246,8 +244,6 @@ Text to read out|पढ़ने के लिए टेक्स्ट|വാ�
 Text to read out while recording. It moves past as you speak.|रिकॉर्डिंग के दौरान पढ़ने का टेक्स्ट। बोलते समय यह आगे बढ़ता है।|റെക്കോർഡ് ചെയ്യുമ്പോൾ വായിക്കാനുള്ള എഴുത്ത്. സംസാരിക്കുമ്പോൾ അത് നീങ്ങും.
 Record voice|आवाज़ रिकॉर्ड करें|ശബ്ദം റെക്കോർഡ് ചെയ്യുക
 Hear the film while recording. Use headphones, or the microphone picks it up.|रिकॉर्डिंग के दौरान फ़िल्म सुनें। हेडफ़ोन लगाएँ, नहीं तो माइक उसे भी पकड़ लेगा।|റെക്കോർഡ് ചെയ്യുമ്പോൾ ഫിലിം കേൾക്കുക. ഹെഡ്ഫോൺ ഉപയോഗിക്കുക, അല്ലെങ്കിൽ മൈക്ക് അതും പിടിക്കും.
-Import music, voice or effects. Added sound starts at the playhead.|संगीत, आवाज़ या इफ़ेक्ट लाएँ। जोड़ी गई आवाज़ मौजूदा जगह से शुरू होती है।|സംഗീതമോ ശബ്ദമോ ഇഫക്റ്റുകളോ ചേർക്കുക. ചേർത്ത ശബ്ദം ഇപ്പോഴത്തെ സ്ഥാനത്തു തുടങ്ങും.
-Import videos, photos and sound. They never leave this device.|वीडियो, फ़ोटो और आवाज़ लाएँ। वे इस डिवाइस से बाहर कभी नहीं जाते।|വീഡിയോ, ഫോട്ടോ, ശബ്ദം എന്നിവ ചേർക്കുക. അവ ഈ ഉപകരണം വിട്ടുപോകില്ല.
 Search media|मीडिया खोजें|മീഡിയ തിരയുക
 All|सभी|എല്ലാം
 Photo|फ़ोटो|ഫോട്ടോ
@@ -829,15 +825,10 @@ Some galleries show only photos here. Choose “Videos” above to see the video
 Search|खोजें|തിരയുക
 Songs|गाने|പാട്ടുകൾ
 Composed|रचा हुआ|ചിട്ടപ്പെടുത്തിയത്
-Free songs online|ऑनलाइन मुफ़्त गाने|ഓൺലൈൻ സൗജന്യ പാട്ടുകൾ
 On this phone|इस फ़ोन पर|ഈ ഫോണിൽ
-Song, artist or mood|गाना, कलाकार या मूड|പാട്ട്, കലാകാരൻ, ഭാവം
 Allow music for ClipCraft in the phone settings to see the songs here.|यहाँ गाने देखने के लिए फ़ोन की सेटिंग में ClipCraft को संगीत की अनुमति दें।|പാട്ടുകൾ ഇവിടെ കാണാൻ ഫോൺ ക്രമീകരണത്തിൽ ClipCraft-ന് സംഗീതം അനുവദിക്കുക.
-Search for music that is free to use. Only the words you search for are sent. Film and chart songs are not in it; if you have the file, import it or look on this phone.|मुफ़्त इस्तेमाल वाला संगीत खोजें। केवल आपके खोज शब्द भेजे जाते हैं। फ़िल्मी और चार्ट गाने इसमें नहीं हैं; फ़ाइल आपके पास हो तो उसे लाएँ या इस फ़ोन पर खोजें।|സൗജന്യമായി ഉപയോഗിക്കാവുന്ന സംഗീതം തിരയുക. നിങ്ങൾ തിരയുന്ന വാക്കുകൾ മാത്രമാണ് അയക്കുന്നത്. സിനിമാ, ചാർട്ട് പാട്ടുകൾ അതിലില്ല; ഫയൽ കൈവശമുണ്ടെങ്കിൽ ചേർക്കുക, അല്ലെങ്കിൽ ഈ ഫോണിൽ തിരയുക.
 Added. Whom to name for it is under Canvas, Credits.|जोड़ा गया। किसे श्रेय देना है, यह कैनवस में श्रेय के नीचे है।|ചേർത്തു. ആരുടെ പേര് നൽകണമെന്ന് ക്യാൻവാസിലെ കടപ്പാടിൽ കാണാം.
 Untitled|बिना नाम|പേരില്ലാത്തത്
-Moving stickers and GIFs come from GIPHY, which needs a free key once. On developers.giphy.com, log in, choose “Create an API Key”, then “API”, and copy the key here. It stays on this device.|चलने वाले स्टिकर और GIF GIPHY से आते हैं, जिसे एक बार मुफ़्त कुंजी चाहिए। developers.giphy.com पर लॉग इन करें, “Create an API Key” और फिर “API” चुनें, और कुंजी यहाँ डालें। वह इसी डिवाइस पर रहती है।|ചലിക്കുന്ന സ്റ്റിക്കറുകളും GIF-കളും GIPHY-ൽ നിന്നാണ്; അതിന് ഒരിക്കൽ സൗജന്യ കീ വേണം. developers.giphy.com-ൽ ലോഗിൻ ചെയ്ത് “Create an API Key”, പിന്നെ “API” തിരഞ്ഞെടുത്ത് കീ ഇവിടെ പകർത്തുക. അത് ഈ ഉപകരണത്തിൽ തന്നെ നിൽക്കും.
-GIPHY key|GIPHY कुंजी|GIPHY കീ
 Save the key|कुंजी सहेजें|കീ സൂക്ഷിക്കുക
 That does not look like a key.|यह कुंजी नहीं लगती।|ഇത് കീ പോലെ തോന്നുന്നില്ല.
 Search GIPHY|GIPHY में खोजें|GIPHY-ൽ തിരയുക
@@ -862,12 +853,9 @@ That leads to an unknown site. Stopped.|यह किसी अनजान स�
 The site refused. Is the key right?|साइट ने मना किया। क्या कुंजी सही है?|സൈറ്റ് നിരസിച്ചു. കീ ശരിയാണോ?
 Too many searches for now. Try again later.|अभी बहुत खोजें हो गईं। बाद में कोशिश करें।|ഇപ്പോൾ തിരയലുകൾ കൂടുതലായി. പിന്നീട് ശ്രമിക്കുക.
 That file is too large.|वह फ़ाइल बहुत बड़ी है।|ആ ഫയൽ വളരെ വലുതാണ്.
-Save or bring back projects|प्रोजेक्ट सहेजें या वापस लाएँ|പ്രോജക്റ്റുകൾ സൂക്ഷിക്കുക അല്ലെങ്കിൽ തിരികെ കൊണ്ടുവരുക
-Puts every project with its videos, photos and sounds into a folder you choose, for example before you remove ClipCraft or change to another phone. From there they can be brought back.|हर प्रोजेक्ट को उसके वीडियो, फ़ोटो और आवाज़ों के साथ आपके चुने फ़ोल्डर में रखता है, जैसे ClipCraft हटाने या फ़ोन बदलने से पहले। वहाँ से उन्हें वापस लाया जा सकता है।|ഓരോ പ്രോജക്റ്റും അതിന്റെ വീഡിയോകളും ഫോട്ടോകളും ശബ്ദങ്ങളും സഹിതം നിങ്ങൾ തിരഞ്ഞെടുക്കുന്ന ഫോൾഡറിൽ വെക്കുന്നു, ഉദാഹരണത്തിന് ClipCraft നീക്കുന്നതിനോ ഫോൺ മാറ്റുന്നതിനോ മുമ്പ്. അവിടെ നിന്ന് അവ തിരികെ കൊണ്ടുവരാം.
 Save all projects|सभी प्रोजेक्ट सहेजें|എല്ലാ പ്രോജക്റ്റുകളും സൂക്ഷിക്കുക
 Bring back from a folder|फ़ोल्डर से वापस लाएँ|ഫോൾഡറിൽ നിന്ന് തിരികെ കൊണ്ടുവരുക
 Bring back|वापस लाएँ|തിരികെ കൊണ്ടുവരുക
-Projects with a name that is already here are left out unless you choose them.|जिन प्रोजेक्ट का नाम यहाँ पहले से है, वे आपके चुने बिना छोड़ दिए जाते हैं।|ഇവിടെ ഇതിനകം ഉള്ള പേരുള്ള പ്രോജക്റ്റുകൾ നിങ്ങൾ തിരഞ്ഞെടുത്താലല്ലാതെ ഒഴിവാക്കും.
 There are no ClipCraft projects in it.|इसमें कोई ClipCraft प्रोजेक्ट नहीं है।|അതിൽ ClipCraft പ്രോജക്റ്റുകളൊന്നുമില്ല.
 Projects saved: #|सहेजे गए प्रोजेक्ट: #|സൂക്ഷിച്ച പ്രോജക്റ്റുകൾ: #
 Projects brought back: #|वापस लाए गए प्रोजेक्ट: #|തിരികെ കൊണ്ടുവന്ന പ്രോജക്റ്റുകൾ: #
@@ -891,4 +879,170 @@ The phone asks whether to install it. ClipCraft closes for that; your projects s
 The phone does not let ClipCraft install new versions yet. Allow it in the settings, then come back and try again.|फ़ोन अभी ClipCraft को नए संस्करण इंस्टॉल नहीं करने देता। सेटिंग में अनुमति दें, फिर वापस आकर दोबारा कोशिश करें।|പുതിയ പതിപ്പുകൾ ഇൻസ്റ്റാൾ ചെയ്യാൻ ഫോൺ ClipCraft-നെ ഇതുവരെ അനുവദിക്കുന്നില്ല. ക്രമീകരണങ്ങളിൽ അനുവദിച്ച് മടങ്ങിവന്ന് വീണ്ടും ശ്രമിക്കുക.
 The phone cannot put version # in the place of this one, because they were signed with different keys. It is in your downloads. Save all projects first (on the start page), then remove ClipCraft, open clipcraft_#.apk from the downloads, and bring the projects back.|फ़ोन इस संस्करण की जगह संस्करण # नहीं रख सकता, क्योंकि दोनों पर अलग-अलग कुंजियों के हस्ताक्षर हैं। वह आपके डाउनलोड में है। पहले सभी प्रोजेक्ट सहेजें (शुरुआती पेज पर), फिर ClipCraft हटाएँ, डाउनलोड से clipcraft_#.apk खोलें और प्रोजेक्ट वापस लाएँ।|ഇതിന്റെ സ്ഥാനത്ത് പതിപ്പ് # വെക്കാൻ ഫോണിന് കഴിയില്ല, കാരണം അവയിൽ വ്യത്യസ്ത കീകളുടെ ഒപ്പാണുള്ളത്. അത് നിങ്ങളുടെ ഡൗൺലോഡുകളിലുണ്ട്. ആദ്യം എല്ലാ പ്രോജക്റ്റുകളും സൂക്ഷിക്കുക (തുടക്ക പേജിൽ), പിന്നെ ClipCraft നീക്കുക, ഡൗൺലോഡുകളിൽ നിന്ന് clipcraft_#.apk തുറക്കുക, പ്രോജക്റ്റുകൾ തിരികെ കൊണ്ടുവരുക.
 It was not installed.|इंस्टॉल नहीं हुआ।|ഇൻസ്റ്റാൾ ചെയ്തില്ല.
+Adding your files…|आपकी फ़ाइलें जोड़ी जा रही हैं…|നിങ്ങളുടെ ഫയലുകൾ ചേർക്കുന്നു…
+Your video starts here|आपका वीडियो यहाँ से शुरू होता है|നിങ്ങളുടെ വീഡിയോ ഇവിടെ തുടങ്ങുന്നു
+Choose as many videos and photos as you like.|जितने चाहें उतने वीडियो और फ़ोटो चुनें।|ഇഷ്ടമുള്ളത്ര വീഡിയോകളും ഫോട്ടോകളും തിരഞ്ഞെടുക്കുക.
+Add videos and photos|वीडियो और फ़ोटो जोड़ें|വീഡിയോകളും ഫോട്ടോകളും ചേർക്കുക
+How to make a video|वीडियो कैसे बनाएँ|വീഡിയോ എങ്ങനെ ഉണ്ടാക്കാം
+Your picture appears here|आपकी तस्वीर यहाँ दिखेगी|നിങ്ങളുടെ ചിത്രം ഇവിടെ കാണാം
+Nothing here|यहाँ कुछ नहीं है|ഇവിടെ ഒന്നുമില്ല
+There are no videos or photos of this kind on the phone.|फ़ोन पर इस तरह के वीडियो या फ़ोटो नहीं हैं।|ഫോണിൽ ഇത്തരം വീഡിയോകളോ ഫോട്ടോകളോ ഇല്ല.
+Albums|एल्बम|ആൽബങ്ങൾ
+Recent|हाल के|സമീപകാലത്തെ
+Other apps|दूसरे ऐप|മറ്റ് ആപ്പുകൾ
+You let ClipCraft see only some videos and photos.|आपने ClipCraft को केवल कुछ वीडियो और फ़ोटो देखने दिए हैं।|ചില വീഡിയോകളും ഫോട്ടോകളും മാത്രമേ ClipCraft-ന് കാണാൻ അനുവാദമുള്ളൂ.
+Change|बदलें|മാറ്റുക
+Show your videos and photos here|अपने वीडियो और फ़ोटो यहाँ दिखाएँ|നിങ്ങളുടെ വീഡിയോകളും ഫോട്ടോകളും ഇവിടെ കാണിക്കുക
+The phone did not allow it. In its settings for ClipCraft, open Permissions and allow photos and videos.|फ़ोन ने इसकी अनुमति नहीं दी। ClipCraft की सेटिंग में अनुमतियाँ खोलें और फ़ोटो व वीडियो की अनुमति दें।|ഫോൺ ഇത് അനുവദിച്ചില്ല. ClipCraft-ന്റെ ക്രമീകരണങ്ങളിൽ അനുമതികൾ തുറന്ന് ഫോട്ടോകളും വീഡിയോകളും അനുവദിക്കുക.
+Allow it once, and you can choose as many as you like at the same time. They never leave this device.|एक बार अनुमति दें, फिर एक साथ जितने चाहें उतने चुनें। वे इस डिवाइस से बाहर कभी नहीं जाते।|ഒരിക്കൽ അനുവദിച്ചാൽ ഒരേ സമയം ഇഷ്ടമുള്ളത്ര തിരഞ്ഞെടുക്കാം. അവ ഈ ഉപകരണം വിട്ട് പോകില്ല.
+Open the phone settings|फ़ोन की सेटिंग खोलें|ഫോൺ ക്രമീകരണങ്ങൾ തുറക്കുക
+Allow|अनुमति दें|അനുവദിക്കുക
+Choose from another app|दूसरे ऐप से चुनें|മറ്റൊരു ആപ്പിൽ നിന്ന് തിരഞ്ഞെടുക്കുക
+Tap everything you want, in the order it should play.|जो भी चाहिए उस पर टैप करें, उसी क्रम में जिसमें वह चले।|വേണ്ടതെല്ലാം പ്ലേ ചെയ്യേണ്ട ക്രമത്തിൽ ടാപ്പ് ചെയ്യുക.
+Take out #|# को हटाएँ|# ഒഴിവാക്കുക
+Add|जोड़ें|ചേർക്കുക
+Add #|# जोड़ें|# ചേർക്കുക
+Tap a clip in the timeline to cut it, change it or delete it.|काटने, बदलने या हटाने के लिए टाइमलाइन में क्लिप पर टैप करें।|മുറിക്കാനോ മാറ്റാനോ ഇല്ലാതാക്കാനോ ടൈംലൈനിലെ ക്ലിപ്പിൽ ടാപ്പ് ചെയ്യുക.
+Drag the bright ends of the clip to make it shorter. The buttons below do everything else.|क्लिप छोटी करने के लिए उसके चमकीले सिरे खींचें। बाकी सब नीचे के बटन करते हैं।|ക്ലിപ്പ് ചെറുതാക്കാൻ അതിന്റെ തിളങ്ങുന്ന അറ്റങ്ങൾ വലിക്കുക. ബാക്കിയെല്ലാം താഴെയുള്ള ബട്ടണുകൾ ചെയ്യും.
+Slide the timeline to move through your video. Spread two fingers to see it larger.|वीडियो में आगे-पीछे जाने के लिए टाइमलाइन सरकाएँ। बड़ा देखने के लिए दो उँगलियाँ फैलाएँ।|വീഡിയോയിലൂടെ നീങ്ങാൻ ടൈംലൈൻ നീക്കുക. വലുതായി കാണാൻ രണ്ട് വിരലുകൾ അകറ്റുക.
+Add music with Audio, words with Text, and fun with Stickers.|ऑडियो से संगीत, टेक्स्ट से शब्द और स्टिकर से मज़ा जोड़ें।|ഓഡിയോ വഴി സംഗീതവും ടെക്സ്റ്റ് വഴി വാക്കുകളും സ്റ്റിക്കറുകൾ വഴി രസവും ചേർക്കുക.
+Finished? Export makes the video and puts it into your gallery.|पूरा हो गया? एक्सपोर्ट वीडियो बनाकर आपकी गैलरी में रख देता है।|കഴിഞ്ഞോ? എക്സ്പോർട്ട് വീഡിയോ ഉണ്ടാക്കി നിങ്ങളുടെ ഗാലറിയിൽ വയ്ക്കും.
+Got it|समझ गया|മനസ്സിലായി
+Choose your videos and photos|अपने वीडियो और फ़ोटो चुनें|നിങ്ങളുടെ വീഡിയോകളും ഫോട്ടോകളും തിരഞ്ഞെടുക്കുക
+Tap “Choose files”, pick everything you want at once, then tap Add.|“फ़ाइलें चुनें” पर टैप करें, जो चाहिए सब एक साथ चुनें, फिर जोड़ें पर टैप करें।|“ഫയലുകൾ തിരഞ്ഞെടുക്കുക” ടാപ്പ് ചെയ്ത് വേണ്ടതെല്ലാം ഒരുമിച്ച് തിരഞ്ഞെടുത്ത് ചേർക്കുക ടാപ്പ് ചെയ്യുക.
+Cut what you do not need|जो नहीं चाहिए उसे काटें|വേണ്ടാത്തത് മുറിച്ചുമാറ്റുക
+Tap a clip in the timeline and drag its bright ends, or use Split and Delete.|टाइमलाइन में क्लिप पर टैप करके उसके चमकीले सिरे खींचें, या बाँटें और हटाएँ का उपयोग करें।|ടൈംലൈനിലെ ക്ലിപ്പിൽ ടാപ്പ് ചെയ്ത് തിളങ്ങുന്ന അറ്റങ്ങൾ വലിക്കുക, അല്ലെങ്കിൽ വിഭജിച്ച് ഇല്ലാതാക്കുക.
+Add music and words|संगीत और शब्द जोड़ें|സംഗീതവും വാക്കുകളും ചേർക്കുക
+Audio has free songs and effects. Text and Captions put words on the picture.|ऑडियो में मुफ़्त गाने और इफ़ेक्ट हैं। टेक्स्ट और कैप्शन तस्वीर पर शब्द रखते हैं।|ഓഡിയോയിൽ സൗജന്യ പാട്ടുകളും ഇഫക്റ്റുകളും ഉണ്ട്. ടെക്സ്റ്റും ക്യാപ്ഷനുകളും ചിത്രത്തിൽ വാക്കുകൾ വയ്ക്കുന്നു.
+Make it yours|इसे अपना बनाएँ|നിങ്ങളുടേതാക്കുക
+Add stickers, filters and transitions, or make a sticker from your own photo.|स्टिकर, फ़िल्टर और ट्रांज़िशन जोड़ें, या अपनी फ़ोटो से स्टिकर बनाएँ।|സ്റ്റിക്കറുകളും ഫിൽട്ടറുകളും ട്രാൻസിഷനുകളും ചേർക്കുക, അല്ലെങ്കിൽ സ്വന്തം ഫോട്ടോയിൽ നിന്ന് സ്റ്റിക്കർ ഉണ്ടാക്കുക.
+Export and share|एक्सपोर्ट करें और साझा करें|എക്സ്പോർട്ട് ചെയ്ത് പങ്കിടുക
+Export saves the video in your gallery, ready for Instagram, WhatsApp or YouTube.|एक्सपोर्ट वीडियो को आपकी गैलरी में सेव करता है, Instagram, WhatsApp या YouTube के लिए तैयार।|എക്സ്പോർട്ട് വീഡിയോ നിങ്ങളുടെ ഗാലറിയിൽ സേവ് ചെയ്യുന്നു; Instagram, WhatsApp, YouTube എന്നിവയ്ക്ക് തയ്യാർ.
+Five steps. You can undo everything, and it is saved by itself.|पाँच कदम। आप सब कुछ वापस ले सकते हैं, और यह अपने आप सेव होता है।|അഞ്ച് ഘട്ടങ്ങൾ. എല്ലാം പഴയപടിയാക്കാം, അത് തനിയെ സേവ് ആകും.
+Let’s start|शुरू करें|തുടങ്ങാം
+Show the hints in the editor again|एडिटर के संकेत फिर दिखाएँ|എഡിറ്ററിലെ സൂചനകൾ വീണ്ടും കാണിക്കുക
+No projects yet|अभी कोई प्रोजेक्ट नहीं|ഇതുവരെ പ്രോജക്റ്റുകളില്ല
+Everything you make is saved here by itself, and only on this device.|आप जो भी बनाते हैं वह यहाँ अपने आप सेव होता है, और केवल इसी डिवाइस पर।|നിങ്ങൾ ഉണ്ടാക്കുന്നതെല്ലാം ഇവിടെ തനിയെ സേവ് ആകും, ഈ ഉപകരണത്തിൽ മാത്രം.
+Make videos of more than one project at once|एक साथ कई प्रोजेक्ट के वीडियो बनाएँ|ഒന്നിലധികം പ്രോജക്റ്റുകളുടെ വീഡിയോ ഒരുമിച്ച് ഉണ്ടാക്കുക
+Back up and restore|बैकअप और वापसी|ബാക്കപ്പും വീണ്ടെടുക്കലും
+Keep a copy of your projects, or bring them back|अपने प्रोजेक्ट की कॉपी रखें, या उन्हें वापस लाएँ|നിങ്ങളുടെ പ്രോജക്റ്റുകളുടെ പകർപ്പ് സൂക്ഷിക്കുക, അല്ലെങ്കിൽ തിരികെ കൊണ്ടുവരിക
+# project can be restored|# प्रोजेक्ट वापस लाया जा सकता है|# പ്രോജക്റ്റ് വീണ്ടെടുക്കാം
+# project, into a folder you choose|# प्रोजेक्ट, आपके चुने फ़ोल्डर में|# പ്രോജക്റ്റ്, നിങ്ങൾ തിരഞ്ഞെടുക്കുന്ന ഫോൾഡറിലേക്ക്
+# projects can be restored|# प्रोजेक्ट वापस लाए जा सकते हैं|# പ്രോജക്റ്റുകൾ വീണ്ടെടുക്കാം
+Projects stay here for # days. After that they are gone for good.|प्रोजेक्ट यहाँ # दिन रहते हैं। उसके बाद वे हमेशा के लिए चले जाते हैं।|പ്രോജക്റ്റുകൾ # ദിവസം ഇവിടെ ഉണ്ടാകും. അതിനുശേഷം എന്നെന്നേക്കുമായി പോകും.
+Really delete all #?|सच में सभी # हटाएँ?|# എണ്ണവും ശരിക്കും ഇല്ലാതാക്കണോ?
+Delete all for good|सब हमेशा के लिए हटाएँ|എല്ലാം എന്നെന്നേക്കുമായി ഇല്ലാതാക്കുക
+A backup is a folder with all your projects and their videos, photos and sounds. Make one before you remove ClipCraft or change to another phone.|बैकअप एक फ़ोल्डर है जिसमें आपके सभी प्रोजेक्ट और उनके वीडियो, फ़ोटो व आवाज़ें होती हैं। ClipCraft हटाने या फ़ोन बदलने से पहले एक बना लें।|നിങ്ങളുടെ എല്ലാ പ്രോജക്റ്റുകളും അവയുടെ വീഡിയോകളും ഫോട്ടോകളും ശബ്ദങ്ങളും ഉള്ള ഒരു ഫോൾഡറാണ് ബാക്കപ്പ്. ClipCraft നീക്കുന്നതിനോ ഫോൺ മാറ്റുന്നതിനോ മുമ്പ് ഒന്ന് ഉണ്ടാക്കുക.
+Choose what to bring back. Projects with a name that is already here are left out at first.|चुनें कि क्या वापस लाना है। जिन प्रोजेक्ट का नाम यहाँ पहले से है वे शुरू में छोड़ दिए जाते हैं।|എന്താണ് തിരികെ കൊണ്ടുവരേണ്ടതെന്ന് തിരഞ്ഞെടുക്കുക. ഇവിടെ ഇതിനകം പേരുള്ള പ്രോജക്റ്റുകൾ ആദ്യം ഒഴിവാക്കിയിരിക്കും.
+There is nothing to save yet|अभी सेव करने को कुछ नहीं है|സേവ് ചെയ്യാൻ ഇതുവരെ ഒന്നുമില്ല
+# projects, into a folder you choose|# प्रोजेक्ट, आपके चुने फ़ोल्डर में|# പ്രോജക്റ്റുകൾ, നിങ്ങൾ തിരഞ്ഞെടുക്കുന്ന ഫോൾഡറിലേക്ക്
+Choose the folder of an earlier backup|पहले के बैकअप का फ़ोल्डर चुनें|മുമ്പത്തെ ബാക്കപ്പിന്റെ ഫോൾഡർ തിരഞ്ഞെടുക്കുക
+Today|आज|ഇന്ന്
+Yesterday|कल|ഇന്നലെ
+# days ago|# दिन पहले|# ദിവസം മുമ്പ്
+From a photo|फ़ोटो से|ഫോട്ടോയിൽ നിന്ന്
+Your words|आपके शब्द|നിങ്ങളുടെ വാക്കുകൾ
+Place, time, tag|जगह, समय, टैग|സ്ഥലം, സമയം, ടാഗ്
+Draw your own|खुद बनाएँ|സ്വയം വരയ്ക്കുക
+Adding…|जोड़ा जा रहा है…|ചേർക്കുന്നു…
+Add to film|फ़िल्म में जोड़ें|ഫിലിമിൽ ചേർക്കുക
+What it says|इसमें क्या लिखा हो|അതിൽ എഴുതേണ്ടത്
+White border|सफ़ेद किनारा|വെളുത്ത അരിക്
+City, beach, café…|शहर, समुद्र तट, कैफ़े…|നഗരം, ബീച്ച്, കഫേ…
+Time|समय|സമയം
+Date|तारीख|തീയതി
+Name without @|@ के बिना नाम|@ ഇല്ലാതെ പേര്
+Topic without #|# के बिना विषय|# ഇല്ലാതെ വിഷയം
+Place, time or tag|जगह, समय या टैग|സ്ഥലം, സമയം അല്ലെങ്കിൽ ടാഗ്
+Look #|रूप #|രൂപം #
+A tag is a picture in the film. It cannot be tapped by those who watch.|टैग फ़िल्म में एक तस्वीर है। देखने वाले उस पर टैप नहीं कर सकते।|ടാഗ് ഫിലിമിലെ ഒരു ചിത്രമാണ്. കാണുന്നവർക്ക് അതിൽ ടാപ്പ് ചെയ്യാനാവില്ല.
+Drawing|चित्र|വര
+Draw here|यहाँ बनाएँ|ഇവിടെ വരയ്ക്കുക
+Use your finger, a pen or the mouse.|उँगली, पेन या माउस का उपयोग करें।|വിരലോ പേനയോ മൗസോ ഉപയോഗിക്കുക.
+Fine|पतली|നേർത്തത്
+Medium|मध्यम|ഇടത്തരം
+Thick|मोटी|കട്ടിയുള്ളത്
+This photo cannot be opened.|यह फ़ोटो खुल नहीं सकती।|ഈ ഫോട്ടോ തുറക്കാനാവില്ല.
+No person was found. Draw a line around what you want to keep.|कोई व्यक्ति नहीं मिला। जो रखना है उसके चारों ओर रेखा खींचें।|ആരെയും കണ്ടെത്തിയില്ല. വേണ്ടതിന് ചുറ്റും ഒരു വര വരയ്ക്കുക.
+Sticker from a photo|फ़ोटो से स्टिकर|ഫോട്ടോയിൽ നിന്നുള്ള സ്റ്റിക്കർ
+That did not work|यह नहीं हो पाया|അത് നടന്നില്ല
+The person|व्यक्ति|വ്യക്തി
+Draw around it|चारों ओर खींचें|ചുറ്റും വരയ്ക്കുക
+Whole photo|पूरी फ़ोटो|മുഴുവൻ ഫോട്ടോ
+Draw a line around what you want to keep.|जो रखना है उसके चारों ओर रेखा खींचें।|വേണ്ടതിന് ചുറ്റും ഒരു വര വരയ്ക്കുക.
+Draw the line again|रेखा फिर से खींचें|വര വീണ്ടും വരയ്ക്കുക
+It could not be deleted.|इसे हटाया नहीं जा सका।|അത് ഇല്ലാതാക്കാനായില്ല.
+Make your own|अपना बनाएँ|സ്വന്തമായി ഉണ്ടാക്കുക
+My stickers|मेरे स्टिकर|എന്റെ സ്റ്റിക്കറുകൾ
+No stickers of your own yet|अभी आपका कोई स्टिकर नहीं|സ്വന്തം സ്റ്റിക്കറുകൾ ഇതുവരെയില്ല
+Make one above. It stays here for all your projects.|ऊपर एक बनाएँ। वह आपके सभी प्रोजेक्ट के लिए यहाँ रहता है।|മുകളിൽ ഒന്ന് ഉണ്ടാക്കുക. അത് എല്ലാ പ്രോജക്റ്റുകൾക്കും ഇവിടെ ഉണ്ടാകും.
+My sticker #|मेरा स्टिकर #|എന്റെ സ്റ്റിക്കർ #
+Delete sticker #|स्टिकर # हटाएँ|സ്റ്റിക്കർ # ഇല്ലാതാക്കുക
+Delete some|कुछ हटाएँ|ചിലത് ഇല്ലാതാക്കുക
+Happy|खुश|സന്തോഷം
+Calm|शांत|ശാന്തം
+Travel|यात्रा|യാത്ര
+Lo-fi|लो-फ़ाई|ലോ-ഫൈ
+Cinematic|सिनेमाई|സിനിമാറ്റിക്
+Party|पार्टी|പാർട്ടി
+Romantic|रोमांटिक|പ്രണയം
+Workout|कसरत|വ്യായാമം
+Sad|उदास|ദുഃഖം
+Nature|प्रकृति|പ്രകൃതി
+Funny|मज़ेदार|തമാശ
+Festive|त्योहार|ആഘോഷം
+There is nothing at that link.|उस लिंक पर कुछ नहीं है।|ആ ലിങ്കിൽ ഒന്നുമില്ല.
+That is not a link.|यह लिंक नहीं है।|അത് ഒരു ലിങ്ക് അല്ല.
+That song was not found, or its licence does not allow it in videos. Try searching for its name.|वह गाना नहीं मिला, या उसका लाइसेंस वीडियो में उपयोग की अनुमति नहीं देता। उसके नाम से खोजें।|ആ പാട്ട് കണ്ടെത്തിയില്ല, അല്ലെങ്കിൽ അതിന്റെ ലൈസൻസ് വീഡിയോകളിൽ അനുവദിക്കുന്നില്ല. പേര് ഉപയോഗിച്ച് തിരയുക.
+Paste the link of one song on Openverse, Jamendo, Freesound or Wikimedia Commons. Other sites do not allow their songs in other apps.|Openverse, Jamendo, Freesound या Wikimedia Commons के एक गाने का लिंक डालें। दूसरी साइटें अपने गाने दूसरे ऐप में नहीं देतीं।|Openverse, Jamendo, Freesound അല്ലെങ്കിൽ Wikimedia Commons-ലെ ഒരു പാട്ടിന്റെ ലിങ്ക് ഒട്ടിക്കുക. മറ്റ് സൈറ്റുകൾ അവരുടെ പാട്ടുകൾ മറ്റ് ആപ്പുകളിൽ അനുവദിക്കുന്നില്ല.
+That is not the link of one video.|यह किसी एक वीडियो का लिंक नहीं है।|അത് ഒരു വീഡിയോയുടെ ലിങ്ക് അല്ല.
+Music and recordings saved as files|फ़ाइलों में सेव संगीत और रिकॉर्डिंग|ഫയലുകളായി സേവ് ചെയ്ത സംഗീതവും റെക്കോർഡിംഗുകളും
+Sound from a video|वीडियो की आवाज़|വീഡിയോയിലെ ശബ്ദം
+Takes only the sound, not the picture|केवल आवाज़ लेता है, तस्वीर नहीं|ശബ്ദം മാത്രം എടുക്കുന്നു, ചിത്രമല്ല
+Speak over your film|अपनी फ़िल्म पर बोलें|നിങ്ങളുടെ ഫിലിമിന് മേൽ സംസാരിക്കുക
+As the next clip|अगली क्लिप के रूप में|അടുത്ത ക്ലിപ്പായി
+On top of the film|फ़िल्म के ऊपर|ഫിലിമിന് മുകളിൽ
+Nothing added yet|अभी कुछ नहीं जोड़ा गया|ഇതുവരെ ഒന്നും ചേർത്തിട്ടില്ല
+Choose as many videos and photos as you like. They go into your film right away and never leave this device.|जितने चाहें उतने वीडियो और फ़ोटो चुनें। वे तुरंत आपकी फ़िल्म में आ जाते हैं और इस डिवाइस से बाहर कभी नहीं जाते।|ഇഷ്ടമുള്ളത്ര വീഡിയോകളും ഫോട്ടോകളും തിരഞ്ഞെടുക്കുക. അവ ഉടൻ ഫിലിമിൽ വരും, ഈ ഉപകരണം വിട്ട് പോകില്ല.
+Added sound starts at the playhead.|जोड़ी गई आवाज़ प्लेहेड से शुरू होती है।|ചേർക്കുന്ന ശബ്ദം പ്ലേഹെഡിൽ തുടങ്ങും.
+Sounds in this project|इस प्रोजेक्ट की आवाज़ें|ഈ പ്രോജക്റ്റിലെ ശബ്ദങ്ങൾ
+In this project|इस प्रोजेक्ट में|ഈ പ്രോജക്റ്റിൽ
+Tap one to use it once more in your film.|फ़िल्म में दोबारा उपयोग करने के लिए किसी पर टैप करें।|ഫിലിമിൽ വീണ്ടും ഉപയോഗിക്കാൻ ഒന്നിൽ ടാപ്പ് ചെയ്യുക.
+Used|उपयोग में|ഉപയോഗിച്ചു
+Used #×|# बार उपयोग|# തവണ ഉപയോഗിച്ചു
+Some of these apps let you choose only one file at a time. ClipCraft’s own grid always takes several.|इनमें से कुछ ऐप एक बार में एक ही फ़ाइल चुनने देते हैं। ClipCraft की अपनी ग्रिड हमेशा कई लेती है।|ഇവയിൽ ചില ആപ്പുകൾ ഒരു സമയം ഒരു ഫയൽ മാത്രമേ അനുവദിക്കൂ. ClipCraft-ന്റെ സ്വന്തം ഗ്രിഡ് എപ്പോഴും പലതും എടുക്കും.
+Free songs|मुफ़्त गाने|സൗജന്യ പാട്ടുകൾ
+From your link|आपके लिंक से|നിങ്ങളുടെ ലിങ്കിൽ നിന്ന്
+Songs found|मिले गाने|കണ്ടെത്തിയ പാട്ടുകൾ
+Search songs or paste a link|गाने खोजें या लिंक डालें|പാട്ട് തിരയുക അല്ലെങ്കിൽ ലിങ്ക് ഒട്ടിക്കുക
+Search songs|गाने खोजें|പാട്ടുകൾ തിരയുക
+Moods|मूड|മൂഡുകൾ
+All of these songs are free to use. Links work from Openverse, Jamendo, Freesound and Wikimedia Commons; for a YouTube link you get free songs like it.|ये सभी गाने मुफ़्त उपयोग के लिए हैं। Openverse, Jamendo, Freesound और Wikimedia Commons के लिंक चलते हैं; YouTube लिंक पर उससे मिलते-जुलते मुफ़्त गाने मिलते हैं।|ഈ പാട്ടുകളെല്ലാം സൗജന്യമായി ഉപയോഗിക്കാം. Openverse, Jamendo, Freesound, Wikimedia Commons ലിങ്കുകൾ പ്രവർത്തിക്കും; YouTube ലിങ്കിന് അതുപോലുള്ള സൗജന്യ പാട്ടുകൾ കിട്ടും.
+Back to the moods|मूड पर वापस|മൂഡുകളിലേക്ക് മടങ്ങുക
+YouTube does not allow taking the sound of its videos. These songs are free to use instead.|YouTube अपने वीडियो की आवाज़ लेने की अनुमति नहीं देता। उसकी जगह ये गाने मुफ़्त उपयोग के लिए हैं।|YouTube അതിന്റെ വീഡിയോകളുടെ ശബ്ദം എടുക്കാൻ അനുവദിക്കുന്നില്ല. പകരം ഈ പാട്ടുകൾ സൗജന്യമായി ഉപയോഗിക്കാം.
+Your songs are hidden|आपके गाने छिपे हैं|നിങ്ങളുടെ പാട്ടുകൾ മറഞ്ഞിരിക്കുന്നു
+No favourites yet|अभी कोई पसंदीदा नहीं|ഇതുവരെ പ്രിയപ്പെട്ടവയില്ല
+Try fewer or other words, such as a mood or an instrument.|कम या दूसरे शब्द आज़माएँ, जैसे कोई मूड या वाद्य।|കുറച്ച് വാക്കുകളോ മറ്റ് വാക്കുകളോ ശ്രമിക്കുക, ഒരു മൂഡോ വാദ്യമോ പോലെ.
+GIPHY is not available|GIPHY उपलब्ध नहीं है|GIPHY ലഭ്യമല്ല
+Choose “Stickers” above for those that come with the app.|ऐप के साथ आने वालों के लिए ऊपर “स्टिकर” चुनें।|ആപ്പിനൊപ്പം വരുന്നവയ്ക്കായി മുകളിൽ “സ്റ്റിക്കറുകൾ” തിരഞ്ഞെടുക്കുക.
+Handwritten|हस्तलिखित|കൈയെഴുത്ത്
+Block|ब्लॉक|ബ്ലോക്ക്
+Burst|धमाका|സ്ഫോടനം
+Speech bubble|बोली का बुलबुला|സംഭാഷണ കുമിള
+Paper tape|काग़ज़ी टेप|പേപ്പർ ടേപ്പ്
+Place|जगह|സ്ഥലം
+Mention|उल्लेख|പരാമർശം
+Hashtag|हैशटैग|ഹാഷ്ടാഗ്
+Doodles|डूडल|ഡൂഡിലുകൾ
+Reactions|प्रतिक्रियाएँ|പ്രതികരണങ്ങൾ
+Greetings|शुभकामनाएँ|ആശംസകൾ
+Moments|पल|നിമിഷങ്ങൾ
+For viewers|दर्शकों के लिए|കാഴ്ചക്കാർക്ക്
+Search stickers|स्टिकर खोजें|സ്റ്റിക്കറുകൾ തിരയുക
+In the app|ऐप में|ആപ്പിൽ
+Try another word, such as a feeling, a day or a thing.|कोई दूसरा शब्द आज़माएँ, जैसे भावना, दिन या चीज़।|മറ്റൊരു വാക്ക് ശ്രമിക്കുക, ഒരു വികാരമോ ദിവസമോ വസ്തുവോ പോലെ.
+Love|प्यार|സ്നേഹം
+Birthday|जन्मदिन|പിറന്നാൾ
+Christmas|क्रिसमस|ക്രിസ്മസ്
+Food|खाना|ഭക്ഷണം
 ''';
